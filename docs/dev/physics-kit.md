@@ -174,7 +174,19 @@ edge and face DoFs (including the interior edges of 3-D cells at order 2) and ce
 numbered exactly once across the elements that share it. Variables are numbered contiguously
 (variable-major `DofKey` order), which is what lets a block preconditioner take one block per variable.
 
-A single-rank path (no communicator) and a collective path (under `FUSE_ENABLE_MPI=ON`) both exist.
+A single-rank path (no communicator) and a collective path both exist. The collective path is built
+from a `fe::ParallelEnvironment` (`fe/parallel_environment.hpp`): a `std::shared_ptr<const
+fuse::linalg::Reducer>` plus a factory that builds a `fuse::linalg::GhostExchanger` for a given ghost
+pattern and owned count, carrying nothing MPI-typed. `DofMap`'s constructor taking a Fortran
+communicator handle (`std::optional<int>`, unchanged) resolves it into a `ParallelEnvironment` through
+`make_mpi_parallel_environment`, the one place this class calls an MPI factory; a second constructor
+takes a `ParallelEnvironment` directly, so the same collective numbering pass
+(`DofMap::resolve_numbering_collectively`) runs on emulated ranks without MPI
+(`physics.dof_map_emulated_ranks`, 2 and 3 ranks with unequal owned counts).
+`AlgebraicSystem` gains the same pair of constructors, for the same reason, keeping a
+`std::function<...>` exchanger factory (`make_exchanger_`) rather than the Fortran handle it used to
+keep, so `new_vector_for`'s own fresh exchanger (for an arbitrary ghost pattern) comes from the SAME
+factory the constructor used, regardless of which constructor built it.
 
 **Ownership.** A shared sub-entity is owned by the minimum owner rank over its corners
 (`fe::shared_sub_entity_owned_here(mesh, corners)`, a free function so it can be unit-tested against a
@@ -193,8 +205,10 @@ through native `std::int64_t` transport (`Reducer::allgather` has a native `std:
 a generic `std::bit_cast` default; `SerialReducer` copies and `MpiReducer` uses `MPI_INT64_T`); a
 `double` field travels through the `double` channel. Padding slots are marked with a sentinel so ranks
 with fewer owned DoFs than the maximum do not decode padding as a DoF. An unresolved ghost is agreed
-through one `Reducer::sum` before any rank refuses (`E-PHYSICS-DOFMAP-GHOST-UNRESOLVED`; the message
-carries the total and the rank's share), so every rank refuses together. The key-width refusal before
+through `fuse::linalg::agree_outcome` (`docs/dev/linalg-distributed.md`'s own "Collective agreement over
+a `Reducer`" section) before any rank refuses (`E-PHYSICS-DOFMAP-GHOST-UNRESOLVED`); every rank refuses
+with the identical message, naming the lowest-numbered rank with an unresolved ghost and that rank's own
+count, not only a locally-known share. The key-width refusal before
 the first collective is a structural guard: interior keys carry the element id and the widest
 sub-entity has four corners.
 
@@ -485,3 +499,11 @@ fails by construction.
   GeometryMap lookup), valid for any basis order including a P2 basis's own edge/face dofs
   (`physics.dof_map`'s own `DofsOnSideMatchesGeometricSideMembershipForP2Quad9` and `physics.
   boundary_condition`'s own `ResolveWithP2BasisIncludesEdgeDofsOnTheBoundary` measure this).
+- The numbering of the DOF map runs on several emulated ranks in the quick tier
+  (`physics.dof_map_emulated_ranks`), its agreed refusal of an unresolved ghost included. The
+  algebraic system on more than one rank does not: it needs a ghost exchanger, which the emulated
+  ranks do not provide, so its multi-rank assembly runs only in the MPI rows.
+- `BoundaryConditionManager` and `DiffusionReactionSystem` are single-rank
+  (`E-PHYSICS-BC-MPI-NOT-SUPPORTED`). On several ranks the Dirichlet dofs of a rank that holds no
+  boundary side touching them have to be found through an assembled marker, and the identity row of
+  a Dirichlet dof has to be emitted by the rank that owns it, once.

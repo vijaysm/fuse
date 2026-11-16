@@ -6,6 +6,8 @@
 
 #include "fuse_physics/fe/algebraic_system.hpp"
 
+#include "fuse_physics/fe/parallel_environment.hpp"
+
 #include <cmath>
 #include <stdexcept>
 #include <string>
@@ -213,6 +215,37 @@ TEST(AlgebraicSystemTest, AssembleVectorRefusesMismatchedVectorSize) {
     EXPECT_NE(std::string(e.what()).find("does not match this system's own row distribution"), std::string::npos)
         << "refused for another reason: " << e.what();
   }
+}
+
+// The constructors that take a ParallelEnvironment, with the serial
+// environment, give the numbering and the assembled vector of the
+// constructors that take no communicator, entry for entry.
+TEST(AlgebraicSystemTest, SerialParallelEnvironmentGivesTheNumberingAndAssemblyOfTheDefaultConstructors) {
+  Mesh mesh(3);
+  mesh.generate_box(3, 2, 2, Point(0, 0, 0), Point(3, 2, 2));
+  BasisRegistry registry;
+  Variable u{"u", FieldBasisFamily::LagrangeNodal, 1, BasisContinuity::cG, 1};
+  const DofMap plain_map(mesh, {u}, registry);
+  const DofMap environment_map(mesh, {u}, registry, fuse::physics::fe::make_serial_parallel_environment());
+  ASSERT_EQ(environment_map.n_dofs(), plain_map.n_dofs());
+  EXPECT_EQ(environment_map.n_local_dofs(), plain_map.n_local_dofs());
+  EXPECT_EQ(environment_map.local_to_global(), plain_map.local_to_global());
+  EXPECT_EQ(environment_map.row_lo_by_rank(), plain_map.row_lo_by_rank());
+  EXPECT_TRUE(environment_map.ghost_indices().empty());
+
+  AlgebraicSystem plain(mesh, plain_map);
+  AlgebraicSystem with_environment(mesh, environment_map, fuse::physics::fe::make_serial_parallel_environment());
+  const auto contribute = [](fuse::physics::spatial::EntityHandle element, const std::vector<std::int64_t>& indices,
+                             std::vector<std::pair<std::int64_t, double>>& out) {
+    for (std::size_t k = 0; k < indices.size(); ++k)
+      out.emplace_back(indices[k], static_cast<double>(element) + 0.25 * static_cast<double>(k));
+  };
+  auto a = plain.new_vector();
+  auto b = with_environment.new_vector();
+  ASSERT_TRUE(plain.assemble_vector(contribute, a).ok());
+  ASSERT_TRUE(with_environment.assemble_vector(contribute, b).ok());
+  ASSERT_EQ(a.owned_size(), b.owned_size());
+  for (std::size_t i = 0; i < a.owned_size(); ++i) EXPECT_EQ(a.data()[i], b.data()[i]) << "dof " << i;
 }
 
 }  // namespace

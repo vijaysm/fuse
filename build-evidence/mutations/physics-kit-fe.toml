@@ -421,3 +421,14 @@ new = """    if (false)
 target = "fuse_physics_diffusion_reaction_transient_test"
 test = "physics.diffusion_reaction_transient"
 # DiffusionReactionTransientTest.DirichletConditionWithoutARateRefuses fails.
+
+[[mutation]]
+id = "dof-map-unresolved-ghost-refused-without-agreement"
+area = "physics-kit"
+describes = "A rank with an unresolved ghost dof refuses on its own count and the other ranks continue into the next collective call."
+file = "physics-kit/src/fe/dof_map.cpp"
+old = '''linalg::agree_outcome(reducer, local, "E-PHYSICS-DOFMAP-GHOST-UNRESOLVED", "DofMap::resolve_numbering_collectively");'''
+new = '''local;'''
+target = "fuse_physics_dof_map_emulated_ranks_test"
+test = "physics.dof_map_emulated_ranks"
+# DofMapEmulatedRanksTest.AGhostItsOwnerDoesNotHoldIsRefusedOnEveryRankNamingTheOrigin fails: the other ranks do not refuse.

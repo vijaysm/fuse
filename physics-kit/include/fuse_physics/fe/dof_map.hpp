@@ -48,6 +48,7 @@
 #include <vector>
 
 #include "fuse_physics/fe/basis.hpp"
+#include "fuse_physics/fe/parallel_environment.hpp"
 #include "fuse_physics/spatial/mesh.hpp"
 
 namespace fuse::physics::fe {
@@ -136,9 +137,29 @@ class DofMap {
   /// collective path (every refusal routes through `fuse::agree_outcome`,
   /// naming `agreed_code`
   /// "E-PHYSICS-DOFMAP-AGREEMENT-REFUSED" and comm-failure code
-  /// "E-PHYSICS-DOFMAP-AGREEMENT-COMM-FAILURE").
+  /// "E-PHYSICS-DOFMAP-AGREEMENT-COMM-FAILURE"). Resolves a communicator
+  /// into a ParallelEnvironment through make_mpi_parallel_environment
+  /// (the ONE place this class calls an MPI factory) and delegates to
+  /// the constructor below; behaviour is unchanged from before
+  /// ParallelEnvironment existed.
   DofMap(const spatial::Mesh& mesh, std::vector<Variable> variables, const BasisRegistry& registry,
          std::optional<int> fortran_communicator = std::nullopt);
+
+  /// The same numbering, built from an already-resolved
+  /// ParallelEnvironment rather than a Fortran communicator handle --
+  /// the seam an emulated-rank test harness uses to run this class's own
+  /// collective ghost-resolution pass (ordinarily reached only under
+  /// MPI) at tier 0. `environment.reducer->size() == 1` runs the SAME
+  /// collective pass the general case does (an allgather of one count, a
+  /// trivial alltoallv), not the single-rank EARLY-RETURN path the
+  /// `fortran_communicator`-less constructor above takes -- the two
+  /// constructors' single-process behaviour therefore differs only in
+  /// which refusal fires on a mesh inconsistent with a true single rank
+  /// (E-PHYSICS-DOFMAP-GHOST-WITHOUT-COMMUNICATOR there,
+  /// E-PHYSICS-DOFMAP-GHOST-UNRESOLVED here), never in the numbering a
+  /// CONSISTENT mesh produces.
+  DofMap(const spatial::Mesh& mesh, std::vector<Variable> variables, const BasisRegistry& registry,
+         ParallelEnvironment environment);
 
   [[nodiscard]] unsigned n_variables() const noexcept { return static_cast<unsigned>(variables_.size()); }
   [[nodiscard]] const Variable& variable(unsigned index) const { return variables_.at(index); }
@@ -231,6 +252,22 @@ class DofMap {
   /// never needs a separate preallocation pass first.
 
  private:
+  /// Pass 1: classifies every dof touched by an OWNED element into
+  /// owned/ghost sets, exactly as the constructor's own former inline
+  /// code did -- shared between both constructors since it has no
+  /// dependency on the parallel environment at all.
+  void classify_owned_and_ghost_dofs(std::vector<DofKey>& owned_keys, std::vector<DofKey>& ghost_keys,
+                                      std::vector<int>& ghost_candidate_owner) const;
+
+  /// Passes 2 and 3: contiguous per-rank offsets (one allgather) then
+  /// point-to-point ghost resolution (two alltoallv's), generalised from
+  /// the former MPI-only code to run over ANY ParallelEnvironment's own
+  /// Reducer -- the same collective shape regardless of whether that
+  /// Reducer is MPI-backed or an emulated-rank harness's own.
+  void resolve_numbering_collectively(const ParallelEnvironment& environment,
+                                       const std::vector<DofKey>& owned_keys, const std::vector<DofKey>& ghost_keys,
+                                       const std::vector<int>& ghost_candidate_owner);
+
   std::vector<Variable> variables_;
   const BasisRegistry* registry_;
   const spatial::Mesh* mesh_;

@@ -16,6 +16,7 @@
 // Explicit, not transitive: the feature macro FUSE_HAVE_MPI is read below
 // (same posture as src/field/collective_agreement.cpp's own comment).
 #include "fuse/base/config.hpp"
+#include "fuse/linalg/collective_agreement.hpp"
 #include "fuse_physics/fe/reference_topology.hpp"
 
 #if FUSE_HAVE_MPI
@@ -167,51 +168,9 @@ DofMap::DofMap(const spatial::Mesh& mesh, std::vector<Variable> variables, const
   for (const auto& variable : variables_)
     if (variable.components == 0) refuse("DofMap: a variable must have at least one component");
 
-  // ---- Pass 1: classify every dof touched by an OWNED element ---------
-  struct LocalKeyInfo {
-    bool owned;           // dof_map.hpp's own ownership convention
-    int candidate_owner;  // meaningful only when !owned (Classified's own field, same meaning)
-  };
-  std::map<DofKey, LocalKeyInfo> local_keys;
-  for (spatial::EntityHandle element = 1; element <= mesh.n_elements(); ++element) {
-    if (!mesh.is_element_owned(element)) continue;
-    const auto cell = cell_family(mesh.element_kind(element));
-    for (unsigned vi = 0; vi < variables_.size(); ++vi) {
-      const auto& variable = variables_[vi];
-      const BasisKey basis_key{cell, variable.family, variable.order, variable.continuity};
-      if (!registry.supports(basis_key))
-        refuse("DofMap: BasisRegistry has no basis for one variable's (cell, family, order, continuity)");
-      const Basis basis = registry.create(basis_key);
-      for (const auto& association : basis.dof_associations()) {
-        for (unsigned component = 0; component < variable.components; ++component) {
-          auto classified = classify(mesh, element, vi, component, association);
-          const auto found = local_keys.find(classified.key);
-          if (found == local_keys.end()) {
-            local_keys.emplace(std::move(classified.key),
-                                LocalKeyInfo{classified.owned, classified.candidate_owner});
-          } else if (found->second.owned != classified.owned) {
-            refuse(
-                "DofMap: the same dof key was classified owned on one element and not-owned on "
-                "another (E-PHYSICS-DOFMAP-OWNERSHIP-CONFLICT) -- the mesh partition leaves this "
-                "sub-entity's ownership ambiguous under this port's convention (dof_map.hpp's own "
-                "header comment names the known edge case)");
-          }
-        }
-      }
-    }
-  }
-
-  std::vector<DofKey> owned_keys;
-  std::vector<DofKey> ghost_keys;
-  std::vector<int> ghost_candidate_owner;  // parallel to ghost_keys
-  for (auto& [key, info] : local_keys) {
-    if (info.owned) {
-      owned_keys.push_back(key);
-    } else {
-      ghost_keys.push_back(key);
-      ghost_candidate_owner.push_back(info.candidate_owner);
-    }
-  }
+  std::vector<DofKey> owned_keys, ghost_keys;
+  std::vector<int> ghost_candidate_owner;
+  classify_owned_and_ghost_dofs(owned_keys, ghost_keys, ghost_candidate_owner);
   const auto n_owned_here = static_cast<std::int64_t>(owned_keys.size());
 
   if (!fortran_communicator.has_value()) {
@@ -232,7 +191,83 @@ DofMap::DofMap(const spatial::Mesh& mesh, std::vector<Variable> variables, const
   }
 
 #if FUSE_HAVE_MPI
-  const auto reducer = linalg::make_mpi_reducer(*fortran_communicator);
+  resolve_numbering_collectively(make_mpi_parallel_environment(*fortran_communicator), owned_keys, ghost_keys,
+                                  ghost_candidate_owner);
+#else
+  refuse(
+      "DofMap: a communicator was given but this build has no MPI (FUSE_HAVE_MPI=0); build with "
+      "FUSE_ENABLE_MPI=ON to use the collective numbering path (E-PHYSICS-DOFMAP-MPI-REQUIRED)");
+#endif
+}
+
+DofMap::DofMap(const spatial::Mesh& mesh, std::vector<Variable> variables, const BasisRegistry& registry,
+               ParallelEnvironment environment)
+    : variables_(std::move(variables)), registry_(&registry), mesh_(&mesh) {
+  if (variables_.empty()) refuse("DofMap: at least one variable is required");
+  for (const auto& variable : variables_)
+    if (variable.components == 0) refuse("DofMap: a variable must have at least one component");
+
+  std::vector<DofKey> owned_keys, ghost_keys;
+  std::vector<int> ghost_candidate_owner;
+  classify_owned_and_ghost_dofs(owned_keys, ghost_keys, ghost_candidate_owner);
+  resolve_numbering_collectively(environment, owned_keys, ghost_keys, ghost_candidate_owner);
+}
+
+void DofMap::classify_owned_and_ghost_dofs(std::vector<DofKey>& owned_keys, std::vector<DofKey>& ghost_keys,
+                                            std::vector<int>& ghost_candidate_owner) const {
+  // ---- Pass 1: classify every dof touched by an OWNED element ---------
+  struct LocalKeyInfo {
+    bool owned;           // dof_map.hpp's own ownership convention
+    int candidate_owner;  // meaningful only when !owned (Classified's own field, same meaning)
+  };
+  std::map<DofKey, LocalKeyInfo> local_keys;
+  for (spatial::EntityHandle element = 1; element <= mesh_->n_elements(); ++element) {
+    if (!mesh_->is_element_owned(element)) continue;
+    const auto cell = cell_family(mesh_->element_kind(element));
+    for (unsigned vi = 0; vi < variables_.size(); ++vi) {
+      const auto& variable = variables_[vi];
+      const BasisKey basis_key{cell, variable.family, variable.order, variable.continuity};
+      if (!registry_->supports(basis_key))
+        refuse("DofMap: BasisRegistry has no basis for one variable's (cell, family, order, continuity)");
+      const Basis basis = registry_->create(basis_key);
+      for (const auto& association : basis.dof_associations()) {
+        for (unsigned component = 0; component < variable.components; ++component) {
+          auto classified = classify(*mesh_, element, vi, component, association);
+          const auto found = local_keys.find(classified.key);
+          if (found == local_keys.end()) {
+            local_keys.emplace(std::move(classified.key),
+                                LocalKeyInfo{classified.owned, classified.candidate_owner});
+          } else if (found->second.owned != classified.owned) {
+            refuse(
+                "DofMap: the same dof key was classified owned on one element and not-owned on "
+                "another (E-PHYSICS-DOFMAP-OWNERSHIP-CONFLICT) -- the mesh partition leaves this "
+                "sub-entity's ownership ambiguous under this port's convention (dof_map.hpp's own "
+                "header comment names the known edge case)");
+          }
+        }
+      }
+    }
+  }
+
+  owned_keys.clear();
+  ghost_keys.clear();
+  ghost_candidate_owner.clear();
+  for (auto& [key, info] : local_keys) {
+    if (info.owned) {
+      owned_keys.push_back(key);
+    } else {
+      ghost_keys.push_back(key);
+      ghost_candidate_owner.push_back(info.candidate_owner);
+    }
+  }
+}
+
+void DofMap::resolve_numbering_collectively(const ParallelEnvironment& environment,
+                                             const std::vector<DofKey>& owned_keys,
+                                             const std::vector<DofKey>& ghost_keys,
+                                             const std::vector<int>& ghost_candidate_owner) {
+  const auto n_owned_here = static_cast<std::int64_t>(owned_keys.size());
+  const auto& reducer = environment.reducer;
   const int rank = reducer->rank();
   const int n_ranks = reducer->size();
 
@@ -373,25 +408,28 @@ DofMap::DofMap(const spatial::Mesh& mesh, std::vector<Variable> variables, const
              "get exactly one answer back",
              recv_answers.size(), request_origin_index.size());
 
-  // Agree before refusing: an unresolved
-  // ghost is a LOCAL finding, and a local refusal here would leave the
-  // other ranks numbering a dof map this rank never finishes. One max
-  // reduction carries the worst local count to every rank, and every rank
-  // then refuses with the same code; the message names how many ghosts
-  // went unresolved in total.
+  // Agree before refusing (fuse/linalg/collective_agreement.hpp's own
+  // header comment): an unresolved ghost is a LOCAL finding, and a local
+  // refusal here would leave the other ranks numbering a dof map this
+  // rank never finishes. agree_outcome() carries the lowest-numbered
+  // rank with an unresolved ghost, and that rank's own count, to every
+  // rank identically.
   std::size_t unresolved_here = 0;
   for (const auto global_index : recv_answers)
     if (global_index == kKeyNotOwnedHere) ++unresolved_here;
-  const double unresolved_total = reducer->sum(static_cast<double>(unresolved_here));
-  if (unresolved_total > 0.0) {
-    const std::string message =
-        "DofMap: " + std::to_string(static_cast<std::size_t>(unresolved_total)) +
-        " ghost dof(s) across all ranks were not reported as OWNED by their candidate owner "
-        "(E-PHYSICS-DOFMAP-GHOST-UNRESOLVED; this rank's own share: " + std::to_string(unresolved_here) +
-        ") -- the sub-entity-ownership convention (dof_map.hpp's own header comment) leaves them "
-        "unowned anywhere, the partition topology that convention's own known edge case names";
-    refuse(message.c_str());
-  }
+  const Result<void> local =
+      unresolved_here == 0
+          ? Result<void>::success()
+          : Result<void>(Failure{"E-PHYSICS-DOFMAP-GHOST-UNRESOLVED",
+                                  std::to_string(unresolved_here) +
+                                      " ghost dof(s) on this rank were not reported as OWNED by their "
+                                      "candidate owner -- the sub-entity-ownership convention "
+                                      "(dof_map.hpp's own header comment) leaves them unowned anywhere, "
+                                      "the partition topology that convention's own known edge case "
+                                      "names"});
+  const auto agreed =
+      linalg::agree_outcome(reducer, local, "E-PHYSICS-DOFMAP-GHOST-UNRESOLVED", "DofMap::resolve_numbering_collectively");
+  if (!agreed.ok()) refuse(agreed.error().message.c_str());
   for (std::size_t k = 0; k < recv_answers.size(); ++k) {
     const auto global_index = recv_answers[k];
     const auto& key = ghost_keys[request_origin_index[k]];
@@ -399,11 +437,6 @@ DofMap::DofMap(const spatial::Mesh& mesh, std::vector<Variable> variables, const
     ghost_indices_.push_back(global_index);
     local_to_global_.push_back(global_index);
   }
-#else
-  refuse(
-      "DofMap: a communicator was given but this build has no MPI (FUSE_HAVE_MPI=0); build with "
-      "FUSE_ENABLE_MPI=ON to use the collective numbering path (E-PHYSICS-DOFMAP-MPI-REQUIRED)");
-#endif
 }
 
 void DofMap::dof_indices(spatial::EntityHandle element, std::vector<std::int64_t>& indices) const {

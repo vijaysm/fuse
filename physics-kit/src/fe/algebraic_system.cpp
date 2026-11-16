@@ -184,14 +184,18 @@ void eliminate_dirichlet_rows(std::vector<linalg::Triplet>& triplets, std::int64
 
 AlgebraicSystem::AlgebraicSystem(const spatial::Mesh& mesh, const DofMap& dof_map,
                                   std::optional<int> fortran_communicator)
-    : mesh_(&mesh), dof_map_(&dof_map), fortran_communicator_(fortran_communicator) {
+    : mesh_(&mesh), dof_map_(&dof_map) {
   if (!fortran_communicator.has_value()) {
-    reducer_ = linalg::make_serial_reducer();
-    exchanger_ = linalg::make_serial_exchanger();
+    const auto environment = make_serial_parallel_environment();
+    reducer_ = environment.reducer;
+    make_exchanger_ = environment.make_exchanger;
+    exchanger_ = make_exchanger_({}, 0);
     return;
   }
 #if FUSE_HAVE_MPI
-  reducer_ = linalg::make_mpi_reducer(*fortran_communicator);
+  const auto environment = make_mpi_parallel_environment(*fortran_communicator);
+  reducer_ = environment.reducer;
+  make_exchanger_ = environment.make_exchanger;
   const auto& row_lo = dof_map_->row_lo_by_rank();
   linalg::GhostPattern pattern;
   pattern.owner_rank.reserve(dof_map_->ghost_indices().size());
@@ -201,11 +205,24 @@ AlgebraicSystem::AlgebraicSystem(const spatial::Mesh& mesh, const DofMap& dof_ma
     pattern.owner_rank.push_back(owner);
     pattern.remote_local_index.push_back(ghost_global - row_lo.at(static_cast<std::size_t>(owner)));
   }
-  exchanger_ = linalg::make_mpi_exchanger(*fortran_communicator, pattern,
-                                           static_cast<std::size_t>(dof_map_->n_local_dofs()));
+  exchanger_ = make_exchanger_(pattern, static_cast<std::size_t>(dof_map_->n_local_dofs()));
 #else
   refuse("AlgebraicSystem: a communicator was given but this build has no MPI (FUSE_HAVE_MPI=0)");
 #endif
+}
+
+AlgebraicSystem::AlgebraicSystem(const spatial::Mesh& mesh, const DofMap& dof_map, ParallelEnvironment environment)
+    : mesh_(&mesh), dof_map_(&dof_map), reducer_(environment.reducer), make_exchanger_(environment.make_exchanger) {
+  const auto& row_lo = dof_map_->row_lo_by_rank();
+  linalg::GhostPattern pattern;
+  pattern.owner_rank.reserve(dof_map_->ghost_indices().size());
+  pattern.remote_local_index.reserve(dof_map_->ghost_indices().size());
+  for (const auto ghost_global : dof_map_->ghost_indices()) {
+    const int owner = owner_of(row_lo, ghost_global);
+    pattern.owner_rank.push_back(owner);
+    pattern.remote_local_index.push_back(ghost_global - row_lo.at(static_cast<std::size_t>(owner)));
+  }
+  exchanger_ = make_exchanger_(pattern, static_cast<std::size_t>(dof_map_->n_local_dofs()));
 }
 
 linalg::DistVector AlgebraicSystem::new_vector() const {
@@ -216,16 +233,7 @@ linalg::DistVector AlgebraicSystem::new_vector() const {
 
 linalg::DistVector AlgebraicSystem::new_vector_for(const linalg::DistSparseMatrix& matrix) const {
   const auto owned_n = static_cast<std::size_t>(dof_map_->n_local_dofs());
-  std::shared_ptr<const linalg::GhostExchanger> exchanger;
-  if (!fortran_communicator_.has_value()) {
-    exchanger = linalg::make_serial_exchanger();
-  } else {
-#if FUSE_HAVE_MPI
-    exchanger = linalg::make_mpi_exchanger(*fortran_communicator_, matrix.ghost_pattern(), owned_n);
-#else
-    refuse("AlgebraicSystem::new_vector_for: a communicator was given but this build has no MPI (FUSE_HAVE_MPI=0)");
-#endif
-  }
+  auto exchanger = make_exchanger_(matrix.ghost_pattern(), owned_n);
   linalg::DistVector v(owned_n, std::move(exchanger), reducer_);
   v.set_zero();
   return v;
