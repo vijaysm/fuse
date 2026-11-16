@@ -22,6 +22,11 @@
 //
 // run_emulated_ranks(size, body) calls body(rank, reducer) on `size`
 // threads and returns when all have left.
+//
+// emulated_exchanger_factory(reducer) gives the matching
+// fuse::linalg::GhostExchanger factory: an update is one collective call in
+// which every rank contributes its owned values and reads each of its
+// ghosts from the owned values of the rank that owns it.
 
 #include <chrono>
 #include <condition_variable>
@@ -254,9 +259,67 @@ class EmulatedReducer final : public fuse::linalg::Reducer {
     return received;
   }
 
+  friend std::function<std::shared_ptr<const fuse::linalg::GhostExchanger>(const fuse::linalg::GhostPattern&, std::size_t)>
+  emulated_exchanger_factory(const std::shared_ptr<const fuse::linalg::Reducer>& reducer);
+
   std::shared_ptr<EmulatedCommunicator> communicator_;
   int rank_;
 };
+
+/// fuse::linalg::GhostExchanger for one emulated rank and one ghost
+/// pattern. update() is collective, as under MPI: every rank calls it.
+/// The collective call is made first and the arguments checked after it,
+/// so a rank whose arguments are refused does not leave the others waiting.
+class EmulatedGhostExchanger final : public fuse::linalg::GhostExchanger {
+ public:
+  EmulatedGhostExchanger(std::shared_ptr<EmulatedCommunicator> communicator, int rank,
+                         fuse::linalg::GhostPattern pattern, std::size_t owned_n)
+      : communicator_(std::move(communicator)), rank_(rank), pattern_(std::move(pattern)), owned_n_(owned_n) {}
+
+  [[nodiscard]] std::size_t ghost_size() const override { return pattern_.owner_rank.size(); }
+
+  [[nodiscard]] fuse::Result<void> update(const double* owned, std::size_t owned_n, double* ghosts,
+                                          std::size_t ghost_n) const override {
+    const auto all = communicator_->rendezvous(rank_, "ghost update", detail::to_bytes(owned, owned_n));
+    if (owned_n != owned_n_ || ghost_n != ghost_size())
+      return fuse::Failure{"E-TEST-EMULATED-EXCHANGER-SIZE",
+                           "emulated ghost update on rank " + std::to_string(rank_) + ": " + std::to_string(owned_n) +
+                               " owned and " + std::to_string(ghost_n) + " ghost entries passed, the exchanger was built for " +
+                               std::to_string(owned_n_) + " and " + std::to_string(ghost_size())};
+    for (std::size_t g = 0; g < ghost_n; ++g) {
+      const int owner = pattern_.owner_rank[g];
+      const std::int64_t index = pattern_.remote_local_index[g];
+      const bool owner_exists = owner >= 0 && owner < communicator_->size();
+      const std::size_t owner_n = owner_exists ? all[static_cast<std::size_t>(owner)].size() / sizeof(double) : 0;
+      if (!owner_exists || index < 0 || static_cast<std::size_t>(index) >= owner_n)
+        return fuse::Failure{"E-TEST-EMULATED-EXCHANGER-PATTERN",
+                             "emulated ghost update on rank " + std::to_string(rank_) + ": ghost " + std::to_string(g) +
+                                 " names entry " + std::to_string(index) + " of rank " + std::to_string(owner) +
+                                 ", which owns " + std::to_string(owner_n) + " entries"};
+      std::memcpy(&ghosts[g], all[static_cast<std::size_t>(owner)].data() + static_cast<std::size_t>(index) * sizeof(double),
+                  sizeof(double));
+    }
+    return fuse::Result<void>::success();
+  }
+
+ private:
+  std::shared_ptr<EmulatedCommunicator> communicator_;
+  int rank_;
+  fuse::linalg::GhostPattern pattern_;
+  std::size_t owned_n_;
+};
+
+/// The exchanger factory that belongs to an emulated rank's reducer.
+inline std::function<std::shared_ptr<const fuse::linalg::GhostExchanger>(const fuse::linalg::GhostPattern&, std::size_t)>
+emulated_exchanger_factory(const std::shared_ptr<const fuse::linalg::Reducer>& reducer) {
+  const auto emulated = std::dynamic_pointer_cast<const EmulatedReducer>(reducer);
+  if (!emulated) throw std::invalid_argument("emulated_exchanger_factory: the reducer is not an EmulatedReducer");
+  return [communicator = emulated->communicator_, rank = emulated->rank_](
+             const fuse::linalg::GhostPattern& pattern,
+             std::size_t owned_n) -> std::shared_ptr<const fuse::linalg::GhostExchanger> {
+    return std::make_shared<EmulatedGhostExchanger>(communicator, rank, pattern, owned_n);
+  };
+}
 
 /// What each rank's body ended with: an empty string for a body that
 /// returned, the exception's what() for one that threw.

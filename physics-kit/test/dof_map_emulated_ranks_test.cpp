@@ -13,6 +13,8 @@
 
 #include "fuse_physics/fe/dof_map.hpp"
 
+#include "fuse_physics/fe/algebraic_system.hpp"
+
 #include <cstdint>
 #include <mutex>
 #include <stdexcept>
@@ -29,6 +31,7 @@
 
 namespace {
 
+using fuse::physics::fe::AlgebraicSystem;
 using fuse::physics::fe::BasisContinuity;
 using fuse::physics::fe::BasisRegistry;
 using fuse::physics::fe::DofMap;
@@ -70,7 +73,7 @@ Mesh build_strip(int rank, int size, std::int64_t ghost_gid_shift = 0) {
 }
 
 // DofMap asks its environment for a reducer only; an exchanger is asked
-// for by the algebraic system, not here.
+// for by the algebraic system (assembling_environment_of below).
 ParallelEnvironment environment_of(const std::shared_ptr<const fuse::linalg::Reducer>& reducer) {
   ParallelEnvironment environment;
   environment.reducer = reducer;
@@ -162,6 +165,74 @@ TEST(DofMapEmulatedRanksTest, AGhostItsOwnerDoesNotHoldIsRefusedOnEveryRankNamin
       EXPECT_NE(error.find(expected_origin), std::string::npos) << "size " << size << " rank " << rank << ": " << error;
       EXPECT_EQ(error, outcome.error[0]) << "every rank must refuse with the identical message";
     }
+  }
+}
+
+ParallelEnvironment assembling_environment_of(const std::shared_ptr<const fuse::linalg::Reducer>& reducer) {
+  ParallelEnvironment environment;
+  environment.reducer = reducer;
+  environment.make_exchanger = fuse::test::emulated_exchanger_factory(reducer);
+  return environment;
+}
+
+// Assembly over the strip on 2 and 3 emulated ranks. Every element adds 1
+// to each of its two dofs and the matrix [[2, 1], [1, 2]]. The strip has
+// N = 1 + 2 + ... + size elements and N + 1 vertices, numbered in order,
+// so the assembled vector is 1 at the two end vertices and 2 elsewhere,
+// and the matrix applied to the vector of ones is 3 at the ends and 6
+// elsewhere, whichever rank assembled the element. All values are small
+// integers, so the comparisons are exact.
+TEST(DofMapEmulatedRanksTest, VectorAndMatrixAssemblyOverTheStripMatchTheClosedForm) {
+  for (const int size : {2, 3}) {
+    const std::int64_t last_dof = elements_before(size);
+    std::vector<std::string> wrong(static_cast<std::size_t>(size));
+    const auto outcome = fuse::test::run_emulated_ranks(
+        size, [&](int rank, const std::shared_ptr<const fuse::linalg::Reducer>& reducer) {
+          const Mesh mesh = build_strip(rank, size);
+          BasisRegistry registry;
+          const Variable u{"u", FieldBasisFamily::LagrangeNodal, 1, BasisContinuity::cG, 1};
+          const auto environment = assembling_environment_of(reducer);
+          const DofMap dof_map(mesh, {u}, registry, environment);
+          const AlgebraicSystem system(mesh, dof_map, environment);
+          std::string& mine = wrong[static_cast<std::size_t>(rank)];
+
+          auto load = system.new_vector();
+          const auto assembled = system.assemble_vector(
+              [](fuse::physics::spatial::EntityHandle, const std::vector<std::int64_t>& indices,
+                 std::vector<std::pair<std::int64_t, double>>& out) {
+                for (const auto index : indices) out.emplace_back(index, 1.0);
+              },
+              load);
+          if (!assembled.ok()) throw std::runtime_error("assemble_vector: " + assembled.error().message);
+
+          const auto matrix = system.assemble_matrix(
+              [](fuse::physics::spatial::EntityHandle, const std::vector<std::int64_t>& indices,
+                 std::vector<fuse::linalg::Triplet>& out) {
+                for (std::size_t a = 0; a < indices.size(); ++a)
+                  for (std::size_t b = 0; b < indices.size(); ++b)
+                    out.push_back({indices[a], indices[b], a == b ? 2.0 : 1.0});
+              });
+          if (!matrix.ok()) throw std::runtime_error("assemble_matrix: " + matrix.error().message);
+          auto ones = system.new_vector_for(matrix.value());
+          auto product = system.new_vector_for(matrix.value());
+          for (std::size_t i = 0; i < ones.owned_size(); ++i) ones.data()[i] = 1.0;
+          const auto applied = matrix.value().apply(ones, product);
+          if (!applied.ok()) throw std::runtime_error("apply: " + applied.error().message);
+
+          if (load.owned_size() != static_cast<std::size_t>(dof_map.n_local_dofs())) mine += "owned size; ";
+          for (std::size_t i = 0; i < load.owned_size(); ++i) {
+            const std::int64_t global = dof_map.first_owned_dof() + static_cast<std::int64_t>(i);
+            const bool end = global == 0 || global == last_dof;
+            if (load.data()[i] != (end ? 1.0 : 2.0))
+              mine += "vector at dof " + std::to_string(global) + " is " + std::to_string(load.data()[i]) + "; ";
+            if (product.data()[i] != (end ? 3.0 : 6.0))
+              mine += "matrix row sum at dof " + std::to_string(global) + " is " + std::to_string(product.data()[i]) + "; ";
+          }
+        });
+    ASSERT_TRUE(outcome.ok()) << "size " << size << "\n" << outcome.describe();
+    for (int rank = 0; rank < size; ++rank)
+      EXPECT_TRUE(wrong[static_cast<std::size_t>(rank)].empty())
+          << "size " << size << " rank " << rank << ": " << wrong[static_cast<std::size_t>(rank)];
   }
 }
 

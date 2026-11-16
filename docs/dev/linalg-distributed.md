@@ -141,8 +141,11 @@ A collective call that cannot complete does not hang: ranks that make different 
 leaves its body while others wait for it, and a call not joined within the time limit each end in
 one named failure that every waiting rank receives. `linalg.emulated_ranks` checks the reductions,
 both gathers and both `alltoallv` overloads against known data on 1, 2 and 3 ranks, and each of
-those failures. There is no emulated `GhostExchanger` yet, so code that exchanges ghost values
-(distributed vectors and matrices on more than one rank) still runs only under MPI.
+those failures. `fuse::test::emulated_exchanger_factory(reducer)` gives the matching
+`GhostExchanger` factory: an update is one collective call in which every rank contributes its owned
+values and reads each ghost from the rank that owns it. The same row checks a `DistVector` built on
+it (ghost update, `dot`, `norm_inf` over 1, 2 and 3 ranks) and the refusal of a pattern or a size the
+exchanger cannot serve.
 
 `physics-kit`'s `DofMap::resolve_numbering_collectively` is the first
 caller: when a ghost dof is not reported as owned by the rank named as its

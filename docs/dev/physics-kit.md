@@ -499,10 +499,10 @@ fails by construction.
   GeometryMap lookup), valid for any basis order including a P2 basis's own edge/face dofs
   (`physics.dof_map`'s own `DofsOnSideMatchesGeometricSideMembershipForP2Quad9` and `physics.
   boundary_condition`'s own `ResolveWithP2BasisIncludesEdgeDofsOnTheBoundary` measure this).
-- The numbering of the DOF map runs on several emulated ranks in the quick tier
-  (`physics.dof_map_emulated_ranks`), its agreed refusal of an unresolved ghost included. The
-  algebraic system on more than one rank does not: it needs a ghost exchanger, which the emulated
-  ranks do not provide, so its multi-rank assembly runs only in the MPI rows.
+- The emulated-rank row (`physics.dof_map_emulated_ranks`) covers the numbering, its agreed refusal
+  of an unresolved ghost, and vector and matrix assembly with entries sent to the owning rank, on a
+  one-dimensional strip with one unknown per vertex. Unknowns on edges, faces and cell interiors, and
+  two- and three-dimensional partitions, run on more than one rank only in the MPI rows.
 - `BoundaryConditionManager` and `DiffusionReactionSystem` are single-rank
   (`E-PHYSICS-BC-MPI-NOT-SUPPORTED`). On several ranks the Dirichlet dofs of a rank that holds no
   boundary side touching them have to be found through an assembled marker, and the identity row of
