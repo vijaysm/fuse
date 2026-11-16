@@ -1,7 +1,7 @@
-// test/support/emulated_ranks.hpp: the emulated Reducer returns what the
-// Reducer contract (fuse/linalg/comm.hpp) states for known data on 1, 2
-// and 3 ranks, and a collective call that cannot complete ends in a named
-// failure on every rank, never in a hang.
+// test/support/emulated_ranks.hpp: the emulated Reducer and GhostExchanger
+// return what their contracts (fuse/linalg/comm.hpp) state for known data
+// on 1, 2 and 3 ranks, and a collective call that cannot complete ends in
+// a named failure on every rank, never in a hang.
 
 #include "emulated_ranks.hpp"
 
@@ -13,6 +13,8 @@
 #include <vector>
 
 #include <gtest/gtest.h>
+
+#include "fuse/linalg/dist_vector.hpp"
 
 namespace {
 
@@ -104,6 +106,67 @@ TEST(EmulatedRanks, AlltoallvRoutesEachSliceToItsDestinationInSourceOrder) {
     EXPECT_TRUE(outcome.ok()) << outcome.describe();
     EXPECT_TRUE(checks.failed.empty()) << "size " << size << ": " << checks.failed.front();
   }
+}
+
+// Rank r owns r + 2 entries, entry i holding 100 r + i. Its ghosts are the
+// first and the last owned entry of every other rank. After an update each
+// ghost holds its owner's value; norms and dot products reduce over the
+// owned entries of every rank and are exact (small integers).
+TEST(EmulatedRanks, GhostUpdateAndReductionsOfADistVector) {
+  for (const int size : {1, 2, 3}) {
+    Checks checks;
+    double expected_dot = 0.0;
+    for (int r = 0; r < size; ++r)
+      for (int i = 0; i < r + 2; ++i) expected_dot += (100.0 * r + i) * (100.0 * r + i);
+    const auto outcome = run_emulated_ranks(size, [&](int rank, const RankBody& reducer) {
+      fuse::linalg::GhostPattern pattern;
+      for (int other = 0; other < size; ++other) {
+        if (other == rank) continue;
+        pattern.owner_rank.push_back(other);
+        pattern.remote_local_index.push_back(0);
+        pattern.owner_rank.push_back(other);
+        pattern.remote_local_index.push_back(other + 1);
+      }
+      const auto owned_n = static_cast<std::size_t>(rank) + 2;
+      fuse::linalg::DistVector x(owned_n, fuse::test::emulated_exchanger_factory(reducer)(pattern, owned_n), reducer);
+      checks.require(x.ghost_size() == 2 * static_cast<std::size_t>(size - 1), "ghost count");
+      for (std::size_t i = 0; i < owned_n; ++i) x.data()[i] = 100.0 * rank + static_cast<double>(i);
+      const auto updated = x.update_ghosts();
+      checks.require(updated.ok(), "update_ghosts");
+      std::size_t g = owned_n;
+      for (int other = 0; other < size; ++other) {
+        if (other == rank) continue;
+        checks.require(x.data()[g++] == 100.0 * other, "first entry of the owner");
+        checks.require(x.data()[g++] == 100.0 * other + other + 1, "last entry of the owner");
+      }
+      checks.require(x.dot(x) == expected_dot, "dot over every rank");
+      checks.require(x.norm_inf() == 100.0 * (size - 1) + size, "norm_inf over every rank");
+    });
+    EXPECT_TRUE(outcome.ok()) << outcome.describe();
+    EXPECT_TRUE(checks.failed.empty()) << "size " << size << ": " << checks.failed.front();
+  }
+}
+
+// A ghost that names an entry its owner does not have, and an update with
+// a size other than the one the exchanger was built for, are refused by
+// code on the rank concerned; the other rank's update completes.
+TEST(EmulatedRanks, GhostUpdateRefusesAPatternOrSizeItCannotServe) {
+  std::vector<std::string> code(2);
+  const auto outcome = run_emulated_ranks(2, [&](int rank, const RankBody& reducer) {
+    fuse::linalg::GhostPattern pattern;
+    pattern.owner_rank = {1 - rank};
+    pattern.remote_local_index = {rank == 0 ? 7 : 0};  // rank 1 owns 2 entries: 7 does not exist
+    const auto exchanger = fuse::test::emulated_exchanger_factory(reducer)(pattern, 2);
+    const double owned[2] = {1.0, 2.0};
+    double ghost[1] = {0.0};
+    const auto first = exchanger->update(owned, 2, ghost, 1);
+    const auto second = exchanger->update(owned, 1, ghost, 1);  // rank 1 passes a wrong owned size too
+    code[static_cast<std::size_t>(rank)] =
+        (first.ok() ? std::string("ok") : first.error().code) + " " + (second.ok() ? std::string("ok") : second.error().code);
+  });
+  EXPECT_TRUE(outcome.ok()) << outcome.describe();
+  EXPECT_EQ(code[0], "E-TEST-EMULATED-EXCHANGER-PATTERN E-TEST-EMULATED-EXCHANGER-SIZE");
+  EXPECT_EQ(code[1], "ok E-TEST-EMULATED-EXCHANGER-SIZE");
 }
 
 TEST(EmulatedRanks, RanksMakingDifferentCollectiveCallsFailOnEveryRank) {

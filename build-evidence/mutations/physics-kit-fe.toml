@@ -432,3 +432,47 @@ new = '''local;'''
 target = "fuse_physics_dof_map_emulated_ranks_test"
 test = "physics.dof_map_emulated_ranks"
 # DofMapEmulatedRanksTest.AGhostItsOwnerDoesNotHoldIsRefusedOnEveryRankNamingTheOrigin fails: the other ranks do not refuse.
+
+[[mutation]]
+id = "dof-map-first-owned-dof-includes-own-count"
+area = "physics-kit"
+describes = "The first owned dof of a rank adds the rank's own count to those of the ranks before it, so owned ranges of consecutive ranks are shifted."
+file = "physics-kit/src/fe/dof_map.cpp"
+old = '''    if (r < rank) first_owned_ += count_r;'''
+new = '''    if (r <= rank) first_owned_ += count_r;'''
+target = "fuse_physics_dof_map_emulated_ranks_test"
+test = "physics.dof_map_emulated_ranks"
+# StripIsNumberedContiguouslyByRankWithGhostsResolved fails on first_owned_dof.
+
+[[mutation]]
+id = "dof-map-row-offsets-by-rank-not-accumulated"
+area = "physics-kit"
+describes = "The table of first owned dofs by rank is all zeros, so a ghost dof's owner and its position there are resolved wrongly."
+file = "physics-kit/src/fe/dof_map.cpp"
+old = '''    row_lo_by_rank_[static_cast<std::size_t>(r)] = n_dofs_;'''
+new = '''    row_lo_by_rank_[static_cast<std::size_t>(r)] = 0;'''
+target = "fuse_physics_dof_map_emulated_ranks_test"
+test = "physics.dof_map_emulated_ranks"
+# StripIsNumberedContiguouslyByRankWithGhostsResolved fails on row_lo_by_rank.
+
+[[mutation]]
+id = "algebraic-system-received-foreign-entries-dropped"
+area = "physics-kit"
+describes = "Entries another rank assembled for a dof this rank owns are received and discarded."
+file = "physics-kit/src/fe/algebraic_system.cpp"
+old = '''    if (in_range_fn(entry)) result.push_back(entry);'''
+new = '''    if (false && in_range_fn(entry)) result.push_back(entry);'''
+target = "fuse_physics_dof_map_emulated_ranks_test"
+test = "physics.dof_map_emulated_ranks"
+# VectorAndMatrixAssemblyOverTheStripMatchTheClosedForm fails at the first dof of every rank after the first.
+
+[[mutation]]
+id = "algebraic-system-foreign-entries-sent-as-zero"
+area = "physics-kit"
+describes = "Entries assembled for a dof another rank owns are sent with the value zero."
+file = "physics-kit/src/fe/algebraic_system.cpp"
+old = '''      send_values.push_back(value_of(*entry));'''
+new = '''      send_values.push_back(0.0 * value_of(*entry));'''
+target = "fuse_physics_dof_map_emulated_ranks_test"
+test = "physics.dof_map_emulated_ranks"
+# VectorAndMatrixAssemblyOverTheStripMatchTheClosedForm fails at the first dof of every rank after the first.
