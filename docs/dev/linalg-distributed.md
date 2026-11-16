@@ -93,6 +93,62 @@ any one of them does, the same "global collective discipline"
 (docs/dev/partitioning.md). `DistSparseMatrix::apply` calls it exactly
 once, at the start, before either local CSR product.
 
+## Collective agreement over a `Reducer`
+
+`fuse::linalg::agree_outcome` (`collective_agreement.hpp`) agrees a
+per-rank `Result<void>` across every participant a `Reducer` was built
+over, the same contract `fuse::agree_outcome`
+(`fuse/field/collective_agreement.hpp`) provides over an MPI
+communicator's Fortran handle: a collective path never returns on a
+locally computed condition, so every rank, the one that refused included,
+returns the identical `Failure` -- its `code` the agreed code the caller
+names, its `origin_rank` and `origin_code` the lowest-numbered refusing
+rank and that rank's own `Failure::code`, its `message` starting with the
+origin rank and the refusing-rank count followed by the origin's own
+message verbatim.
+
+It is a separate function from `fuse::agree_outcome` because `fuse::field` links only `fuse::base`
+and names no `Reducer`, and a caller that links `fuse::linalg` but not `fuse::field` (physics-kit)
+needs it. It is built from `Reducer::sum`, `max` and `allgather` alone, so any `Reducer` serves:
+the MPI one, the serial one, and the emulated ranks of the tests.
+
+1. Every rank encodes `candidate = refused * (size() - rank())` (`refused`
+   is 1.0 on a refusing rank, 0.0 otherwise) and reduces it with `max()`:
+   a refusing rank's own `size() - rank()` strictly decreases as `rank()`
+   increases, so the maximum over refusing ranks belongs to the smallest
+   one -- `origin_rank = size() - max_candidate`, identical on every rank
+   from this ONE reduction. `sum(refused)` gives the refusing-rank count
+   from a second, independent reduction over the same local value.
+2. If the count is zero, every rank returns success with no further
+   communication.
+3. Otherwise the origin's payload is its code, a NUL and its message; every other rank's payload is
+   empty. `max()` over the payload lengths is therefore the origin's length, and every rank
+   allgathers that many `int64` values, one per byte. Every rank reads the slice of `origin_rank` and
+   splits it at the first NUL; the message is everything after it, byte for byte.
+
+Every reduced quantity is an integer held in a double (0 or 1, a rank count, a byte count), for
+which `sum` and `max` are exact. `linalg.collective_agreement` runs the agreement on 1 to 4 emulated
+ranks: no refusal, one refusing rank at each position, two refusing ranks with payloads of different
+lengths, and messages that are empty, contain a NUL, or contain bytes above 127.
+
+## Emulated ranks
+
+`test/support/emulated_ranks.hpp` runs N ranks as N threads of one process.
+`fuse::test::run_emulated_ranks(size, body)` calls `body(rank, reducer)` on each thread with a
+`Reducer` whose collective functions block until every rank has made the same call and then return
+what the MPI implementation returns for the same arguments, reductions being combined in rank order.
+A collective call that cannot complete does not hang: ranks that make different calls, a rank that
+leaves its body while others wait for it, and a call not joined within the time limit each end in
+one named failure that every waiting rank receives. `linalg.emulated_ranks` checks the reductions,
+both gathers and both `alltoallv` overloads against known data on 1, 2 and 3 ranks, and each of
+those failures. There is no emulated `GhostExchanger` yet, so code that exchanges ghost values
+(distributed vectors and matrices on more than one rank) still runs only under MPI.
+
+`physics-kit`'s `DofMap::resolve_numbering_collectively` is the first
+caller: when a ghost dof is not reported as owned by the rank named as its
+owner, every rank refuses with the lowest-numbered affected rank's own
+count and message.
+
 ## The column split: diagonal block vs. off-process block
 
 `DistSparseMatrix::from_triplets` takes a COO list in GLOBAL row/column

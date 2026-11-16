@@ -1448,6 +1448,8 @@ fuse_add_gtest(linalg least_squares THROWS)
 fuse_add_gtest(linalg dist_vector THROWS)
 fuse_add_gtest(linalg dist_sparse_matrix THROWS)
 fuse_add_gtest(linalg comm)
+fuse_add_gtest(linalg collective_agreement)
+fuse_add_gtest(linalg emulated_ranks)
 fuse_add_gtest(linalg preconditioner THROWS)
 fuse_add_gtest(linalg gmres_attainable_accuracy)
 # Native preconditioned conjugate gradient and restarted,
