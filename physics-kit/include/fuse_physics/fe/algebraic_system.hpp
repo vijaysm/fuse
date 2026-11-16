@@ -32,6 +32,7 @@
 #include "fuse/linalg/dist_sparse_matrix.hpp"
 #include "fuse/linalg/dist_vector.hpp"
 #include "fuse_physics/fe/dof_map.hpp"
+#include "fuse_physics/fe/parallel_environment.hpp"
 
 namespace fuse::physics::fe {
 
@@ -78,6 +79,12 @@ class AlgebraicSystem {
   /// already-tested surface for this file's sole use.
   AlgebraicSystem(const spatial::Mesh& mesh, const DofMap& dof_map,
                    std::optional<int> fortran_communicator = std::nullopt);
+
+  /// The same object, built from an already-resolved ParallelEnvironment
+  /// rather than a Fortran communicator handle -- the seam an emulated-
+  /// rank test harness uses to run this class's own collective assembly
+  /// (ordinarily reached only under MPI) at tier 0.
+  AlgebraicSystem(const spatial::Mesh& mesh, const DofMap& dof_map, ParallelEnvironment environment);
 
   [[nodiscard]] const DofMap& dof_map() const noexcept { return *dof_map_; }
   [[nodiscard]] std::shared_ptr<const linalg::Reducer> reducer() const noexcept { return reducer_; }
@@ -134,7 +141,12 @@ class AlgebraicSystem {
   const DofMap* dof_map_;
   std::shared_ptr<const linalg::Reducer> reducer_;
   std::shared_ptr<const linalg::GhostExchanger> exchanger_;
-  std::optional<int> fortran_communicator_;  ///< kept for `new_vector_for`'s exchanger
+  /// kept for `new_vector_for`'s own fresh exchanger, built for whatever
+  /// ghost pattern THAT matrix carries -- replaces the former
+  /// `fortran_communicator_` member now that resolving a communicator
+  /// into a factory is ParallelEnvironment's own job.
+  std::function<std::shared_ptr<const linalg::GhostExchanger>(const linalg::GhostPattern&, std::size_t)>
+      make_exchanger_;
 };
 
 }  // namespace fuse::physics::fe
