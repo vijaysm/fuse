@@ -2375,6 +2375,7 @@ add_test(NAME install.consumer_find_package
           "-DCMAKE_PREFIX_PATH=${CMAKE_PREFIX_PATH}"
           "-DFUSE_CONSUMER_DEP_ARGS=${_fuse_consumer_dep_args}"
           "-DFUSE_WITH_PHYSICS_KIT=${FUSE_ENABLE_PHYSICS_KIT}"
+          "-DFUSE_WITH_PETSC=${FUSE_ENABLE_PETSC}"
           -P ${CMAKE_CURRENT_SOURCE_DIR}/install_consumer/run-smoke-test.cmake
 )
 set_tests_properties(install.consumer_find_package PROPERTIES

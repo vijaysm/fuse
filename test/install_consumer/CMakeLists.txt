@@ -27,3 +27,19 @@ if(WITH_PHYSICS_KIT)
   add_executable(consumer_physics main_physics.cpp)
   target_link_libraries(consumer_physics PRIVATE fuse::physics_kit)
 endif()
+
+# WITH_PETSC is passed by run-smoke-test.cmake from the installing build's
+# FUSE_ENABLE_PETSC. A second consumer links fuse::petsc, which proves that
+# the installed package defines every target that library's link interface
+# names and that the recorded link line resolves. It is built and not run:
+# running it would initialise MPI.
+option(WITH_PETSC "link the installed fuse::petsc" OFF)
+if(WITH_PETSC)
+  if(NOT TARGET fuse::petsc)
+    message(FATAL_ERROR "the package was built with PETSc but does not export fuse::petsc")
+  endif()
+  add_executable(consumer_petsc main_petsc.cpp)
+  target_link_libraries(consumer_petsc PRIVATE fuse::petsc)
+elseif(TARGET fuse::petsc)
+  message(FATAL_ERROR "an install without PETSc still exports fuse::petsc")
+endif()

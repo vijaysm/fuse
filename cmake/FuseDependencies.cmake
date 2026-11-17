@@ -1243,6 +1243,28 @@ macro(fuse_resolve_dependencies)
     if(NOT TARGET MPI::MPI_C)
       find_package(MPI REQUIRED COMPONENTS C)
     endif()
+    # Baked into the installed package config (cmake/fuse-couplerConfig.cmake.in).
+    # fuse::petsc links PkgConfig::PETSc and MPI::MPI_C privately, and the
+    # exported link interface of a static library still names both targets
+    # ($<LINK_ONLY:...>), so a consumer's find_package(fuse-coupler) must
+    # find them defined. They are recreated there from these properties,
+    # as absolute paths, for the reason the MOAB target is: a consumer need
+    # not have pkg-config, PETSc's .pc file on its search path, or the C
+    # language enabled.
+    foreach(_fuse_prop INCLUDE_DIRECTORIES LINK_LIBRARIES LINK_OPTIONS COMPILE_OPTIONS)
+      get_target_property(_fuse_value PkgConfig::PETSc INTERFACE_${_fuse_prop})
+      if(NOT _fuse_value)
+        set(_fuse_value "")
+      endif()
+      set(FUSE_PETSC_INTERFACE_${_fuse_prop} "${_fuse_value}")
+      get_target_property(_fuse_value MPI::MPI_C INTERFACE_${_fuse_prop})
+      if(NOT _fuse_value)
+        set(_fuse_value "")
+      endif()
+      set(FUSE_PETSC_MPI_C_INTERFACE_${_fuse_prop} "${_fuse_value}")
+    endforeach()
+    unset(_fuse_prop)
+    unset(_fuse_value)
   endif()
   if(FUSE_ENABLE_HDF5 OR FUSE_ENABLE_LOWFIVE)
     # ------------------------------------------------------- shared HDF5
