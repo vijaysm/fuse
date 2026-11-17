@@ -2404,6 +2404,7 @@ add_test(NAME install.consumer_find_package
           "-DFUSE_CONSUMER_COMPILER_ARGS=${_fuse_consumer_compiler_args}"
           "-DFUSE_WITH_PHYSICS_KIT=${FUSE_ENABLE_PHYSICS_KIT}"
           "-DFUSE_WITH_RESTART_IO=${FUSE_ENABLE_HDF5}"
+          "-DFUSE_WITH_PETSC=${FUSE_ENABLE_PETSC}"
           -P ${CMAKE_CURRENT_SOURCE_DIR}/install_consumer/run-smoke-test.cmake
 )
 set_tests_properties(install.consumer_find_package PROPERTIES
