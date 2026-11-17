@@ -17,6 +17,7 @@
 #include <limits>
 #include <memory>
 #include <string>
+#include <string_view>
 #include <utility>
 #include <vector>
 
@@ -304,6 +305,39 @@ constexpr double kCoverageTol = 1e-9;
 
 }  // namespace
 
+namespace {
+
+/// The method names the supermesh builder honours, checked before every call
+/// of `build_weights_via_supermesh()`: in a build without MOAB, and in a
+/// build with MOAB for a backend that is not the MOAB one. An unknown name
+/// is refused with the predicate `validate()` uses for
+/// E-CHANNEL-REMAP-METHOD (fuse/model/remap_kind.hpp), so a plan built
+/// without going through `validate()` is refused for the same reason and a
+/// misspelt method is never computed as the default remap. "tempest" is a
+/// known name the supermesh builder cannot honour; `why_no_high_order` says
+/// why the high-order backend is not available to this call.
+[[nodiscard]] Result<void> refuse_method_the_supermesh_builder_cannot_honour(
+    const RemapPlan& plan, std::string_view why_no_high_order) {
+  if (!is_known_remap_method(plan.method)) {
+    return Failure{"E-REMAP-UNSUPPORTED",
+                   "unknown remap method '" + plan.method + "'. Known methods: " +
+                       std::string(known_remap_methods_text()) +
+                       "; the conservative FV<->FV supermesh builder honours '', "
+                       "'intx' and 'conservative'."};
+  }
+  if (plan.method == "tempest") {
+    return Failure{
+        "E-REMAP-NOHIGHORDER",
+        "method 'tempest' names the MOAB/TempestRemap high-order backend, which " +
+            std::string(why_no_high_order) +
+            ". Leave the method empty or name 'intx' or 'conservative' for the "
+            "piecewise-constant conservative supermesh."};
+  }
+  return Result<void>::success();
+}
+
+}  // namespace
+
 #if !FUSE_HAVE_MOAB
 
 /// Without MOAB, weights come from the dependency-free simplex supermesh.
@@ -339,26 +373,13 @@ Result<RemapWeights> build_weights(const RemapPlan& plan,
   // shape as the MOAB path's, so a plan rejected there is rejected here for the
   // same stated reason rather than silently accepted by the other build.
   //
-  // The method string first. This path used to accept ANY string not
-  // matched above and build the default conservative supermesh for it, so a
-  // misspelt method was silently a different remap; the MOAB path below has
-  // always refused an unknown name. Same predicate as `validate()`'s
-  // E-CHANNEL-REMAP-METHOD (fuse/model/remap_kind.hpp), so a plan built
-  // without going through `validate()` is refused for the same reason.
-  if (!is_known_remap_method(plan.method)) {
-    return Failure{"E-REMAP-UNSUPPORTED",
-                   "unknown remap method '" + plan.method + "'. Known methods: " +
-                       std::string(known_remap_methods_text()) +
-                       "; this build's conservative FV<->FV builder honours '', "
-                       "'intx' and 'conservative'."};
-  }
-  if (plan.method == "tempest") {
-    return Failure{
-        "E-REMAP-NOHIGHORDER",
-        "method 'tempest' names the MOAB/TempestRemap high-order backend, which "
-        "this build does not have (-DFUSE_ENABLE_MOAB=OFF, or no TempestRemap in "
-        "the MOAB it was built against). Leave the method empty or name 'intx' "
-        "or 'conservative' for the piecewise-constant conservative supermesh."};
+  // The method string first (see the function called).
+  if (auto ok = refuse_method_the_supermesh_builder_cannot_honour(
+          plan,
+          "this build does not have (-DFUSE_ENABLE_MOAB=OFF, or no TempestRemap in the MOAB "
+          "it was built against)");
+      !ok.ok()) {
+    return ok.error();
   }
   if (plan.src_disc != Discretization::FV ||
       plan.tgt_disc != Discretization::FV) {
@@ -3063,6 +3084,14 @@ Result<RemapWeights> build_weights(const RemapPlan& plan,
   // a base build configuration has for the identical plan and the identical serial mesh
   // pair.
   if (dynamic_cast<const MoabMeshBackend*>(&backend) == nullptr) {
+    // The same method check the build without MOAB makes before this call:
+    // without it an unknown or misspelt method, and "tempest", were built as
+    // the default supermesh remap for every backend other than the MOAB one.
+    if (auto ok = refuse_method_the_supermesh_builder_cannot_honour(
+            plan, "needs meshes held by the MOAB backend, and this plan's meshes are not");
+        !ok.ok()) {
+      return ok.error();
+    }
     return build_weights_via_supermesh(plan, graph, backend);
   }
 

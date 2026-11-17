@@ -1096,12 +1096,12 @@ TEST(Supermesh, BuildWeightsRefusesAnUnknownMethodOnTheSerialBackend) {
     EXPECT_TRUE(r.ok()) << "method '" << good << "': " << r.error().code << ": "
                         << r.error().message;
   }
-#if !FUSE_HAVE_MOAB
+  // In every build: the serial backend is not the MOAB one, so the
+  // high-order backend is not available to it with or without MOAB compiled in.
   plan.method = "tempest";
   const auto r = fuse::build_weights(plan, graph, backend);
   ASSERT_FALSE(r.ok());
   EXPECT_EQ(r.error().code, "E-REMAP-NOHIGHORDER") << r.error().message;
-#endif
 }
 
 TEST(Supermesh, BuildWeightsReachesTheSupermeshPathForANonMoabBackend) {
