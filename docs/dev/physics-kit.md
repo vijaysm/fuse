@@ -211,6 +211,11 @@ count, not only a locally-known share. The key-width refusal before
 the first collective is a structural guard: interior keys carry the element id and the widest
 sub-entity has four corners.
 
+`DofMap::local_index_of_global(global)` inverts `local_to_global()`: it gives the local index (owned
+first, then ghost) of a dof from its global index, and refuses a global index this rank cannot see
+(`E-PHYSICS-DOFMAP-GLOBAL-NOT-VISIBLE`). `dof_indices()` returns global indices and a `DistVector`
+is indexed locally, so every loop that fills or reads a vector element by element needs it.
+
 ### The algebraic system
 
 `fuse_physics::fe::AlgebraicSystem` (`fe/algebraic_system.hpp`) assembles a
@@ -293,15 +298,36 @@ physics-kit's self-generated box meshes do not carry at all. `set()` refuses an 
 domain's own dimension (`E-PHYSICS-BC-UNKNOWN-BOUNDARY`), a second condition on one boundary
 (`E-PHYSICS-BC-DUPLICATE`), and a non-positive Robin coefficient (`E-PHYSICS-BC-ROBIN-COEFFICIENT`
 -- a Robin coefficient of exactly zero is a Neumann condition under a different name and does not
-supply the coercivity a Robin-only boundary needs). `resolve()` is single-rank only, refusing
-`E-PHYSICS-BC-MPI-NOT-SUPPORTED` against a multi-rank `DofMap`, and refuses
-`E-PHYSICS-BC-UNMATCHED` naming the boundary if a registered condition matches no side of the
-mesh at all (a caller's own typo'd or absent boundary, otherwise silently left unconstrained).
-Dirichlet dof resolution goes through `DofMap::dofs_on_side`, not vertex connectivity alone, so a
-higher-order basis's own edge/face dofs on a Dirichlet boundary are constrained too (`physics.
-boundary_condition`'s own `ResolveWithP2BasisIncludesEdgeDofsOnTheBoundary` measures this on a P2
-Quad9 mesh). All refusals are proven firing, with their own code checked, by
-`physics.boundary_condition`.
+supply the coercivity a Robin-only boundary needs). Dirichlet dof resolution goes through
+`DofMap::dofs_on_side`, not vertex connectivity alone, so a higher-order basis's own edge/face dofs
+on a Dirichlet boundary are constrained too (`physics.boundary_condition`'s own
+`ResolveWithP2BasisIncludesEdgeDofsOnTheBoundary` measures this on a P2 Quad9 mesh). All refusals
+are proven firing, with their own code checked, by `physics.boundary_condition`.
+
+**`resolve()` on several ranks.** `resolve(dof_map, system, basis)` is collective: every rank calls
+it, with an `AlgebraicSystem` built over the same `DofMap`.
+
+- *Lower corner.* The lower corner of the box is the minimum over the ranks of each rank's own
+  (`-reducer->max(-x)` per axis); a rank's own minimum is the lower edge of its part only.
+- *Neumann and Robin faces* are resolved for the elements this rank assembles
+  (`DofMap::owns_element_for_assembly`), so each boundary face is integrated once globally. A side on
+  the interface between two parts has no neighbour in the local mesh but does not lie on a face of
+  the box, so the geometric classification rejects it.
+- *Dirichlet dofs* are resolved on every rank that can see them, owned or ghost. For each boundary
+  with a Dirichlet condition a marker vector is assembled through `AlgebraicSystem::assemble_vector`
+  (each assembled element adds 1.0 at the dofs of its sides on that boundary; a contribution to a dof
+  another rank owns is sent to that rank like any assembled entry) and its ghosts are updated. A dof
+  is on the boundary where the marker is nonzero, an exact test for sums of 1.0. A failure of the
+  assembly or of the ghost update on one rank is agreed first (`fuse::linalg::agree_outcome`) and
+  every rank refuses with `E-PHYSICS-BC-MARKER`, naming the rank and its own error.
+- *Tie rule.* A dof on two Dirichlet boundaries takes the condition of the lower `BoundaryId`: the
+  boundaries are examined in increasing order and the first with a nonzero marker is taken. The
+  result does not depend on the order in which elements are visited or on the partition.
+- *Unmatched boundary.* `E-PHYSICS-BC-UNMATCHED` is decided on the globally summed number of matched
+  sides per registered boundary, so every rank reaches the same verdict; a rank with no side on a
+  registered boundary is not an error.
+- *No conditions.* `E-PHYSICS-BC-NO-CONDITIONS` depends on what each rank registered, so it is agreed
+  through `fuse::linalg::agree_outcome` before any rank refuses.
 
 **Properties.** `DiffusionReactionCoefficients` (`diffusion_reaction_properties.hpp`, adapted from
 KARMA's `diffusion_reaction_assembly.h`) holds diffusion and reaction as `(position, field) ->
@@ -453,14 +479,22 @@ failure. KARMA states no derivation for its own thresholds.
 
 ## Multi-rank tests
 
-The MPI rows need `FUSE_ENABLE_MPI=ON` and a launcher, and are registered where the target exists
-(`fuse_add_mpi_test` accepts `SRC_DIR`, like `fuse_add_gtest`): `parallel.physics_mesh_mpi.{2,3}`,
-`physics_assembly_mpi_test` (ranks 2 and 3, a 3-D Hex8 slab split along z; checks the global mass-matrix
-entry sum against the box volume and `M * 1` against an independently summed lumped row vector),
-`physics_dof_map_mpi` (ranks own 1, 2 and 3 elements, the shape that exercises padded exchanges) and
-`moab_owner_mpi` (2 ranks, sphere fixture). The `moab_owner_mpi` real branch is syntax-checked only, and
-`E-PHYSICS-DOFMAP-GHOST-UNRESOLVED` has no firing test because it needs a multi-rank partition that
-fails by construction.
+**On emulated ranks, in the quick tier.** `test/support/emulated_ranks.hpp` runs N ranks as N
+threads (see `linalg-distributed.md`). `test/support/box_partition.hpp` splits a structured box of
+Quad4 or Hex8 elements into slabs along one axis (y in 2-D, z in 3-D); a shared vertex is owned by the
+lowest rank that has an element on it, and global ids are those of the single-rank generators
+(`physics.box_partition` checks the counts, the ownership and the ids).
+
+| Row | What it checks on 2 and 3 emulated ranks |
+|---|---|
+| `physics.dof_map_emulated_ranks` | numbering against a closed form; the agreed unresolved-ghost refusal; vector and matrix assembly on a strip; `local_index_of_global` |
+| `physics.multirank_assembly_emulated_ranks` | mesh ownership, ghost resolution and the global mass identities, by the bodies the MPI rows also run; the mass matrix applied to nodal values of sin(x + 2y + 3z) agrees with one rank, dof by dof, within a derived rounding bound (largest measured difference 0.08 of the bound) |
+| `physics.boundary_condition_emulated_ranks` | global Dirichlet dof counts (2-D and 3-D, first- and second-order bases) and Neumann and Robin face counts equal the single-rank ones; the tie rule at 1, 2 and 3 ranks; the unmatched, no-conditions and marker refusals, each identical on every rank and the last two naming the rank they came from |
+
+**Under MPI.** `parallel.physics_mesh_mpi`, `parallel.physics_assembly_mpi` and
+`parallel.physics_dof_map_mpi` (2 and 3 ranks) run the bodies of
+`physics-kit/test/multirank_shared_bodies.hpp`, the same ones the emulated rows run;
+`parallel.moab_owner_mpi` runs on 2 ranks. They need `FUSE_ENABLE_MPI=ON` and a launcher.
 
 ## Known limits
 
@@ -476,7 +510,19 @@ fails by construction.
   equivalent is `RefusesATripletWhoseColumnIsOutOfRange`).
 - A cell whose Jacobian is not constant (a distorted Quad4 or Hex8, every second-order geometry)
   is validated by the recursive inspection on every reinit; the result is not cached per element.
-- `DiffusionReactionSystem` is single-rank (`E-PHYSICS-BC-MPI-NOT-SUPPORTED`).
+- `DiffusionReactionSystem` is single-rank. Its residual, Jacobian, error norm and projection index
+  vectors by global dof number, which is the local index on one rank only, and it emits the identity
+  row of a Dirichlet dof from the first element that visits it, which on several ranks would happen
+  once per rank. Its transient entry points take `std::span` state through
+  `fuse::num::TemporalProblem`.
+- `BoundaryConditionManager` on several ranks is exercised on slab partitions of structured boxes.
+  On those meshes every vertex on a face of the box belongs to an element of the same rank with a
+  side on that face (`physics.box_partition` checks it for every partition the tests use), so a
+  Dirichlet dof whose boundary sides all belong to other ranks does not occur; it can with
+  simplices, and no test covers it.
+- The boundary a side lies on is decided geometrically against the faces of a box.
+- No test mesh holds a ghost element, so the restriction of `resolve()` to the elements a rank
+  assembles (`DofMap::owns_element_for_assembly`) is not exercised: removing it changes no test result.
 - `RosenbrockIntegrator` on the explicit form needs a supplied Jacobian action for a stage tolerance
   below the accuracy of a differenced `explicit_rhs` (about 4e-7 relative on the test problem).
 - KARMA's `diffusion_lifecycle_test.C` assertions on material-id property dispatch and on rejecting

@@ -45,7 +45,7 @@ void DiffusionReactionSystem::set_boundary_condition(BoundaryId boundary_id, Bou
 }
 
 void DiffusionReactionSystem::initialize() {
-  boundary_.resolve(*dof_map_, basis_, 0);
+  boundary_.resolve(*dof_map_, system_, basis_, 0);
 
   faces_by_element_.clear();
   for (const auto& face : boundary_.neumann_faces()) faces_by_element_[face.element].push_back(&face);

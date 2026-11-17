@@ -284,7 +284,15 @@ rank are sent to their owner. A rank that fails the collective check agrees the 
 (the `E-PHYSICS-DOFMAP-*` codes below) instead of leaving them waiting. Build a distributed `Mesh`
 with `Mesh::from_mesh_view()` on a partitioned mesh from [](meshes.md). In an MPI build the test
 suite has multi-rank tests of the mesh, the numbering and the assembled mass matrix, registered for 2
-and 3 ranks; a default build exercises the single-process path.
+and 3 ranks; a default build runs the SAME assertions on 2 and 3 EMULATED ranks (threads of one
+process, no launcher needed) instead, through `test/support/emulated_ranks.hpp`.
+
+`BoundaryConditionManager::resolve()` runs on any rank count too (it takes an `AlgebraicSystem`
+alongside the `Basis` now, rather than refusing on more than one rank): a Dirichlet dof is resolved
+on every rank that can see it, owned or ghost, through a marker vector assembled and ghost-updated
+per boundary; a dof on two Dirichlet boundaries takes the lower `BoundaryId`, independent of
+partition or traversal order. `DiffusionReactionSystem` itself is not yet multi-rank (Limitations
+below).
 
 ## A worked example: boundary conditions and the diffusion-reaction physics module
 
@@ -335,6 +343,10 @@ solve for bilinear and biquadratic quadrilaterals and trilinear hexahedra.
 - **Dirichlet elimination is single-rank.** `eliminate_dirichlet_rows()` works on a whole triplet
   list and so on one process; on several ranks, impose the boundary rows inside the element
   callback, as the example does.
+- **`DiffusionReactionSystem` is single-rank.** Its STEADY-part methods index every array by the
+  dof's GLOBAL number, correct only where that coincides with the LOCAL storage offset a `DistVector`
+  actually indexes by, i.e. one rank; `BoundaryConditionManager`, which this system owns, is not
+  itself restricted to one rank any more.
 - **Domain shapes.** `Domain` refuses `Shape::Hexagon` and `Shape::Unstructured`.
 
 ## Error codes
