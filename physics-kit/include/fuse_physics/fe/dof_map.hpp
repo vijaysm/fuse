@@ -181,6 +181,18 @@ class DofMap {
   /// own contract -- its header comment).
   [[nodiscard]] const std::vector<std::int64_t>& row_lo_by_rank() const noexcept { return row_lo_by_rank_; }
 
+  /// The LOCAL index (into `local_to_global()`, owned first then ghost)
+  /// of the dof whose GLOBAL index is `global` -- the inverse of
+  /// `local_to_global()[i]`. Refuses E-PHYSICS-DOFMAP-GLOBAL-NOT-VISIBLE
+  /// for a global index this rank cannot see (neither owned nor a
+  /// resolved ghost): a caller translating a DIST VECTOR/MATRIX's own
+  /// global dof_indices() output into the local storage offset a
+  /// DistVector/DistSparseMatrix actually indexes by needs this exactly
+  /// where `dof_indices()` itself cannot help (it answers "which GLOBAL
+  /// dof", never "where does that live in a vector sized
+  /// n_visible_dofs()").
+  [[nodiscard]] std::int64_t local_index_of_global(std::int64_t global) const;
+
   /// All variables' GLOBAL dof indices for `element`: variable-major,
   /// then PER BASIS ASSOCIATION (the sub-entity order
   /// Basis::dof_associations() itself returns -- vertices in CN
@@ -279,6 +291,7 @@ class DofMap {
   std::vector<std::int64_t> row_lo_by_rank_;
 
   std::map<DofKey, std::int64_t> key_to_global_;  // every key this rank can SEE (owned + ghost)
+  std::map<std::int64_t, std::int64_t> global_to_local_;  // the inverse of local_to_global_, built alongside it
 };
 
 }  // namespace fuse::physics::fe

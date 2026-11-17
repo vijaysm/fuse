@@ -450,4 +450,28 @@ TEST(DofMapTest, DofsOnSideMatchesGeometricSideMembershipForP2Quad9) {
   }
 }
 
+// physics.dof_map.LocalIndexOfGlobalInvertsLocalToGlobal -- for a
+// single-rank DofMap (global == local for every owned dof, since
+// row_lo_by_rank() has exactly one entry), local_index_of_global(g)
+// must return g itself for every g in [0, n_dofs()), and refuse by name
+// (E-PHYSICS-DOFMAP-GLOBAL-NOT-VISIBLE) for a global index this rank
+// cannot see (outside that range) -- the refusal's own code checked, not
+// merely its type, the same standard DofMapTest's own ghost-without-
+// communicator test above already holds this file to.
+TEST(DofMapTest, LocalIndexOfGlobalInvertsLocalToGlobal) {
+  Mesh mesh(2);
+  mesh.generate_2d_box(2, 2, Point(0, 0, 0), Point(1, 1, 0));
+  BasisRegistry registry;
+  DofMap dof_map(mesh, {scalar_p1("u")}, registry);
+  for (std::int64_t g = 0; g < dof_map.n_dofs(); ++g) EXPECT_EQ(dof_map.local_index_of_global(g), g) << "global " << g;
+
+  try {
+    (void)dof_map.local_index_of_global(dof_map.n_dofs());
+    FAIL() << "a global index this rank cannot see must be refused";
+  } catch (const std::invalid_argument& e) {
+    EXPECT_NE(std::string(e.what()).find("E-PHYSICS-DOFMAP-GLOBAL-NOT-VISIBLE"), std::string::npos)
+        << "refused for another reason: " << e.what();
+  }
+}
+
 }  // namespace

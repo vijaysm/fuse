@@ -236,4 +236,36 @@ TEST(DofMapEmulatedRanksTest, VectorAndMatrixAssemblyOverTheStripMatchTheClosedF
   }
 }
 
+// LocalIndexOfGlobalInvertsLocalToGlobalAcrossRanksIncludingTheGhost --
+// for every owned AND ghost dof on 2 and 3 emulated ranks,
+// local_index_of_global(local_to_global()[i]) must return i exactly
+// (the identity local_to_global/local_index_of_global together state);
+// a global index outside the strip (never owned anywhere this rank can
+// see) is refused by name on every rank.
+TEST(DofMapEmulatedRanksTest, LocalIndexOfGlobalInvertsLocalToGlobalAcrossRanksIncludingTheGhost) {
+  for (const int size : {2, 3}) {
+    const auto outcome = fuse::test::run_emulated_ranks(
+        size, [&](int rank, const std::shared_ptr<const fuse::linalg::Reducer>& reducer) {
+          const Mesh mesh = build_strip(rank, size);
+          BasisRegistry registry;
+          const Variable u{"u", FieldBasisFamily::LagrangeNodal, 1, BasisContinuity::cG, 1};
+          const DofMap dof_map(mesh, {u}, registry, environment_of(reducer));
+          const auto& l2g = dof_map.local_to_global();
+          for (std::size_t i = 0; i < l2g.size(); ++i)
+            if (dof_map.local_index_of_global(l2g[i]) != static_cast<std::int64_t>(i))
+              throw std::runtime_error("local_index_of_global did not invert local_to_global at local index " +
+                                       std::to_string(i));
+          const std::int64_t out_of_range = dof_map.n_dofs();  // never owned or ghost anywhere
+          try {
+            (void)dof_map.local_index_of_global(out_of_range);
+            throw std::runtime_error("an out-of-range global index must be refused");
+          } catch (const std::invalid_argument& e) {
+            if (std::string(e.what()).find("E-PHYSICS-DOFMAP-GLOBAL-NOT-VISIBLE") == std::string::npos)
+              throw std::runtime_error(std::string("refused for another reason: ") + e.what());
+          }
+        });
+    ASSERT_TRUE(outcome.ok()) << "size " << size << "\n" << outcome.describe();
+  }
+}
+
 }  // namespace
