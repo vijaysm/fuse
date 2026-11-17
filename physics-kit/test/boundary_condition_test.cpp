@@ -15,6 +15,7 @@
 
 #include <gtest/gtest.h>
 
+#include "fuse_physics/fe/algebraic_system.hpp"
 #include "fuse_physics/fe/basis.hpp"
 #include "fuse_physics/fe/dof_map.hpp"
 #include "fuse_physics/spatial/domain.hpp"
@@ -30,6 +31,7 @@ using fuse::physics::fe::BasisRegistry;
 using fuse::physics::fe::BoundaryCondition;
 using fuse::physics::fe::BoundaryConditionKind;
 using fuse::physics::fe::BoundaryConditionManager;
+using fuse::physics::fe::AlgebraicSystem;
 using fuse::physics::fe::BoundaryId;
 using fuse::physics::fe::CellFamily;
 using fuse::physics::fe::classify_position;
@@ -116,7 +118,8 @@ TEST(BoundaryConditionTest, ResolveSeparatesEveryBoundaryTypeOnTheUnitSquare) {
                                                    [](const Point&, double) { return 0.0; }, 1.0});
   manager.set(BoundaryId::YMax, BoundaryCondition{BoundaryConditionKind::Dirichlet,
                                                    [](const Point&, double) { return 0.0; }, 0.0});
-  manager.resolve(dof_map, basis);
+  const AlgebraicSystem system(mesh, dof_map);
+  manager.resolve(dof_map, system, basis);
 
   // 3 dofs sit exactly on the XMin edge (n=2 -> 3 vertices per edge) and
   // 3 on YMax, sharing ONE corner, (0,2) -- 3 + 3 - 1 = 5 distinct
@@ -151,7 +154,8 @@ TEST(BoundaryConditionTest, ResolveOnAShiftedBoxUsesTheMeasuredLowerCorner) {
                                                    [](const Point&, double) { return 0.0; }, 1.0});
   manager.set(BoundaryId::YMax, BoundaryCondition{BoundaryConditionKind::Dirichlet,
                                                    [](const Point&, double) { return 0.0; }, 0.0});
-  manager.resolve(dof_map, basis);
+  const AlgebraicSystem system(mesh, dof_map);
+  manager.resolve(dof_map, system, basis);
 
   EXPECT_EQ(manager.dirichlet_dofs().size(), 5u);
   EXPECT_EQ(manager.neumann_faces().size(), 2u);
@@ -197,7 +201,8 @@ TEST(BoundaryConditionTest, ResolveOnABoxFarFromTheOriginMatchesEveryFace) {
                                                    [](const Point&, double) { return 0.0; }, 0.0});
   manager.set(BoundaryId::YMax, BoundaryCondition{BoundaryConditionKind::Robin,
                                                    [](const Point&, double) { return 0.0; }, 1.0});
-  manager.resolve(dof_map, basis);
+  const AlgebraicSystem system(mesh, dof_map);
+  manager.resolve(dof_map, system, basis);
   EXPECT_EQ(manager.dirichlet_dofs().size(), 12u);
   EXPECT_EQ(manager.neumann_faces().size(), 7u);
   EXPECT_EQ(manager.robin_faces().size(), 7u);
@@ -231,7 +236,8 @@ TEST(BoundaryConditionTest, ResolveWithP2BasisIncludesEdgeDofsOnTheBoundary) {
   BoundaryConditionManager manager(mesh, domain);
   for (const auto id : {BoundaryId::XMin, BoundaryId::XMax, BoundaryId::YMin, BoundaryId::YMax})
     manager.set(id, BoundaryCondition{BoundaryConditionKind::Dirichlet, [](const Point&, double) { return 0.0; }, 0.0});
-  manager.resolve(dof_map, basis);
+  const AlgebraicSystem system(mesh, dof_map);
+  manager.resolve(dof_map, system, basis);
 
   EXPECT_EQ(manager.dirichlet_dofs().size(), 16u);
   // Every resolved dof sits on the box boundary: an interior dof resolved
@@ -265,7 +271,8 @@ TEST(BoundaryConditionTest, UnmatchedConditionRefusesByName) {
   manager.set(BoundaryId::YMax, BoundaryCondition{BoundaryConditionKind::Dirichlet,
                                                    [](const Point&, double) { return 0.0; }, 0.0});
   try {
-    manager.resolve(dof_map, basis);
+    const AlgebraicSystem system(mesh, dof_map);
+    manager.resolve(dof_map, system, basis);
     FAIL() << "a condition on a boundary that never geometrically occurs must be refused";
   } catch (const std::invalid_argument& e) {
     EXPECT_NE(std::string(e.what()).find("E-PHYSICS-BC-UNMATCHED"), std::string::npos)
@@ -346,7 +353,8 @@ TEST(BoundaryConditionTest, NoConditionsRegisteredRefusesByName) {
   const Domain domain(2, Shape::Square, 1.0, 1.0, 0.0, false);
   BoundaryConditionManager manager(mesh, domain);
   try {
-    manager.resolve(dof_map, basis);
+    const AlgebraicSystem system(mesh, dof_map);
+    manager.resolve(dof_map, system, basis);
     FAIL() << "resolve() with no registered condition must be refused";
   } catch (const std::invalid_argument& e) {
     EXPECT_NE(std::string(e.what()).find("E-PHYSICS-BC-NO-CONDITIONS"), std::string::npos)

@@ -312,10 +312,10 @@ test = "physics.diffusion_reaction_system"
 [[mutation]]
 id = "boundary-condition-unmatched-check-disabled"
 area = "physics-kit"
-describes = "BoundaryConditionManager::resolve's unmatched-boundary refusal is disabled, which would silently accept a registered condition whose boundary id matched no side of the mesh (a caller's own typo'd or absent boundary, previously left unconstrained with no refusal). UnmatchedConditionRefusesByName registers a Dirichlet condition on a boundary id the fixture mesh has no side on."
+describes = "BoundaryConditionManager::resolve's unmatched-boundary refusal is disabled, which would silently accept a registered condition whose boundary id matched no side of the mesh on any rank (a caller's own typo'd or absent boundary, previously left unconstrained with no refusal). UnmatchedConditionRefusesByName registers a Dirichlet condition on a boundary id the fixture mesh has no side on."
 file = "physics-kit/src/fe/boundary_condition.cpp"
-old = "    if (matched_ids.find(id) == matched_ids.end())"
-new = "    if (matched_ids.find(id) == matched_ids.end() && false)"
+old = "    if (matched_count[i] == 0.0)"
+new = "    if (matched_count[i] == 0.0 && false)"
 target = "fuse_physics_boundary_condition_test"
 test = "physics.boundary_condition"
 
