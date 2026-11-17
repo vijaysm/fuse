@@ -185,6 +185,7 @@ DofMap::DofMap(const spatial::Mesh& mesh, std::vector<Variable> variables, const
     for (std::int64_t i = 0; i < n_owned_here; ++i) {
       key_to_global_.emplace(owned_keys[static_cast<std::size_t>(i)], i);
       local_to_global_.push_back(i);
+      global_to_local_.emplace(i, i);
     }
     return;
   }
@@ -289,6 +290,7 @@ void DofMap::resolve_numbering_collectively(const ParallelEnvironment& environme
   for (std::int64_t i = 0; i < n_owned_here; ++i) {
     key_to_global_.emplace(owned_keys[static_cast<std::size_t>(i)], first_owned_ + i);
     local_to_global_.push_back(first_owned_ + i);
+    global_to_local_.emplace(first_owned_ + i, i);
   }
 
   // ---- Pass 3: ghost resolution, point-to-point via two alltoallv's ---
@@ -434,8 +436,19 @@ void DofMap::resolve_numbering_collectively(const ParallelEnvironment& environme
     const auto& key = ghost_keys[request_origin_index[k]];
     key_to_global_.emplace(key, global_index);
     ghost_indices_.push_back(global_index);
+    const auto local_index = static_cast<std::int64_t>(local_to_global_.size());
     local_to_global_.push_back(global_index);
+    global_to_local_.emplace(global_index, local_index);
   }
+}
+
+std::int64_t DofMap::local_index_of_global(std::int64_t global) const {
+  const auto found = global_to_local_.find(global);
+  if (found == global_to_local_.end())
+    refuse(
+        "DofMap::local_index_of_global: this rank cannot see the requested global dof -- it is "
+        "neither owned nor a resolved ghost here (E-PHYSICS-DOFMAP-GLOBAL-NOT-VISIBLE)");
+  return found->second;
 }
 
 void DofMap::dof_indices(spatial::EntityHandle element, std::vector<std::int64_t>& indices) const {
