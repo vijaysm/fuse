@@ -57,12 +57,12 @@ test = "linalg.dist_sparse_matrix"
 [[mutation]]
 id = "linalg-dot-reduction-skipped"
 area = "linalg"
-describes = "DistVector::dot returns the owned-block LOCAL partial sum directly, never calling the injected Reducer -- the 'dot reduction skipped' mutation, which the in-process two-partition test (not only an MPI one) must kill. It does: on one rank the local partial already IS the global answer (SerialReducer::sum is the identity), so DistVectorOneRank's own case cannot tell the difference and still passes -- but DistVectorTwoPartitionFake.DotAndNorm2EqualTheGatheredSerialReduction bakes in a nonzero peer contribution via its own Reducer test double, and a dot()/norm2() that never adds it disagrees with the gathered serial answer."
-file = "src/linalg/dist_vector.cpp"
-old = """  for (std::size_t i = 0; i < owned_n_; ++i) local += storage_[i] * other.storage_[i];
-  return reducer_->sum(local);"""
-new = """  for (std::size_t i = 0; i < owned_n_; ++i) local += storage_[i] * other.storage_[i];
-  return local;"""
+describes = "BasicDistVector<T>::dot returns the owned-block LOCAL partial sum directly, never calling the injected Reducer -- the 'dot reduction skipped' mutation, which the in-process two-partition test (not only an MPI one) must kill. It does: on one rank the local partial already IS the global answer (SerialReducer::sum is the identity), so DistVectorOneRank's own case cannot tell the difference and still passes -- but DistVectorTwoPartitionFake.DotAndNorm2EqualTheGatheredSerialReduction bakes in a nonzero peer contribution via its own Reducer test double, and a dot()/norm2() that never adds it disagrees with the gathered serial answer."
+file = "include/fuse/linalg/dist_vector.hpp"
+old = """    for (std::size_t i = 0; i < owned_n_; ++i) local += storage_[i] * other.storage_[i];
+    return reducer_->sum(local);"""
+new = """    for (std::size_t i = 0; i < owned_n_; ++i) local += storage_[i] * other.storage_[i];
+    return local;"""
 target = "fuse_linalg_dist_vector_test"
 test = "linalg.dist_vector"
 # Hand-proved: 4

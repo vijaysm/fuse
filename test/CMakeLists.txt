@@ -1069,6 +1069,7 @@ fuse_tests_gated_by(FUSE_ENABLE_MPI
   parallel/nodal_remap_runner_test.cpp parallel/window_runner_mpi_test.cpp
   parallel/window_newton_mpi_test.cpp
   parallel/linalg_mpi_test.cpp parallel/brusselator_grid_mpi_test.cpp
+  parallel/basic_dist_vector_mpi_test.cpp
   parallel/schur_slab_mpi_test.cpp parallel/krylov_mpi_test.cpp
   parallel/derivative_gate_mpi_test.cpp parallel/participant_reducer_mpi_test.cpp
   parallel/restart_collective_mpi_test.cpp parallel/device_ghost_exchange_test.cpp
@@ -1093,6 +1094,10 @@ if(FUSE_ENABLE_MPI)
   # DistVector/DistSparseMatrix operations built on them, over a real
   # MPI_COMM_WORLD. RANKS 2 only: built here, run on the host.
   fuse_add_mpi_test(parallel linalg_mpi LIBS fuse::linalg RANKS 2 LABELS linalg)
+  # BasicDistVector<std::int64_t>'s byte-path ghost exchange
+  # (GhostExchanger::update_bytes), over a real MPI_COMM_WORLD. RANKS 2 3:
+  # built here, run on the host.
+  fuse_add_mpi_test(parallel basic_dist_vector_mpi LIBS fuse::linalg RANKS 2 3 LABELS linalg)
   # fuse::linalg::make_participant_set_reducer(),
   # over a REAL MPI_COMM_WORLD -- the Reducer window-/ordinary-Newton
   # regions build when RegionRuntime::participants is a proper subset of
@@ -1440,6 +1445,10 @@ fuse_add_gtest(linalg least_squares THROWS)
 # mismatches (DistVector::check_same_distribution,
 # DistSparseMatrix::apply/diagonal) as caller mistakes.
 fuse_add_gtest(linalg dist_vector THROWS)
+# BasicDistVector<T> for T other than double: storage and ghost
+# exchange only (dist_vector.hpp's own "TWO LEVELS" comment) -- on 1
+# rank (serial exchanger) and on 2/3 emulated ranks.
+fuse_add_gtest(linalg basic_dist_vector)
 fuse_add_gtest(linalg dist_sparse_matrix THROWS)
 fuse_add_gtest(linalg comm)
 fuse_add_gtest(linalg collective_agreement)
@@ -1796,6 +1805,59 @@ endif()
 # device. nvcc-specific, so registered only when Kokkos has the CUDA backend.
 # The pair has the same shape as field.compile_fail.dangling_span: the control
 # is the same kernel calling a KOKKOS_INLINE_FUNCTION and MUST build.
+# dist_vector.hpp's own VectorAlgebraElement concept and trivially-
+# copyable static_assert, both refusals a virtual-function-deletion-
+# style rule cannot express and so can only be tested by failing to
+# compile -- the SAME pairing shape field.compile_fail.dangling_span
+# uses above: a WILL_FAIL target and a same-shape control that MUST
+# build, so the failure is known to be about the element type, not a
+# typo or a missing include.
+foreach(case compile_fail_float_vector_algebra compile_ok_double_vector_algebra
+             compile_fail_non_trivial_element compile_ok_trivial_element)
+  add_executable(fuse_linalg_${case} EXCLUDE_FROM_ALL linalg/${case}.cpp)
+  target_link_libraries(fuse_linalg_${case} PRIVATE fuse::linalg)
+endforeach()
+
+add_test(NAME linalg.compile_fail.float_vector_algebra
+  COMMAND ${CMAKE_COMMAND} --build ${CMAKE_BINARY_DIR}
+          --target fuse_linalg_compile_fail_float_vector_algebra)
+set_tests_properties(linalg.compile_fail.float_vector_algebra PROPERTIES
+  WILL_FAIL TRUE LABELS "compile_fail" RESOURCE_LOCK fuse_build_tree)
+if(_fuse_nested_build_env_mods)
+  set_tests_properties(linalg.compile_fail.float_vector_algebra PROPERTIES
+    ENVIRONMENT_MODIFICATION "${_fuse_nested_build_env_mods}")
+endif()
+
+add_test(NAME linalg.compile_ok.double_vector_algebra
+  COMMAND ${CMAKE_COMMAND} --build ${CMAKE_BINARY_DIR}
+          --target fuse_linalg_compile_ok_double_vector_algebra)
+set_tests_properties(linalg.compile_ok.double_vector_algebra PROPERTIES
+  LABELS "compile_fail" RESOURCE_LOCK fuse_build_tree)
+if(_fuse_nested_build_env_mods)
+  set_tests_properties(linalg.compile_ok.double_vector_algebra PROPERTIES
+    ENVIRONMENT_MODIFICATION "${_fuse_nested_build_env_mods}")
+endif()
+
+add_test(NAME linalg.compile_fail.non_trivial_element
+  COMMAND ${CMAKE_COMMAND} --build ${CMAKE_BINARY_DIR}
+          --target fuse_linalg_compile_fail_non_trivial_element)
+set_tests_properties(linalg.compile_fail.non_trivial_element PROPERTIES
+  WILL_FAIL TRUE LABELS "compile_fail" RESOURCE_LOCK fuse_build_tree)
+if(_fuse_nested_build_env_mods)
+  set_tests_properties(linalg.compile_fail.non_trivial_element PROPERTIES
+    ENVIRONMENT_MODIFICATION "${_fuse_nested_build_env_mods}")
+endif()
+
+add_test(NAME linalg.compile_ok.trivial_element
+  COMMAND ${CMAKE_COMMAND} --build ${CMAKE_BINARY_DIR}
+          --target fuse_linalg_compile_ok_trivial_element)
+set_tests_properties(linalg.compile_ok.trivial_element PROPERTIES
+  LABELS "compile_fail" RESOURCE_LOCK fuse_build_tree)
+if(_fuse_nested_build_env_mods)
+  set_tests_properties(linalg.compile_ok.trivial_element PROPERTIES
+    ENVIRONMENT_MODIFICATION "${_fuse_nested_build_env_mods}")
+endif()
+
 if(TARGET Kokkos::CUDA)
   foreach(case compile_fail_device_host_call compile_ok_device_host_call)
     add_executable(fuse_base_${case} EXCLUDE_FROM_ALL base/${case}.cpp)
