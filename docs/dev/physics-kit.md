@@ -330,6 +330,19 @@ it, with an `AlgebraicSystem` built over the same `DofMap`.
 - *No conditions.* `E-PHYSICS-BC-NO-CONDITIONS` depends on what each rank registered, so it is agreed
   through `fuse::linalg::agree_outcome` before any rank refuses.
 
+**Ghost elements.** `BoxPartitionSpec::include_ghost_elements` (`test/support/box_partition.hpp`)
+adds to each part one layer of ghost elements from each neighbouring rank (`is_owned = false`, with
+the vertices they bring owned by that neighbour), as an MPI partition with an element halo has.
+`DofMap` and `AlgebraicSystem` loop over owned elements only (`Mesh::is_element_owned`), so a ghost
+element adds no dof and no assembled contribution: `physics.dof_map_ghost_elements` checks identical
+dof counts and an identical assembled vector with and without the ghost layer.
+`BoundaryConditionManager::resolve()` is the place where a ghost element matters. A ghost element
+can have a side on a face of the box, which the rank that owns the element resolves; `resolve()`
+therefore visits only the elements a rank assembles (`DofMap::owns_element_for_assembly`).
+`GlobalFaceCountsAgreeAcross1And2And3RanksWithGhostElementsPresent` registers Neumann and Robin
+conditions on a partition with ghost elements; without the restriction the global face count on 3
+ranks in 3-D is 24 where it is 16.
+
 **Properties.** `DiffusionReactionCoefficients` (`diffusion_reaction_properties.hpp`, adapted from
 KARMA's `diffusion_reaction_assembly.h`) holds diffusion and reaction as `(position, field) ->
 value` callables, with analytic derivatives for an exact (not finite-difference) Newton
@@ -373,8 +386,50 @@ Jacobian the matching identity row. The transient forms state `u' = g'(t)` there
 integrator's own accuracy for every tableau. A Dirichlet condition without a rate is refused in a
 transient evaluation (`E-PHYSICS-DRS-DIRICHLET-RATE-MISSING`): a missing rate cannot be told apart
 from data that is constant in time. `BoundaryCondition::steady_dirichlet` builds the constant case.
-`DiffusionReactionSystem` is single-rank, because `BoundaryConditionManager::resolve` refuses a
-multi-rank `DofMap`.
+**`DiffusionReactionSystem` on several ranks.** The steady part runs on any number of ranks:
+`assemble_residual`, `assemble_approximate_jacobian`, and the `DistVector` overloads of `l2_error`
+and `project_initial_condition`. The constructor that takes a `ParallelEnvironment` builds the
+system's `AlgebraicSystem` on it, and `new_vector()` returns a vector with that system's layout.
+
+- *Indexing.* Element loops receive global dof numbers; every read or write of a vector goes through
+  `DofMap::local_index_of_global`.
+- *Ghost values.* `assemble_residual` calls `x.update_ghosts()` before it reads `x`: an owned element
+  at a partition boundary reads dofs owned by another rank. Without the update the L2 error of the
+  manufactured problem below is 0.0135 on one rank and 0.34 on two or three.
+- *Dirichlet rows.* The identity row of a Dirichlet dof (in the residual, in the assembled Jacobian
+  and in the mass matrix with eliminated rows) is written by the rank that owns the dof, once. A
+  rank that sees the dof as a ghost writes nothing for it.
+  `TheAssembledJacobianHasExactlyTheIdentityRowAtEveryDirichletDof` checks that the product of the
+  Jacobian with a vector equals the vector, exactly, at each of the 218 boundary dofs of a
+  6 x 6 x 6 box on 1, 2 and 3 ranks.
+- *Error norm.* `l2_error` sums the squared error over the owned elements of each rank, reduces the
+  sum, and takes the square root of the global value.
+- *Transient entry points.* `rhs`, `mass`, `explicit_rhs`, `as_temporal_problem`,
+  `as_explicit_form_temporal_problem` and the `std::vector` overloads of `l2_error` and
+  `project_initial_condition` take a flat buffer indexed by global dof number, the interface of
+  `fuse::num::TemporalProblem`. On a `DofMap` over more than one rank each refuses with
+  `E-PHYSICS-DRS-SPAN-MPI-NOT-SUPPORTED`, agreed over the ranks
+  (`TransientEntryPointsRefuseByCodeOnEveryRankWhenTheDofMapSpansMoreThanOne`).
+
+`physics.diffusion_reaction_system_emulated_ranks` solves the steady manufactured problem of
+`physics.diffusion_reaction_steady_order` (`-Laplacian(u) + u^2/2 = f`, `u = prod sin(pi x_k)`) on
+one global mesh of 6 elements per axis split over 1, 2 and 3 ranks, in 2-D and 3-D. The discrete
+problem is the same for every partition, so two solves differ in L2 error by at most the sum of
+their algebraic error bounds (the bound of the steady order study, from each final residual norm).
+Measured: differences between 1.8e-15 and 1.1e-14 against bounds between 3.1e-13 and 4.3e-12. The
+same bound holds between a preconditioned and an unpreconditioned solve on one partition, since a
+right preconditioner does not change the solution of the linear system; it is asserted for
+`JacobiPreconditioner` and `SsorPreconditioner` built from the assembled Jacobian on 2 and 3 ranks
+(largest measured ratio of difference to bound 0.074). `JacobiPreconditioner` scales each owned row
+by its diagonal entry and is the same operator on any partition. `SsorPreconditioner` sweeps over
+the diagonal block of each rank (`DistSparseMatrix::local_diagonal_block()`), so on several ranks it
+is block Jacobi with SSOR inside each block, a different operator for each partition.
+
+Newton and GMRES iteration counts are printed and not asserted. On this mesh (125 interior dofs in
+3-D) they do not order the preconditioners: the forcing term of the inexact Newton iteration depends
+on how far each linear solve passes its tolerance, and the iteration takes three steps in some cases
+and four in others. Measured GMRES iterations per Newton step on 3 ranks: 1, 5, 12 without a
+preconditioner, 1, 5, 10 with Jacobi, 2, 4, 9, 29 with SSOR.
 
 **Steady solves** (`physics.diffusion_reaction_system`, `physics.diffusion_reaction_steady_order`,
 `physics.diffusion_reaction_steady_order_fine`).
@@ -490,7 +545,10 @@ lowest rank that has an element on it, and global ids are those of the single-ra
 |---|---|
 | `physics.dof_map_emulated_ranks` | numbering against a closed form; the agreed unresolved-ghost refusal; vector and matrix assembly on a strip; `local_index_of_global` |
 | `physics.multirank_assembly_emulated_ranks` | mesh ownership, ghost resolution and the global mass identities, by the bodies the MPI rows also run; the mass matrix applied to nodal values of sin(x + 2y + 3z) agrees with one rank, dof by dof, within a derived rounding bound (largest measured difference 0.08 of the bound) |
-| `physics.boundary_condition_emulated_ranks` | global Dirichlet dof counts (2-D and 3-D, first- and second-order bases) and Neumann and Robin face counts equal the single-rank ones; the tie rule at 1, 2 and 3 ranks; the unmatched, no-conditions and marker refusals, each identical on every rank and the last two naming the rank they came from |
+| `physics.box_partition` | owned counts, ownership agreement, global ids/coordinates against the single-rank generator; with `include_ghost_elements`, ghost element counts, owners and ids against the neighbour that owns them, and a side on the partition interface having a neighbour once the ghost layer is present |
+| `physics.dof_map_ghost_elements` | `DofMap` and `AlgebraicSystem` are unaffected by ghost elements being present: identical dof counts and an identical assembled vector, with and without them |
+| `physics.boundary_condition_emulated_ranks` | global Dirichlet dof counts (2-D and 3-D, first- and second-order bases) and Neumann and Robin face counts equal the single-rank ones, including on a ghost-element partition; the tie rule at 1, 2 and 3 ranks; the unmatched, no-conditions and marker refusals, each identical on every rank and the last two naming the rank they came from |
+| `physics.diffusion_reaction_system_emulated_ranks` | the L2 error of the steady manufactured problem agrees between 1, 2 and 3 ranks, and between solves with and without a Jacobi or SSOR preconditioner, within the sum of the algebraic error bounds (Newton and GMRES counts printed); the Jacobian has exactly the identity row at every Dirichlet dof; the seven flat-buffer entry points refuse `E-PHYSICS-DRS-SPAN-MPI-NOT-SUPPORTED` on every rank |
 
 **Under MPI.** `parallel.physics_mesh_mpi`, `parallel.physics_assembly_mpi` and
 `parallel.physics_dof_map_mpi` (2 and 3 ranks) run the bodies of
@@ -511,19 +569,25 @@ lowest rank that has an element on it, and global ids are those of the single-ra
   equivalent is `RefusesATripletWhoseColumnIsOutOfRange`).
 - A cell whose Jacobian is not constant (a distorted Quad4 or Hex8, every second-order geometry)
   is validated by the recursive inspection on every reinit; the result is not cached per element.
-- `DiffusionReactionSystem` is single-rank. Its residual, Jacobian, error norm and projection index
-  vectors by global dof number, which is the local index on one rank only, and it emits the identity
-  row of a Dirichlet dof from the first element that visits it, which on several ranks would happen
-  once per rank. Its transient entry points take `std::span` state through
-  `fuse::num::TemporalProblem`.
+- The transient entry points of `DiffusionReactionSystem` and the `std::vector` overloads of
+  `l2_error` and `project_initial_condition` are single-rank: they take a flat buffer indexed by
+  global dof number. The steady part runs on any number of ranks.
+- On several ranks `DiffusionReactionSystem` is exercised with first-order elements on slab
+  partitions of a box. The agreement of the assembled Jacobian between partitions is asserted at the
+  Dirichlet rows only; at the other rows it was measured once (largest difference 1.8e-16 against
+  entries of magnitude 0.35, and 2.2e-16 against a central difference of the residual) and has no
+  test, for want of a rounding bound that needs the element matrices.
+- `assemble_approximate_jacobian` allocates one flag per global dof on every rank.
+- The identity row of a Dirichlet dof is written when an owned element of the owning rank visits the
+  dof. A partition in which the rank that owns a dof owns no element touching it would leave that
+  row empty; the slab partitions of the tests cannot produce one.
 - `BoundaryConditionManager` on several ranks is exercised on slab partitions of structured boxes.
   On those meshes every vertex on a face of the box belongs to an element of the same rank with a
   side on that face (`physics.box_partition` checks it for every partition the tests use), so a
   Dirichlet dof whose boundary sides all belong to other ranks does not occur; it can with
   simplices, and no test covers it.
 - The boundary a side lies on is decided geometrically against the faces of a box.
-- No test mesh holds a ghost element, so the restriction of `resolve()` to the elements a rank
-  assembles (`DofMap::owns_element_for_assembly`) is not exercised: removing it changes no test result.
+- Test partitions carry at most one layer of ghost elements.
 - `RosenbrockIntegrator` on the explicit form needs a supplied Jacobian action for a stage tolerance
   below the accuracy of a differenced `explicit_rhs` (about 4e-7 relative on the test problem).
 - KARMA's `diffusion_lifecycle_test.C` assertions on material-id property dispatch and on rejecting
@@ -549,7 +613,6 @@ lowest rank that has an element on it, and global ids are those of the single-ra
   of an unresolved ghost, and vector and matrix assembly with entries sent to the owning rank, on a
   one-dimensional strip with one unknown per vertex. Unknowns on edges, faces and cell interiors, and
   two- and three-dimensional partitions, run on more than one rank only in the MPI rows.
-- `BoundaryConditionManager` and `DiffusionReactionSystem` are single-rank
-  (`E-PHYSICS-BC-MPI-NOT-SUPPORTED`). On several ranks the Dirichlet dofs of a rank that holds no
-  boundary side touching them have to be found through an assembled marker, and the identity row of
-  a Dirichlet dof has to be emitted by the rank that owns it, once.
+- `eliminate_dirichlet_rows` is single-rank. The mass matrices `DiffusionReactionSystem::initialize()`
+  caches follow the rule of one identity row per Dirichlet dof, written by the owning rank, but only
+  the single-rank transient entry points read them.

@@ -287,12 +287,23 @@ suite has multi-rank tests of the mesh, the numbering and the assembled mass mat
 and 3 ranks; a default build runs the SAME assertions on 2 and 3 EMULATED ranks (threads of one
 process, no launcher needed) instead, through `test/support/emulated_ranks.hpp`.
 
-`BoundaryConditionManager::resolve()` runs on any rank count too (it takes an `AlgebraicSystem`
-alongside the `Basis` now, rather than refusing on more than one rank): a Dirichlet dof is resolved
-on every rank that can see it, owned or ghost, through a marker vector assembled and ghost-updated
-per boundary; a dof on two Dirichlet boundaries takes the lower `BoundaryId`, independent of
-partition or traversal order. `DiffusionReactionSystem` itself is not yet multi-rank (Limitations
-below).
+`BoundaryConditionManager::resolve()` runs on any rank count: it takes an `AlgebraicSystem`
+alongside the `Basis`, and a Dirichlet dof is resolved on every rank that can see it, owned or
+ghost, through a marker vector assembled and ghost-updated per boundary; a dof on two Dirichlet
+boundaries takes the lower `BoundaryId`, independent of partition or traversal order. A mesh with
+one layer of ghost ELEMENTS from each neighbouring rank (`test/support/box_partition.hpp`'s own
+`BoxPartitionSpec::include_ghost_elements`) is supported too: only an assembled (owned) element's
+own sides are ever visited for boundary resolution.
+
+`DiffusionReactionSystem`'s STEADY-part methods (`assemble_residual`, `assemble_approximate_
+jacobian`, the `DistVector` overloads of `l2_error` and `project_initial_condition`) run on any
+rank count as well: every per-dof array is addressed by its LOCAL index, a Dirichlet dof's own
+identity row is emitted once, by the rank that owns it, and `l2_error`'s quadrature sum is reduced
+across ranks before the square root. Jacobi and SSOR both precondition the resulting distributed
+Jacobian (Limitations below states what each does across a rank boundary). The TRANSIENT entry
+points (`rhs`, `mass`, `explicit_rhs`, `as_temporal_problem`, `as_explicit_form_temporal_problem`)
+and the plain `std::vector`-based overloads of `l2_error`/`project_initial_condition` stay
+single-rank (Limitations below).
 
 ## A worked example: boundary conditions and the diffusion-reaction physics module
 
@@ -343,10 +354,20 @@ solve for bilinear and biquadratic quadrilaterals and trilinear hexahedra.
 - **Dirichlet elimination is single-rank.** `eliminate_dirichlet_rows()` works on a whole triplet
   list and so on one process; on several ranks, impose the boundary rows inside the element
   callback, as the example does.
-- **`DiffusionReactionSystem` is single-rank.** Its STEADY-part methods index every array by the
-  dof's GLOBAL number, correct only where that coincides with the LOCAL storage offset a `DistVector`
-  actually indexes by, i.e. one rank; `BoundaryConditionManager`, which this system owns, is not
-  itself restricted to one rank any more.
+- **`DiffusionReactionSystem`'s TRANSIENT entry points are single-rank.** `rhs`, `mass`,
+  `explicit_rhs`, `as_temporal_problem` and `as_explicit_form_temporal_problem`, and the plain
+  `std::vector`-based overloads of `l2_error`/`project_initial_condition`, address a flat buffer by
+  a GLOBAL dof number, correct only where that coincides with the LOCAL storage offset a `DistVector`
+  actually indexes by, i.e. one rank; each refuses `E-PHYSICS-DRS-SPAN-MPI-NOT-SUPPORTED`, agreed
+  across every rank, on more than one rank rather than read or write past a rank-local array. The
+  flat buffer is the state type of `fuse::num::TemporalProblem`; the STEADY-part methods take a
+  `DistVector` and run on any rank count (above).
+- **Jacobi and SSOR precondition a distributed Jacobian differently.** `JacobiPreconditioner` scales
+  each OWNED row by its own reciprocal diagonal, needing no communication, so it is exact on any
+  rank count. `SsorPreconditioner` reads only its own rank's local diagonal block: this is
+  BLOCK-JACOBI ACROSS RANKS with SSOR WITHIN each block, a different (still symmetric positive
+  definite) preconditioner from the single-rank SSOR it reduces to at one rank, not an approximation
+  of it.
 - **Domain shapes.** `Domain` refuses `Shape::Hexagon` and `Shape::Unstructured`.
 
 ## Error codes
