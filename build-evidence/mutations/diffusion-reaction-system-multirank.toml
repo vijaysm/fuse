@@ -1,0 +1,61 @@
+# DiffusionReactionSystem steady part on more than one rank.
+
+[[mutation]]
+id = "diffusion-reaction-residual-ghost-update-skipped"
+area = "physics-kit"
+describes = "assemble_residual's own x.update_ghosts() call (needed because an OWNED element touching a partition boundary reads a ghost dof's CURRENT value through raw_spatial_operator) is removed, which would leave every ghost slot of x at whatever it held before this call -- stale, or the zero a freshly built DistVector starts from -- corrupting every element contribution that touches a partition boundary. SteadyMmsL2ErrorAgreesAcross1And2And3RanksWithRecordedNewtonAndGmresCounts measures the global L2 error on 1, 2 and 3 ranks of the SAME discretisation and found this mutation inflates it from 0.0135 to 0.34 (2-D) when verifying this row."
+file = "physics-kit/src/fe/diffusion_reaction_system.cpp"
+old = '''  if (const auto updated = x.update_ghosts(); !updated.ok()) return updated.error();
+  auto op = raw_spatial_operator(0.0, x.data());'''
+new = '''  auto op = raw_spatial_operator(0.0, x.data());'''
+target = "fuse_physics_diffusion_reaction_system_emulated_ranks_test"
+test = "physics.diffusion_reaction_system_emulated_ranks"
+
+[[mutation]]
+id = "diffusion-reaction-raw-spatial-operator-local-index-conversion-dropped"
+area = "physics-kit"
+describes = "raw_spatial_operator's own conversion of each element's GLOBAL dof indices to LOCAL ones (DofMap::local_index_of_global) before reading y/dof_position_ is removed (local_indices is left as a copy of the GLOBAL indices instead), which on more than one rank addresses y/dof_position_ -- both LOCAL-indexed, sized n_visible_dofs() -- by a GLOBAL dof number far outside that range for any dof this rank does not own. SteadyMmsL2ErrorAgreesAcross1And2And3RanksWithRecordedNewtonAndGmresCounts's own cross-rank L2-error comparison catches this the same way it catches the ghost-update mutation above."
+file = "physics-kit/src/fe/diffusion_reaction_system.cpp"
+old = '''        local_indices.resize(indices.size());
+        for (std::size_t i = 0; i < indices.size(); ++i) local_indices[i] = dof_map_->local_index_of_global(indices[i]);'''
+new = '''        local_indices = indices;'''
+target = "fuse_physics_diffusion_reaction_system_emulated_ranks_test"
+test = "physics.diffusion_reaction_system_emulated_ranks"
+
+[[mutation]]
+id = "diffusion-reaction-l2-error-cross-rank-reduction-skipped"
+area = "physics-kit"
+describes = "The DistVector overload of l2_error returns sqrt(local_total) -- this rank's own partial sum over its OWNED elements only -- instead of reducing across every rank first, which would make every rank report a DIFFERENT number (its own partition's share of the global integral) rather than the global L2 error. SteadyMmsL2ErrorAgreesAcross1And2And3RanksWithRecordedNewtonAndGmresCounts asserts every rank's own l2_error() call returns the IDENTICAL value."
+file = "physics-kit/src/fe/diffusion_reaction_system.cpp"
+old = "  const double global_total = system_.reducer()->sum(local_total);"
+new = "  const double global_total = local_total;"
+target = "fuse_physics_diffusion_reaction_system_emulated_ranks_test"
+test = "physics.diffusion_reaction_system_emulated_ranks"
+
+[[mutation]]
+id = "diffusion-reaction-transient-multirank-refusal-skipped"
+area = "physics-kit"
+describes = "refuse_if_multirank's own check is replaced by always-success, which would let rhs/mass/explicit_rhs/as_temporal_problem/as_explicit_form_temporal_problem and the std::vector overloads of l2_error/project_initial_condition run on a DofMap spanning more than one rank instead of refusing E-PHYSICS-DRS-SPAN-MPI-NOT-SUPPORTED -- each addresses its own buffer by a GLOBAL dof number, correct only where GLOBAL and LOCAL coincide. TransientEntryPointsRefuseByCodeOnEveryRankWhenTheDofMapSpansMoreThanOne registers a 2-rank DofMap and expects every one of the seven span-based entry points to refuse by that code."
+file = "physics-kit/src/fe/diffusion_reaction_system.cpp"
+old = '''void DiffusionReactionSystem::refuse_if_multirank(const char* where) const {
+  const bool is_multirank = dof_map_->row_lo_by_rank().size() > 1;'''
+new = '''void DiffusionReactionSystem::refuse_if_multirank(const char* where) const {
+  const bool is_multirank = false && dof_map_->row_lo_by_rank().size() > 1;'''
+target = "fuse_physics_diffusion_reaction_system_emulated_ranks_test"
+test = "physics.diffusion_reaction_system_emulated_ranks"
+
+[[mutation]]
+id = "diffusion-reaction-jacobian-identity-row-written-by-every-rank"
+area = "physics-kit"
+describes = "assemble_approximate_jacobian writes the identity row of a Dirichlet dof on every rank whose owned elements visit it, not only on the rank that owns it, so the entry sent to the owner adds to the owner's and the diagonal of that row is 2 or more."
+file = "physics-kit/src/fe/diffusion_reaction_system.cpp"
+old = '''        if (owned_here && !identity_emitted[row]) {
+          identity_emitted[row] = 1;
+          out.push_back(linalg::Triplet{indices[i], indices[i], 1.0});'''
+new = '''        if (!identity_emitted[row]) {
+          identity_emitted[row] = 1;
+          out.push_back(linalg::Triplet{indices[i], indices[i], 1.0});'''
+target = "fuse_physics_diffusion_reaction_system_emulated_ranks_test"
+test = "physics.diffusion_reaction_system_emulated_ranks"
+# TheAssembledJacobianHasExactlyTheIdentityRowAtEveryDirichletDof fails on 2 and 3 ranks.
+
