@@ -148,6 +148,33 @@
 /// identity (with its Jacobi preconditioner), once; `mass()` and
 /// `explicit_rhs()` apply them as sparse products. Both depend on the
 /// mesh, the basis and the set of Dirichlet dofs only.
+///
+/// MULTI-RANK, STEADY PART ONLY. `assemble_residual`,
+/// `assemble_approximate_jacobian`, the `DistVector` overloads of
+/// `l2_error`/`project_initial_condition`, and `initialize()` itself
+/// read and write every per-dof array through `DofMap::local_index_of_
+/// global` (never a global dof number as a local array offset) and
+/// emit a Dirichlet dof's own identity row/override exactly once
+/// globally, from the rank that OWNS it (`DofMap::n_local_dofs()`'s own
+/// owned-dofs-first ordering of `local_to_global()` -- a local index
+/// below it is owned, at or above it is a ghost). `l2_error`'s sum of
+/// squared pointwise errors over this rank's own OWNED elements is
+/// reduced with `AlgebraicSystem::reducer()` before the square root.
+/// The TRANSIENT entry points (`rhs`, `mass`, `explicit_rhs`,
+/// `as_temporal_problem`, `as_explicit_form_temporal_problem`) and the
+/// plain `std::vector`/`std::span`-based overloads of `l2_error`/
+/// `project_initial_condition` still assume a GLOBAL-sized flat buffer
+/// addressed by a GLOBAL dof number, correct only where GLOBAL and
+/// LOCAL coincide (one rank): each refuses
+/// E-PHYSICS-DRS-SPAN-MPI-NOT-SUPPORTED, agreed across every rank
+/// (`fuse::linalg::agree_outcome`), on a `DofMap` spanning more than
+/// one rank (`DofMap::row_lo_by_rank().size() > 1`), rather than read
+/// or write past the end of a rank-local array. The underlying reason
+/// is unrelated to multi-rank: `fuse::num::TemporalProblem`'s own
+/// `std::span` interface (`include/fuse/num/integrator.hpp`) is being
+/// migrated to `DistVector` elsewhere and must not be touched here, and
+/// a plain global buffer was never meaningful as a per-rank handle in
+/// the first place.
 
 #include <cstddef>
 #include <functional>
@@ -194,6 +221,22 @@ class DiffusionReactionSystem {
   DiffusionReactionSystem(const spatial::Mesh& mesh, const spatial::Domain& domain, const DofMap& dof_map,
                            Basis basis, GeometryVariant geometry_variant, int quadrature_degree);
 
+  /// The same object, built over an already-resolved ParallelEnvironment
+  /// rather than the single-rank convenience path above -- the seam an
+  /// emulated-rank test harness uses (and, under FUSE_ENABLE_MPI, a real
+  /// communicator) to run this class's own collective assembly on more
+  /// than one rank. `dof_map` must already have been built from the
+  /// SAME `environment` (or an equivalent one: the SAME Reducer/
+  /// GhostExchanger pairing), since this constructor's own
+  /// `AlgebraicSystem` is built from `environment` directly rather than
+  /// read back off `dof_map`, which names no communication objects of
+  /// its own on its public surface (`AlgebraicSystem`'s own header
+  /// comment: "Owns a DofMap and the communication objects... its
+  /// assembly needs").
+  DiffusionReactionSystem(const spatial::Mesh& mesh, const spatial::Domain& domain, const DofMap& dof_map,
+                           Basis basis, GeometryVariant geometry_variant, int quadrature_degree,
+                           ParallelEnvironment environment);
+
   void set_coefficients(DiffusionReactionCoefficients coefficients) { coefficients_ = std::move(coefficients); }
   [[nodiscard]] const DiffusionReactionCoefficients& coefficients() const noexcept { return coefficients_; }
 
@@ -224,6 +267,16 @@ class DiffusionReactionSystem {
 
   [[nodiscard]] const BoundaryConditionManager& boundary_conditions() const { return boundary_; }
   [[nodiscard]] const DofMap& dof_map() const noexcept { return *dof_map_; }
+
+  /// A `DistVector` sized and built from this object's OWN internal
+  /// `AlgebraicSystem` (its own Reducer/GhostExchanger pairing, whichever
+  /// constructor built it) -- the one way a caller can obtain a vector
+  /// `assemble_residual`/`assemble_approximate_jacobian`/the `DistVector`
+  /// overloads of `l2_error`/`project_initial_condition` all accept,
+  /// without independently reconstructing an equivalent `AlgebraicSystem`
+  /// (`AlgebraicSystem::new_vector()`'s own role, passed through here
+  /// the same way `dof_map()`/`boundary_conditions()` already are).
+  [[nodiscard]] fuse::linalg::DistVector new_vector() const { return system_.new_vector(); }
 
   /// LIFECYCLE VERB 3 (one evaluation of it): the steady Newton
   /// residual, `fuse::num::solve`'s own `ResidualFn` contract
@@ -267,10 +320,30 @@ class DiffusionReactionSystem {
   /// passes `[&](const Point& p){ return u_exact(p, 0.0); }`.
   void project_initial_condition(const InitialCondition& u0, std::vector<double>& out) const;
 
+  /// The `DistVector` form of the above, correct on more than one rank:
+  /// `out` is sized/indexed LOCALLY (owned dofs first, then ghosts --
+  /// `DofMap::local_to_global()`'s own order), filled at every LOCAL
+  /// index this rank can see, including ghosts (so `out.update_ghosts()`
+  /// is unnecessary afterward: every visible position already carries
+  /// its own value, not a value exchanged from the owner). `out` must
+  /// already be sized to `dof_map().n_visible_dofs()` (`AlgebraicSystem::
+  /// new_vector()`'s own size).
+  void project_initial_condition(const InitialCondition& u0, fuse::linalg::DistVector& out) const;
+
   /// `sqrt(integral((u_h(x) - exact(x, t))^2) dV)`, exact nodal values
   /// `x` interpolated through the SAME basis `assemble_residual`/`rhs`
   /// use, quadrature-summed over every owned element.
   [[nodiscard]] double l2_error(const std::vector<double>& x, double t,
+                                 const std::function<double(const Point&, double)>& exact) const;
+
+  /// The `DistVector` form of the above, correct on more than one rank:
+  /// `x` is read LOCALLY (`DofMap::local_index_of_global`), the integral
+  /// is summed over this rank's own OWNED elements only
+  /// (`DofMap::owns_element_for_assembly`, as the `std::vector` overload
+  /// already does), and the per-rank sums of squared pointwise error are
+  /// reduced (`AlgebraicSystem::reducer()`) before the square root -- a
+  /// global L2 norm, not this rank's own partial one. `x`'s ghosts must already be up to date (`x.update_ghosts()`): an OWNED element that touches a partition boundary reads a ghost dof's CURRENT value -- `assemble_residual`'s own non-const `x` keeps this true for a state a Newton solve produced, and `project_initial_condition`'s own DistVector overload fills every visible slot directly, so neither common caller needs an extra update_ghosts() call, but a `x` built another way does.
+  [[nodiscard]] double l2_error(const fuse::linalg::DistVector& x, double t,
                                  const std::function<double(const Point&, double)>& exact) const;
 
   /// The matrix `K(k(x)) + M diag(R'(x)) + B`, with an identity row at
@@ -307,10 +380,20 @@ class DiffusionReactionSystem {
   /// box mesh touching no boundary face at all).
   std::unordered_map<spatial::EntityHandle, std::vector<const ResolvedFace*>> faces_by_element_;
   /// dof -> the ResolvedDirichlet naming its own boundary value (built
-  /// once in initialize(), read by assemble_residual/rhs/mass's own
-  /// row-identity override without a per-call linear scan of
-  /// boundary_.dirichlet_dofs()).
+  /// once in initialize(), read by rhs/mass's own row-identity override
+  /// without a per-call linear scan of boundary_.dirichlet_dofs()) --
+  /// GLOBAL-keyed, for the span-based (single-rank only) entry points.
   std::unordered_map<std::int64_t, const ResolvedDirichlet*> dirichlet_by_dof_;
+  /// LOCAL index -> the same ResolvedDirichlet, for the DistVector-based
+  /// (multi-rank-correct) entry points (assemble_residual,
+  /// assemble_approximate_jacobian, the DistVector overloads of
+  /// l2_error/project_initial_condition): every LOCAL index this rank
+  /// can see (owned or ghost, boundary_.dirichlet_dofs()'s own range)
+  /// maps here, so a caller checks ownership once, by comparing the
+  /// LOCAL key against dof_map_->n_local_dofs() (local_to_global()'s own
+  /// owned-first ordering), rather than re-deriving it from the GLOBAL
+  /// dof number every time.
+  std::unordered_map<std::int64_t, const ResolvedDirichlet*> dirichlet_by_local_;
   /// dof -> physical position, built once in initialize() (a GeometryMap
   /// interpolation per element, dof_physical_positions()'s own cost) and
   /// read directly by every later residual/rhs/mass/Jacobian/initial-
@@ -341,6 +424,15 @@ class DiffusionReactionSystem {
   /// `assemble_residual`/`rhs` each apply their own Dirichlet-row
   /// override afterward.
   [[nodiscard]] fuse::Result<fuse::linalg::DistVector> raw_spatial_operator(double t, const double* y) const;
+
+  /// Refuses E-PHYSICS-DRS-SPAN-MPI-NOT-SUPPORTED, agreed across every
+  /// rank (fuse::linalg::agree_outcome), if dof_map_ spans more than one
+  /// rank -- the one check every span/std::vector-based entry point
+  /// (rhs, mass, explicit_rhs, as_temporal_problem,
+  /// as_explicit_form_temporal_problem, and the std::vector overloads of
+  /// l2_error/project_initial_condition) shares, named once here. `where`
+  /// names the calling entry point in the refusal message.
+  void refuse_if_multirank(const char* where) const;
 };
 
 }  // namespace fuse::physics::fe

@@ -120,6 +120,28 @@ struct LevelResult {
   fuse::num::NewtonResult newton;
 };
 
+/// The bound of ALGEBRAIC ERROR in the header comment: an upper bound on the
+/// L2 norm of the distance between a state with residual 2-norm
+/// `residual_norm` and the exact discrete solution, on a uniform mesh of
+/// size `h` of the unit cube with elements of degree `degree`. `max_nodal`
+/// is the largest nodal magnitude of the state; the premise that nodal
+/// values stay below kNodalBound is checked here. The residual norm and
+/// the nodal maximum are over all dofs, so on several ranks they are the
+/// globally reduced values and the bound is the same.
+inline double algebraic_l2_bound(unsigned dimension, unsigned degree, double h, double residual_norm,
+                                 double max_nodal) {
+  const double c = degree == 1 ? 1.0 / 3.0 : 2.0 / 15.0;
+  const double mass_condition_1d = degree == 1 ? 3.0 : 5.0;
+  const double shift = 2.0 * kAlpha * kNodalBound * std::pow(mass_condition_1d, 0.5 * dimension);
+  const double coercivity = dimension * kPi * kPi - shift;
+  if (coercivity <= 0.0) throw std::logic_error("the coercivity estimate of the algebraic bound is not positive");
+  const double sqrt_lambda_min_mass = std::pow(c * h, 0.5 * dimension);
+  const double bound = residual_norm / (coercivity * sqrt_lambda_min_mass);
+  EXPECT_LE(max_nodal + bound / sqrt_lambda_min_mass, kNodalBound)
+      << "the nodal bound U the algebraic bound was derived with does not hold";
+  return bound;
+}
+
 inline LevelResult solve_level(unsigned dimension, unsigned degree, unsigned n) {
   Mesh mesh(dimension);
   if (dimension == 2)
@@ -172,18 +194,9 @@ inline LevelResult solve_level(unsigned dimension, unsigned degree, unsigned n) 
   const std::vector<double> state(x.data(), x.data() + n_dofs);
   out.l2_error = system.l2_error(state, 0.0, [dimension](const Point& p, double) { return exact(dimension, p); });
 
-  const double h = 1.0 / n;
-  const double c = degree == 1 ? 1.0 / 3.0 : 2.0 / 15.0;
-  const double mass_condition_1d = degree == 1 ? 3.0 : 5.0;
-  const double shift = 2.0 * kAlpha * kNodalBound * std::pow(mass_condition_1d, 0.5 * dimension);
-  const double coercivity = dimension * kPi * kPi - shift;
-  if (coercivity <= 0.0) throw std::logic_error("the coercivity estimate of the algebraic bound is not positive");
-  const double sqrt_lambda_min_mass = std::pow(c * h, 0.5 * dimension);
-  out.algebraic_bound = out.newton.final_residual_norm / (coercivity * sqrt_lambda_min_mass);
   double max_nodal = 0.0;
   for (const double v : state) max_nodal = std::max(max_nodal, std::fabs(v));
-  EXPECT_LE(max_nodal + out.algebraic_bound / sqrt_lambda_min_mass, kNodalBound)
-      << "the nodal bound U the algebraic bound was derived with does not hold";
+  out.algebraic_bound = algebraic_l2_bound(dimension, degree, 1.0 / n, out.newton.final_residual_norm, max_nodal);
   return out;
 }
 
