@@ -185,3 +185,150 @@ TEST(BoxPartitionTest, NoGhostVertexOnTheBoundaryLacksAnOwnedBoundarySideElement
 }
 
 }  // namespace
+
+namespace {
+
+// GHOST ELEMENT SELF-TESTS (spec.include_ghost_elements). These check
+// the premises BoundaryConditionManager's own multi-rank tests
+// (boundary_condition_emulated_ranks_test.cpp) rely on when they build
+// a ghost-element partition: the ghost layer's own element/vertex
+// counts, owners and global ids, and the adjacency change it produces.
+
+// OwnedCountsSumToTheGlobalTotalWithGhostElements: ghost elements add
+// no OWNED entity anywhere (every ghost cell/vertex this header adds
+// is_owned=false by construction) and so change neither owned count --
+// the invariant OwnedCountsSumToTheGlobalTotal checks above, with
+// spec.include_ghost_elements on.
+TEST(BoxPartitionTest, OwnedCountsSumToTheGlobalTotalWithGhostElements) {
+  for (const unsigned dimension : {2u, 3u}) {
+    for (const int world_size : {1, 2, 3}) {
+      BoxPartitionSpec spec;
+      spec.dimension = dimension;
+      spec.elements_per_axis_per_rank = 2;
+      spec.elements_per_axis_lateral = 3;
+      spec.include_ghost_elements = true;
+      const unsigned split_global = global_split_axis_elements(world_size, spec);
+      const unsigned lateral = spec.elements_per_axis_lateral;
+      const std::int64_t expected_elements =
+          dimension == 2 ? static_cast<std::int64_t>(lateral) * split_global
+                        : static_cast<std::int64_t>(lateral) * lateral * split_global;
+      const std::int64_t expected_vertices =
+          dimension == 2 ? static_cast<std::int64_t>(lateral + 1) * (split_global + 1)
+                        : static_cast<std::int64_t>(lateral + 1) * (lateral + 1) * (split_global + 1);
+
+      std::int64_t owned_elements = 0, owned_vertices = 0;
+      for (int rank = 0; rank < world_size; ++rank) {
+        const Mesh mesh = build_box_slab(rank, world_size, spec);
+        owned_elements += static_cast<std::int64_t>(mesh.owned_element_count());
+        owned_vertices += static_cast<std::int64_t>(mesh.owned_vertex_count());
+      }
+      EXPECT_EQ(owned_elements, expected_elements) << "dimension " << dimension << " world_size " << world_size;
+      EXPECT_EQ(owned_vertices, expected_vertices) << "dimension " << dimension << " world_size " << world_size;
+    }
+  }
+}
+
+// GhostElementCountsOwnersAndGlobalIdsMatchTheNeighbourTheySharpenDescribe:
+// each interior rank (0 < rank < world_size - 1) gains exactly TWO
+// ghost element layers (one from rank-1, one from rank+1), each of
+// lateral^(dimension-1) elements; rank 0 gains only the ABOVE one (no
+// rank -1) and the last rank only the BELOW one (no rank +1), at
+// world_size 1 there is no neighbour at all so no ghost element is
+// added. Every ghost element's owner is the neighbour that owns it (not
+// this rank) and its global id matches build_box_slab(that neighbour,
+// ...)'s own id for the SAME (i, j, k) position -- read directly off
+// that neighbour's own single-rank-equivalent numbering, not assumed.
+TEST(BoxPartitionTest, GhostElementCountsOwnersAndGlobalIdsMatchTheNeighbourThatOwnsThem) {
+  for (const unsigned dimension : {2u, 3u}) {
+    for (const int world_size : {1, 2, 3}) {
+      BoxPartitionSpec spec;
+      spec.dimension = dimension;
+      spec.elements_per_axis_per_rank = 2;
+      spec.elements_per_axis_lateral = 3;
+      spec.include_ghost_elements = true;
+      const std::int64_t lateral_elements =
+          dimension == 2 ? static_cast<std::int64_t>(spec.elements_per_axis_lateral)
+                        : static_cast<std::int64_t>(spec.elements_per_axis_lateral) * spec.elements_per_axis_lateral;
+
+      for (int rank = 0; rank < world_size; ++rank) {
+        const Mesh mesh = build_box_slab(rank, world_size, spec);
+        const std::int64_t owned = static_cast<std::int64_t>(mesh.owned_element_count());
+        const std::int64_t total = static_cast<std::int64_t>(mesh.n_elements());
+        const bool has_below = rank > 0;
+        const bool has_above = rank < world_size - 1;
+        const std::int64_t expected_ghost = (has_below ? lateral_elements : 0) + (has_above ? lateral_elements : 0);
+        EXPECT_EQ(total - owned, expected_ghost)
+            << "dimension " << dimension << " world_size " << world_size << " rank " << rank;
+
+        if (has_below) {
+          const Mesh below = build_box_slab(rank - 1, world_size, spec);
+          std::set<std::int64_t> below_owned_gids;
+          for (fuse::physics::spatial::EntityHandle e = 1; e <= below.n_elements(); ++e)
+            if (below.is_element_owned(e)) below_owned_gids.insert(below.element_global_id(e));
+          std::int64_t matched = 0;
+          for (fuse::physics::spatial::EntityHandle e = 1; e <= mesh.n_elements(); ++e)
+            if (!mesh.is_element_owned(e) && below_owned_gids.count(mesh.element_global_id(e))) ++matched;
+          EXPECT_EQ(matched, lateral_elements)
+              << "dimension " << dimension << " world_size " << world_size << " rank " << rank << " (below)";
+        }
+        if (has_above) {
+          const Mesh above = build_box_slab(rank + 1, world_size, spec);
+          std::set<std::int64_t> above_owned_gids;
+          for (fuse::physics::spatial::EntityHandle e = 1; e <= above.n_elements(); ++e)
+            if (above.is_element_owned(e)) above_owned_gids.insert(above.element_global_id(e));
+          std::int64_t matched = 0;
+          for (fuse::physics::spatial::EntityHandle e = 1; e <= mesh.n_elements(); ++e)
+            if (!mesh.is_element_owned(e) && above_owned_gids.count(mesh.element_global_id(e))) ++matched;
+          EXPECT_EQ(matched, lateral_elements)
+              << "dimension " << dimension << " world_size " << world_size << " rank " << rank << " (above)";
+        }
+      }
+    }
+  }
+}
+
+// GhostElementsTurnAFormerlyBoundarySideIntoAnInteriorOne: a
+// partition-interface side is topologically boundary
+// (Mesh::is_boundary_side) when this rank's own local mesh holds no
+// ghost element across it, and interior once that ghost element is
+// present -- measured directly by building the SAME partition with
+// include_ghost_elements false and then true and comparing
+// is_boundary_side at the exact side this rank's own top owned element
+// layer exposes along the split axis.
+TEST(BoxPartitionTest, GhostElementsTurnAFormerlyBoundarySideIntoAnInteriorOne) {
+  for (const unsigned dimension : {2u, 3u}) {
+    for (const int world_size : {2, 3}) {
+      for (int rank = 0; rank < world_size; ++rank) {
+        if (rank == world_size - 1) continue;  // the last rank's own top side IS the true domain boundary
+        BoxPartitionSpec spec_no_ghost;
+        spec_no_ghost.dimension = dimension;
+        spec_no_ghost.elements_per_axis_per_rank = 2;
+        spec_no_ghost.elements_per_axis_lateral = 2;
+        spec_no_ghost.include_ghost_elements = false;
+        BoxPartitionSpec spec_ghost = spec_no_ghost;
+        spec_ghost.include_ghost_elements = true;
+
+        const Mesh without_ghosts = build_box_slab(rank, world_size, spec_no_ghost);
+        const Mesh with_ghosts = build_box_slab(rank, world_size, spec_ghost);
+
+        // This rank's own top owned element (last in insertion order
+        // among OWNED elements): its own "upper" side along the split
+        // axis is side index 5 (3-D Hex8, builder's own CCW corner
+        // order: 0-3 bottom, 4-7 top, side 5 = the top face) or 2 (2-D
+        // Quad4: 0=bottom, 1=right, 2=top, 3=left).
+        const unsigned top_side = dimension == 3 ? 5u : 2u;
+        fuse::physics::spatial::EntityHandle top_owned_element = 0;
+        for (fuse::physics::spatial::EntityHandle e = 1; e <= without_ghosts.n_elements(); ++e)
+          if (without_ghosts.is_element_owned(e)) top_owned_element = e;  // the LAST owned element, by construction
+        ASSERT_NE(top_owned_element, 0u);
+
+        EXPECT_TRUE(without_ghosts.is_boundary_side(top_owned_element, top_side))
+            << "dimension " << dimension << " world_size " << world_size << " rank " << rank;
+        EXPECT_FALSE(with_ghosts.is_boundary_side(top_owned_element, top_side))
+            << "dimension " << dimension << " world_size " << world_size << " rank " << rank;
+      }
+    }
+  }
+}
+
+}  // namespace

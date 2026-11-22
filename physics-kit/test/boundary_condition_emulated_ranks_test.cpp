@@ -465,4 +465,90 @@ TEST(BoundaryConditionEmulatedRanksTest, AMarkerGhostUpdateThatFailsOnOneRankIsR
   }
 }
 
+
+// GlobalFaceCountsAgreeAcross1And2And3RanksWithGhostElementsPresent --
+// the SAME measurement as GlobalFaceCountsAgreeAcross1And2And3Ranks
+// WithMixedBoundaryKinds above, on a box_partition.hpp partition
+// that also carries one ghost ELEMENT layer from each neighbour
+// (spec.include_ghost_elements). BoundaryConditionManager::resolve's
+// own owns_element_for_assembly filter (physics-kit/src/fe/boundary_
+// condition.cpp) must keep visiting ONLY this rank's own assembled
+// (owned) elements even though a ghost element whose OWNER is a
+// different rank may itself touch the true global domain boundary (an
+// interior rank's own ghost copy of its neighbour's last owned element
+// layer, which the neighbour itself also owns and resolves) -- without
+// the filter, that ghost element's own lateral sides (every rank owns
+// the FULL lateral extent, so a ghost element's lateral faces ARE
+// genuine global boundary faces) would be visited a SECOND time, on a
+// rank that does not own them, inflating matched_count/neumann_faces()/
+// robin_faces() beyond the single-rank truth this test compares
+// against -- the mutation boundary-condition-only-assembled-elements-
+// disabled changes exactly this.
+TEST(BoundaryConditionEmulatedRanksTest, GlobalFaceCountsAgreeAcross1And2And3RanksWithGhostElementsPresent) {
+  for (const unsigned dimension : {2u, 3u}) {
+    const auto run = [&](int size) {
+      BoxPartitionSpec spec;
+      spec.dimension = dimension;
+      spec.elements_per_axis_per_rank = 6 / static_cast<unsigned>(size);
+      spec.elements_per_axis_lateral = 2;
+      spec.include_ghost_elements = true;
+      std::vector<std::int64_t> local_dirichlet(static_cast<std::size_t>(size), 0),
+          local_neumann(static_cast<std::size_t>(size), 0), local_robin(static_cast<std::size_t>(size), 0);
+      const auto outcome = fuse::test::run_emulated_ranks(
+          size, [&](int rank, const std::shared_ptr<const fuse::linalg::Reducer>& reducer) {
+            const Mesh mesh = build_box_slab(rank, size, spec);
+            BasisRegistry registry;
+            const auto environment = assembling_environment_of(reducer);
+            const DofMap dof_map(mesh, {scalar_variable(1)}, registry, environment);
+            const AlgebraicSystem system(mesh, dof_map, environment);
+            const auto cell_family = dimension == 2 ? CellFamily::Quadrilateral : CellFamily::Hexahedron;
+            const Basis basis =
+                registry.create(BasisKey{cell_family, FieldBasisFamily::LagrangeNodal, 1, BasisContinuity::cG});
+            const Domain domain(dimension, dimension == 2 ? Shape::Square : Shape::Cube, 1.0, 1.0,
+                                dimension == 2 ? 0.0 : 1.0, false);
+            BoundaryConditionManager manager(mesh, domain);
+            manager.set(BoundaryId::XMin, BoundaryCondition::steady_dirichlet([](const Point&, double) { return 0.0; }));
+            manager.set(BoundaryId::XMax, BoundaryCondition{BoundaryConditionKind::Neumann,
+                                                            [](const Point&, double) { return 0.0; }, 0.0});
+            manager.set(BoundaryId::YMin, BoundaryCondition{BoundaryConditionKind::Robin,
+                                                            [](const Point&, double) { return 0.0; }, 1.0});
+            manager.set(BoundaryId::YMax, BoundaryCondition::steady_dirichlet([](const Point&, double) { return 0.0; }));
+            if (dimension == 3) {
+              manager.set(BoundaryId::ZMin, BoundaryCondition{BoundaryConditionKind::Robin,
+                                                              [](const Point&, double) { return 0.0; }, 1.0});
+              manager.set(BoundaryId::ZMax, BoundaryCondition{BoundaryConditionKind::Neumann,
+                                                              [](const Point&, double) { return 0.0; }, 0.0});
+            }
+            manager.resolve(dof_map, system, basis);
+            std::int64_t owned_dirichlet = 0;
+            for (const auto& d : manager.dirichlet_dofs())
+              if (d.dof >= dof_map.first_owned_dof() && d.dof < dof_map.end_owned_dof()) ++owned_dirichlet;
+            local_dirichlet[static_cast<std::size_t>(rank)] = owned_dirichlet;
+            local_neumann[static_cast<std::size_t>(rank)] = static_cast<std::int64_t>(manager.neumann_faces().size());
+            local_robin[static_cast<std::size_t>(rank)] = static_cast<std::int64_t>(manager.robin_faces().size());
+          });
+      if (!outcome.ok())
+        throw std::runtime_error("GlobalFaceCountsAgreeAcross1And2And3RanksWithGhostElementsPresent: " +
+                                  outcome.describe());
+      MultirankBoundaryCounts total;
+      for (int r = 0; r < size; ++r) {
+        total.dirichlet += local_dirichlet[static_cast<std::size_t>(r)];
+        total.neumann += local_neumann[static_cast<std::size_t>(r)];
+        total.robin += local_robin[static_cast<std::size_t>(r)];
+      }
+      return total;
+    };
+    // The single-rank reference needs no ghost elements (there is no
+    // neighbour), so run(1) above already measures the TRUE total this
+    // comparison is against, exactly as the no-ghost-element test does.
+    const auto reference = run(1);
+    for (const int size : {2, 3}) {
+      const auto candidate = run(size);
+      EXPECT_EQ(candidate.dirichlet, reference.dirichlet) << "dimension " << dimension << " size " << size;
+      EXPECT_EQ(candidate.neumann, reference.neumann) << "dimension " << dimension << " size " << size;
+      EXPECT_EQ(candidate.robin, reference.robin) << "dimension " << dimension << " size " << size;
+    }
+  }
+}
+
 }  // namespace

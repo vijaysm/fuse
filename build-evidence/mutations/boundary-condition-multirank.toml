@@ -55,3 +55,16 @@ new = '''if (const auto agreed = updated;'''
 target = "fuse_physics_boundary_condition_emulated_ranks_test"
 test = "physics.boundary_condition_emulated_ranks"
 # AMarkerGhostUpdateThatFailsOnOneRankIsRefusedOnEveryRankNamingIt fails: the other ranks do not refuse with the origin's error.
+
+[[mutation]]
+id = "boundary-condition-only-assembled-elements-disabled"
+area = "physics-kit"
+describes = "The owns_element_for_assembly filter in resolve()'s own side-resolution loop is removed, so a GHOST element (box_partition.hpp's spec.include_ghost_elements: one layer from each neighbouring rank, since this round) is also visited -- every rank owns the FULL lateral extent, so a ghost element's own lateral sides ARE genuine global boundary faces, already resolved once by the neighbour that actually owns them. GlobalFaceCountsAgreeAcross1And2And3RanksWithGhostElementsPresent registers mixed boundary kinds on a ghost-element partition and sums matched Dirichlet/Neumann/Robin counts against the single-rank truth; this mutation measurably inflates them (16 -> 24 on the 3-D, size-3 case measured while verifying this row)."
+file = "physics-kit/src/fe/boundary_condition.cpp"
+old = '''  for (spatial::EntityHandle e = 1; e <= mesh_->n_elements(); ++e) {
+    if (!dof_map.owns_element_for_assembly(e)) continue;
+    const unsigned n_sides = mesh_->n_sides(e);'''
+new = '''  for (spatial::EntityHandle e = 1; e <= mesh_->n_elements(); ++e) {
+    const unsigned n_sides = mesh_->n_sides(e);'''
+target = "fuse_physics_boundary_condition_emulated_ranks_test"
+test = "physics.boundary_condition_emulated_ranks"
