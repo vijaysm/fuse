@@ -22,18 +22,34 @@
 // BoxPartitionSelfTest's own GlobalIdsAndCoordinatesAgreeWithTheSingle
 // RankMesh measures directly, not assumed.
 //
-// OWNERSHIP. The split axis (z in 3-D, y in 2-D) is divided into
-// `world_size` consecutive layers of `elements_per_axis_per_rank`
-// elements each; rank r owns layers [r*n, (r+1)*n) and vertex layers
-// [r*n, (r+1)*n] inclusive, with the TOP vertex layer a ghost (owned by
-// rank r+1) unless r is the last rank -- physics_assembly_mpi_test.cpp's
-// own convention, generalised from n=kElementsPerAxis=2 to any n. Every
-// rank owns the FULL extent of every other axis, so this is a slab, not
-// a block, decomposition: the only ghost vertices are the one shared
-// top layer, and every vertex this rank holds, ghost or owned, is
-// visible only because some OWNED element of this rank has it as a
-// corner.
+// OWNERSHIP. For a GLOBAL layer index k_global and a split axis of
+// world_size * elements_per_axis_per_rank (= n) elements, the OWNING
+// rank is owner_of_global_layer(k_global, n, world_size) =
+// min(k_global / n, world_size - 1) (integer division): the rank whose
+// own slab STARTS at that layer, except at the domain's own far edge
+// (k_global == world_size * n), which the LAST rank owns since no
+// further rank exists to start a slab there. Every rank owns element
+// layers [rank*n, (rank+1)*n) and vertex layers [rank*n, (rank+1)*n]
+// inclusive, with the TOP vertex layer a ghost (owned by rank+1) unless
+// rank is the last one -- physics_assembly_mpi_test.cpp's own
+// convention, generalised from n=kElementsPerAxis=2 to any n and
+// restated here as the one formula every vertex and ghost-element layer
+// below uses, instead of the per-rank special case it replaces.
+//
+// GHOST ELEMENTS (spec.include_ghost_elements). With it set, this
+// rank's local mesh also carries ONE layer of ghost ELEMENTS from each
+// neighbouring part that exists (the previous rank's own TOP owned
+// element layer below this rank's own slab, the next rank's own BOTTOM
+// owned element layer above it) -- `is_owned = false`, `owner` the
+// neighbour's own rank, their FAR vertices (not already present as this
+// rank's own vertex layers) added the same way with the SAME owner.
+// This turns a partition-interface side that is topologically boundary
+// in a GHOST-ELEMENT-FREE local mesh (`Mesh::is_boundary_side`, which
+// reads adjacency from whichever cells this rank's own `NativeMeshView`
+// holds) into a genuinely interior one, matching what a one-layer MPI
+// halo exchange would hand a real communicator.
 
+#include <algorithm>
 #include <cstdint>
 #include <stdexcept>
 #include <vector>
@@ -48,6 +64,7 @@ struct BoxPartitionSpec {
   unsigned dimension = 3;                    // 2 or 3
   unsigned elements_per_axis_per_rank = 2;   // along the SPLIT axis, this rank's own share
   unsigned elements_per_axis_lateral = 2;    // every OTHER axis, the same for every rank
+  bool include_ghost_elements = false;       // one layer of ghost elements from each neighbour, see above
 };
 
 // The GLOBAL box's own extent along the split axis: world_size *
@@ -59,11 +76,20 @@ struct BoxPartitionSpec {
   return static_cast<unsigned>(world_size) * spec.elements_per_axis_per_rank;
 }
 
+// owner_of_global_layer: this header's own OWNERSHIP formula above,
+// exposed so a self-test can state an EXPECTED ghost-element owner (or
+// a vertex layer's owner) without re-deriving it.
+[[nodiscard]] inline int owner_of_global_layer(unsigned k_global, unsigned n_split_local, int world_size) {
+  const unsigned m = k_global / n_split_local;
+  return static_cast<int>(std::min<unsigned>(m, static_cast<unsigned>(world_size - 1)));
+}
+
 // This rank's own local mesh: a slab of spec.elements_per_axis_per_rank
 // layers along the split axis (z in 3-D, y in 2-D), the full
 // spec.elements_per_axis_lateral extent along every other axis, with
 // vertex/element global ids matching the single-rank generator exactly
-// (this header's own comment above).
+// (this header's own comment above), and, if spec.include_ghost_elements,
+// one ghost element layer from each neighbouring rank that exists.
 [[nodiscard]] inline fuse::physics::spatial::Mesh build_box_slab(int rank, int world_size,
                                                                    const BoxPartitionSpec& spec) {
   if (rank < 0 || world_size <= 0 || rank >= world_size)
@@ -73,10 +99,19 @@ struct BoxPartitionSpec {
   if (spec.elements_per_axis_per_rank == 0 || spec.elements_per_axis_lateral == 0)
     throw std::invalid_argument("build_box_slab: every axis needs at least one element");
 
-  const bool last_rank = (rank == world_size - 1);
   const unsigned n_split_local = spec.elements_per_axis_per_rank;  // elements this rank owns along the split axis
   const unsigned lo_split_global = static_cast<unsigned>(rank) * n_split_local;
-  const unsigned n_layers_local = n_split_local + 1;  // vertex layers this rank holds along the split axis
+  const bool ghost_below = spec.include_ghost_elements && rank > 0;
+  const bool ghost_above = spec.include_ghost_elements && rank < world_size - 1;
+
+  // Global layer range this rank's own local mesh holds vertices for:
+  // [k_lo, k_hi] inclusive, extended by one layer below/above the
+  // owned-plus-shared-top range [lo_split_global, lo_split_global +
+  // n_split_local] whenever a ghost element needs a FAR vertex layer
+  // there (this header's own GHOST ELEMENTS comment above).
+  const unsigned k_lo = lo_split_global - (ghost_below ? 1u : 0u);
+  const unsigned k_hi = lo_split_global + n_split_local + (ghost_above ? 1u : 0u);
+  const unsigned n_layers_local = k_hi - k_lo + 1;
 
   fuse::native::NativeMeshBuilder builder(static_cast<int>(spec.dimension));
 
@@ -86,13 +121,13 @@ struct BoxPartitionSpec {
     const double global_nz = static_cast<double>(world_size) * n_split_local;
 
     // local_vertex[k_local][j][i] -- this rank's own builder-local vertex
-    // handle, keyed by its own (k_local, j, i).
+    // handle, keyed by its own (k_local, j, i), k_local = k_global - k_lo.
     std::vector<std::vector<std::vector<int>>> local_vertex(
         n_layers_local, std::vector<std::vector<int>>(py, std::vector<int>(px, -1)));
     for (unsigned k_local = 0; k_local < n_layers_local; ++k_local) {
-      const unsigned k_global = lo_split_global + k_local;
-      const bool owned_layer = (k_local < n_split_local) || last_rank;
-      const int owner_rank = owned_layer ? rank : rank + 1;
+      const unsigned k_global = k_lo + k_local;
+      const int owner_rank = owner_of_global_layer(k_global, n_split_local, world_size);
+      const bool owned_layer = (owner_rank == rank);
       for (unsigned j = 0; j < py; ++j) {
         for (unsigned i = 0; i < px; ++i) {
           const double x = static_cast<double>(i) / nx;
@@ -106,8 +141,16 @@ struct BoxPartitionSpec {
         }
       }
     }
-    for (unsigned k_local = 0; k_local < n_split_local; ++k_local) {
-      const unsigned k_global = lo_split_global + k_local;
+    // Element layers: one per pair of consecutive vertex layers in
+    // [k_lo, k_hi). A layer is OWNED iff its lower vertex layer's own
+    // global index falls in this rank's own [lo_split_global,
+    // lo_split_global + n_split_local) share; every other layer present
+    // (only when include_ghost_elements) is a ghost from whichever
+    // neighbour owns it.
+    for (unsigned k_local = 0; k_local < n_layers_local - 1; ++k_local) {
+      const unsigned k_global = k_lo + k_local;
+      const bool owned_element = (k_global >= lo_split_global) && (k_global < lo_split_global + n_split_local);
+      const int element_owner = owned_element ? rank : (k_global < lo_split_global ? rank - 1 : rank + 1);
       for (unsigned j = 0; j < ny; ++j) {
         for (unsigned i = 0; i < nx; ++i) {
           // Mesh::generate_box's own element gid: the 1-based insertion
@@ -120,7 +163,7 @@ struct BoxPartitionSpec {
               local_vertex[k_local][j + 1][i + 1],     local_vertex[k_local][j + 1][i],
               local_vertex[k_local + 1][j][i],         local_vertex[k_local + 1][j][i + 1],
               local_vertex[k_local + 1][j + 1][i + 1], local_vertex[k_local + 1][j + 1][i]};
-          builder.add_cell(fuse::native::CellType::Hex, corners, gid, rank, /*is_owned=*/true);
+          builder.add_cell(fuse::native::CellType::Hex, corners, gid, element_owner, owned_element);
         }
       }
     }
@@ -130,12 +173,12 @@ struct BoxPartitionSpec {
     const double global_ny = static_cast<double>(world_size) * n_split_local;
 
     // local_vertex[j_local][i] -- this rank's own builder-local vertex
-    // handle, keyed by its own (j_local, i).
+    // handle, keyed by its own (j_local, i), j_local = j_global - k_lo.
     std::vector<std::vector<int>> local_vertex(n_layers_local, std::vector<int>(px, -1));
     for (unsigned j_local = 0; j_local < n_layers_local; ++j_local) {
-      const unsigned j_global = lo_split_global + j_local;
-      const bool owned_layer = (j_local < n_split_local) || last_rank;
-      const int owner_rank = owned_layer ? rank : rank + 1;
+      const unsigned j_global = k_lo + j_local;
+      const int owner_rank = owner_of_global_layer(j_global, n_split_local, world_size);
+      const bool owned_layer = (owner_rank == rank);
       for (unsigned i = 0; i < px; ++i) {
         const double x = static_cast<double>(i) / nx;
         const double y = static_cast<double>(j_global) / global_ny;
@@ -144,15 +187,17 @@ struct BoxPartitionSpec {
         local_vertex[j_local][i] = builder.add_vertex(gid, x, y, 0.0, owner_rank, owned_layer);
       }
     }
-    for (unsigned j_local = 0; j_local < n_split_local; ++j_local) {
-      const unsigned j_global = lo_split_global + j_local;
+    for (unsigned j_local = 0; j_local < n_layers_local - 1; ++j_local) {
+      const unsigned j_global = k_lo + j_local;
+      const bool owned_element = (j_global >= lo_split_global) && (j_global < lo_split_global + n_split_local);
+      const int element_owner = owned_element ? rank : (j_global < lo_split_global ? rank - 1 : rank + 1);
       for (unsigned i = 0; i < nx; ++i) {
         // Mesh::generate_2d_box's own element gid: the 1-based insertion
         // index of (i, j_global) -- j_global*nx + i + 1.
         const std::int64_t gid = static_cast<std::int64_t>(j_global) * nx + i + 1;
         const std::vector<int> corners = {local_vertex[j_local][i], local_vertex[j_local][i + 1],
                                           local_vertex[j_local + 1][i + 1], local_vertex[j_local + 1][i]};
-        builder.add_cell(fuse::native::CellType::Quad, corners, gid, rank, /*is_owned=*/true);
+        builder.add_cell(fuse::native::CellType::Quad, corners, gid, element_owner, owned_element);
       }
     }
   }
