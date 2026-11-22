@@ -46,7 +46,15 @@ rank and on many.
 
 ## `DistVector`
 
-A row-distributed vector: owned entries first, ghosts after.
+A row-distributed vector: owned entries first, ghosts after. `DistVector`
+is `fuse::linalg::BasicDistVector<double>` -- the template parameter is
+open to any trivially copyable, standard-layout element type for storage
+and ghost exchange (construction, `data()`, `update_ghosts()`,
+`copy_from()`, `set_zero()`), but the arithmetic below (`axpy`, `scale`,
+`dot`, `norm2`, `norm_inf`) is defined only for element types with a
+working cross-rank reduction, which today is `double` alone -- a
+`BasicDistVector<float>` compiles and exchanges ghosts; calling `.dot()`
+on one does not.
 
 ```cpp
 const std::size_t n = 8;

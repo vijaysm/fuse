@@ -176,7 +176,6 @@ add_library(fuse-coupler-linalg
   # comm_serial.cpp above, not only under FUSE_ENABLE_MPI, since a
   # no-MPI build still needs a definition that returns false.
   linalg/mpi_gpu_aware.cpp
-  linalg/dist_vector.cpp
   linalg/dist_sparse_matrix.cpp
 )
 if(FUSE_ENABLE_MPI)

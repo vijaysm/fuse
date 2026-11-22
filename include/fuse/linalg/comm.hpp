@@ -221,6 +221,40 @@ class GhostExchanger {
   /// header states for exactly this reason (docs/dev/partitioning.md).
   [[nodiscard]] virtual Result<void> update(const double* owned, std::size_t owned_n,
                                             double* ghosts, std::size_t ghost_n) const = 0;
+
+  /// The byte-and-size analogue of `update()` above, for a
+  /// `fuse::linalg::BasicDistVector<T>` whose element type is not
+  /// `double` (`dist_vector.hpp`): moves `owned_n` elements of
+  /// `element_size` bytes each from `owned`, along the SAME pattern
+  /// `update()` moves `double`s by, into `ghost_n` elements of
+  /// `element_size` bytes each at `ghosts` -- no arithmetic on the bytes
+  /// at all, the same "an operation that only moves values moves the
+  /// limbs" posture `allgather`'s int64 overload above already takes.
+  /// Collective under MPI, the same contract as `update()`.
+  ///
+  /// `element_size` is this participant's own `sizeof(T)`; it is not
+  /// validated against any other participant's here (an exchanger that
+  /// can detect a mismatch states how in its own override's
+  /// documentation; one that cannot states that plainly there too).
+  ///
+  /// DEFAULT: refuses by name (`E-LINALG-GHOST-EXCHANGER-NO-BYTE-PATH`)
+  /// rather than a silent no-op -- an exchanger that predates this method
+  /// (every `GhostExchanger` implementation written before it) must not
+  /// be mistaken for one that moved zero bytes on purpose; it must say,
+  /// by its own returned code, that it was never asked to support this.
+  [[nodiscard]] virtual Result<void> update_bytes(const std::byte* owned, std::size_t owned_n,
+                                                   std::size_t element_size, std::byte* ghosts,
+                                                   std::size_t ghost_n) const {
+    (void)owned;
+    (void)owned_n;
+    (void)element_size;
+    (void)ghosts;
+    (void)ghost_n;
+    return Failure{"E-LINALG-GHOST-EXCHANGER-NO-BYTE-PATH",
+                   "this GhostExchanger implementation does not override update_bytes(); it can "
+                   "exchange a BasicDistVector<double> (update()) but not a BasicDistVector<T> of "
+                   "any other element type"};
+  }
 };
 
 /// Zero ghosts, update() a no-op: the "no ghosts at all" exchanger a

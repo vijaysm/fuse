@@ -26,7 +26,11 @@
 // emulated_exchanger_factory(reducer) gives the matching
 // fuse::linalg::GhostExchanger factory: an update is one collective call in
 // which every rank contributes its owned values and reads each of its
-// ghosts from the owned values of the rank that owns it.
+// ghosts from the owned values of the rank that owns it. EmulatedGhostExchanger
+// implements both GhostExchanger::update() (double) and
+// GhostExchanger::update_bytes() (any trivially copyable element, one
+// fuse::linalg::BasicDistVector<T>), the latter also catching a rank that
+// disagrees with its peers about the element's own byte size.
 
 #include <chrono>
 #include <condition_variable>
@@ -298,6 +302,68 @@ class EmulatedGhostExchanger final : public fuse::linalg::GhostExchanger {
                                  ", which owns " + std::to_string(owner_n) + " entries"};
       std::memcpy(&ghosts[g], all[static_cast<std::size_t>(owner)].data() + static_cast<std::size_t>(index) * sizeof(double),
                   sizeof(double));
+    }
+    return fuse::Result<void>::success();
+  }
+
+  /// The byte-and-size analogue of update() above
+  /// (fuse::linalg::GhostExchanger::update_bytes, comm.hpp): every
+  /// rank's own `element_size` travels in the collective payload (the
+  /// first 8 bytes, a little-endian std::uint64_t, ahead of its owned
+  /// bytes) so a rank whose T has a DIFFERENT byte size than its peers
+  /// -- the mismatch comm.hpp's own update_bytes() documents as
+  /// undetected under MPI -- is caught HERE instead: every rank sees
+  /// every other rank's own tag in `all` before interpreting a single
+  /// payload byte, so the check below is the SAME on every rank (all
+  /// compare against rank 0's own tag), never a locally computed
+  /// condition one rank alone could reach.
+  [[nodiscard]] fuse::Result<void> update_bytes(const std::byte* owned, std::size_t owned_n,
+                                                std::size_t element_size, std::byte* ghosts,
+                                                std::size_t ghost_n) const override {
+    const auto size_tag = static_cast<std::uint64_t>(element_size);
+    std::vector<char> mine(sizeof(size_tag) + owned_n * element_size);
+    std::memcpy(mine.data(), &size_tag, sizeof(size_tag));
+    if (owned_n != 0) std::memcpy(mine.data() + sizeof(size_tag), owned, owned_n * element_size);
+    const auto all = communicator_->rendezvous(rank_, "ghost update bytes", std::move(mine));
+
+    std::uint64_t reference_tag = size_tag;
+    if (!all.empty() && all[0].size() >= sizeof(std::uint64_t)) {
+      std::memcpy(&reference_tag, all[0].data(), sizeof(reference_tag));
+    }
+    for (std::size_t r = 0; r < all.size(); ++r) {
+      std::uint64_t tag = 0;
+      if (all[r].size() >= sizeof(tag)) std::memcpy(&tag, all[r].data(), sizeof(tag));
+      if (tag != reference_tag) {
+        return fuse::Failure{"E-TEST-EMULATED-EXCHANGER-ELEMENT-SIZE",
+                             "emulated ghost update_bytes: rank 0 passed element_size=" +
+                                 std::to_string(reference_tag) + " but rank " + std::to_string(r) +
+                                 " passed element_size=" + std::to_string(tag) +
+                                 "; every rank must agree on the element's byte size"};
+      }
+    }
+
+    if (owned_n != owned_n_ || ghost_n != ghost_size())
+      return fuse::Failure{"E-TEST-EMULATED-EXCHANGER-SIZE",
+                           "emulated ghost update_bytes on rank " + std::to_string(rank_) + ": " +
+                               std::to_string(owned_n) + " owned and " + std::to_string(ghost_n) +
+                               " ghost entries passed, the exchanger was built for " +
+                               std::to_string(owned_n_) + " and " + std::to_string(ghost_size())};
+    for (std::size_t g = 0; g < ghost_n; ++g) {
+      const int owner = pattern_.owner_rank[g];
+      const std::int64_t index = pattern_.remote_local_index[g];
+      const bool owner_exists = owner >= 0 && owner < communicator_->size();
+      const std::size_t owner_payload_bytes =
+          owner_exists ? all[static_cast<std::size_t>(owner)].size() - sizeof(std::uint64_t) : 0;
+      const std::size_t owner_n = element_size == 0 ? 0 : owner_payload_bytes / element_size;
+      if (!owner_exists || index < 0 || static_cast<std::size_t>(index) >= owner_n)
+        return fuse::Failure{"E-TEST-EMULATED-EXCHANGER-PATTERN",
+                             "emulated ghost update_bytes on rank " + std::to_string(rank_) + ": ghost " +
+                                 std::to_string(g) + " names entry " + std::to_string(index) + " of rank " +
+                                 std::to_string(owner) + ", which owns " + std::to_string(owner_n) + " entries"};
+      std::memcpy(ghosts + g * element_size,
+                 all[static_cast<std::size_t>(owner)].data() + sizeof(std::uint64_t) +
+                     static_cast<std::size_t>(index) * element_size,
+                 element_size);
     }
     return fuse::Result<void>::success();
   }

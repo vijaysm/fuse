@@ -9,6 +9,22 @@ names MPI: communication is injected through two small interfaces,
 needs no MPI symbol at all and an MPI implementation
 (`src/linalg/comm_mpi.cpp`) behind the same two abstract classes.
 
+## Two levels: storage and exchange, and vector algebra
+
+`DistVector` is `fuse::linalg::BasicDistVector<double>`. `BasicDistVector<T>`
+itself is open to any trivially copyable, standard-layout `T` -- an index,
+a mixed struct of an id and a weight, a double -- for construction,
+`data()`/`owned_size()`/`ghost_size()`/`size()`, `update_ghosts()`,
+`copy_from()` and `set_zero()`: these move or zero `T`'s bytes with no
+arithmetic on them, the same "an operation that only moves values moves
+the limbs" posture `Reducer::allgather`'s int64 overload already takes.
+The arithmetic methods -- `axpy`, `scale`, `dot`, `norm2`, `norm_inf` --
+are defined only where a cross-rank reduction of `T` exists: today that is
+`double` alone, named by `BasicDistVector`'s own `VectorAlgebraElement<T>`
+concept (`dist_vector.hpp`) so that widening it later is editing one
+definition, not re-declaring every arithmetic method. A `BasicDistVector<
+float>` compiles and exchanges; calling `.dot()` on one does not.
+
 ## Data layout: owned, then ghost
 
 Every participant's `DistVector` is one contiguous buffer, the OWNED block
@@ -92,6 +108,76 @@ any one of them does, the same "global collective discipline"
 `fuse::partition::detail`'s collectives document for exactly this reason
 (docs/dev/partitioning.md). `DistSparseMatrix::apply` calls it exactly
 once, at the start, before either local CSR product.
+
+## The byte-and-size exchange: `GhostExchanger::update_bytes`
+
+`update()` moves `double`s; `update_bytes(owned, owned_n, element_size,
+ghosts, ghost_n)` moves `element_size`-byte elements along the SAME
+pattern, with no arithmetic on them -- `BasicDistVector<T>::update_ghosts()`
+calls `update()` for `T = double` (bit for bit the same call this type
+made before it became a template) and `update_bytes()` for any other `T`,
+passing `sizeof(T)` as `element_size`.
+
+An exchanger that has not implemented `update_bytes()` REFUSES by name
+(`E-LINALG-GHOST-EXCHANGER-NO-BYTE-PATH`), never a silent no-op: the
+default lives on `GhostExchanger` itself (`comm.hpp`), so every exchanger
+written before this method existed -- `BarrierGhostExchanger`
+(`test/verification/brusselator_species_core_decomposition_test.cpp`)
+among others -- keeps compiling unedited and answers this call with that
+refusal rather than appearing to have moved zero bytes on purpose.
+
+Three exchangers implement it: `SerialExchanger` (`src/linalg/
+comm_serial.cpp`, the same `ghost_n == 0` invariant `update()` already
+checks, independent of `element_size`), `MpiExchanger` (`src/linalg/
+comm_mpi.cpp`), and `fuse::test::EmulatedGhostExchanger`
+(`test/support/emulated_ranks.hpp`).
+
+**`MpiExchanger`: two separate paths under MPI, neither calling the
+other.** `update()` is UNCHANGED from before `update_bytes()` existed --
+the same `MPI_DOUBLE`/`exchange_packed()` call, same tested behaviour,
+same maximum message size. `update_bytes()` moves `element_size`-byte
+elements over a CONTIGUOUS DERIVED DATATYPE
+(`MPI_Type_contiguous(element_size, MPI_BYTE, &type)`, committed once per
+distinct `element_size` this exchanger is ever asked for and cached for
+its whole lifetime, freed in the destructor -- caching avoids a
+commit/free pair on every ghost refresh, which matters because a
+`BasicDistVector<T>`'s own `T` does not change between refreshes, so the
+same `element_size` is looked up every time after the first) in place of
+`MPI_DOUBLE`. `ans_counts_`/`ans_displs_`/`req_counts_`/`req_displs_` are
+passed to `MPI_Alltoallv` UNCHANGED -- counts of the DERIVED type (each
+logically one `element_size`-byte unit), never counts of bytes, so
+**no count or displacement is ever multiplied by `element_size`**, and no
+new int-overflow condition exists beyond the ELEMENT-count check
+`update()` already carries: the largest exchangeable message, in
+ELEMENTS, is identical to `update()`'s own limit regardless of
+`element_size`.
+
+**One representation, assumed, not validated under MPI.** Every
+participant must build `T` with the IDENTICAL size -- `BasicDistVector<T>`'s
+own `static_assert(std::is_trivially_copyable_v<T>)` is a per-rank,
+compile-time condition, not a cross-rank one, so it cannot catch two
+ranks disagreeing about `T`'s own ABI (a heterogeneous build).
+`MpiExchanger::update_bytes` does not exchange `element_size` before
+using it: nothing under MPI detects a mismatch today. Detecting it would
+cost one additional collective per exchanger (an `MPI_Allreduce`/
+`MPI_Bcast` of `element_size` over the communicator the exchanger already
+holds) -- not implemented at this point.
+`fuse::test::EmulatedGhostExchanger::update_bytes` DOES detect it,
+because its own rendezvous already delivers every rank's payload (with
+its own claimed `element_size` as a prefix) to every rank before any byte
+is interpreted, so comparing against rank 0's own claim is the SAME
+computation on every rank, never a locally computed condition --
+`BasicDistVectorGhostExchange.EmulatedExchangerRefusesAnElementSizeMismatchByCode`
+(`test/linalg/basic_dist_vector_test.cpp`) fires this.
+
+**`PackedExchanger` and the device path stay on `double`.** Neither
+changes here: `PackedExchanger::exchange_packed`/`exchange_packed_adjoint`
+(`comm.hpp`) are a caller-driven pack/unpack-on-your-own-buffer facility
+for a device-resident caller (`fuse::backend`'s own ghost exchange and
+nodal-remap exchange plan, `comm.hpp`'s own header comment) that packs and
+unpacks ITS OWN buffers using `pack_index()`/`unpack_index()` directly --
+orthogonal to `BasicDistVector<T>`'s own `update()`/`update_bytes()`, and
+nothing above needs it to become element-generic.
 
 ## Collective agreement over a `Reducer`
 
