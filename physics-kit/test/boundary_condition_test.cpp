@@ -15,6 +15,8 @@
 
 #include <gtest/gtest.h>
 
+#include "fuse/base/error.hpp"
+
 #include "fuse_physics/fe/algebraic_system.hpp"
 #include "fuse_physics/fe/basis.hpp"
 #include "fuse_physics/fe/dof_map.hpp"
@@ -274,7 +276,7 @@ TEST(BoundaryConditionTest, UnmatchedConditionRefusesByName) {
     const AlgebraicSystem system(mesh, dof_map);
     manager.resolve(dof_map, system, basis);
     FAIL() << "a condition on a boundary that never geometrically occurs must be refused";
-  } catch (const std::invalid_argument& e) {
+  } catch (const fuse::InvalidArgument& e) {
     EXPECT_NE(std::string(e.what()).find("E-PHYSICS-BC-UNMATCHED"), std::string::npos)
         << "refused for another reason: " << e.what();
   }
@@ -293,7 +295,7 @@ TEST(BoundaryConditionTest, UnknownBoundaryIdRefusesByName) {
     manager.set(BoundaryId::ZMin,
                 BoundaryCondition{BoundaryConditionKind::Dirichlet, [](const Point&, double) { return 0.0; }, 0.0});
     FAIL() << "a ZMin condition on a 2-D domain must be refused";
-  } catch (const std::invalid_argument& e) {
+  } catch (const fuse::InvalidArgument& e) {
     EXPECT_NE(std::string(e.what()).find("E-PHYSICS-BC-UNKNOWN-BOUNDARY"), std::string::npos)
         << "refused for another reason: " << e.what();
   }
@@ -311,7 +313,7 @@ TEST(BoundaryConditionTest, DuplicateConditionOnOneBoundaryRefusesByName) {
     manager.set(BoundaryId::XMin,
                 BoundaryCondition{BoundaryConditionKind::Neumann, [](const Point&, double) { return 0.0; }, 0.0});
     FAIL() << "a second condition on XMin must be refused";
-  } catch (const std::invalid_argument& e) {
+  } catch (const fuse::InvalidArgument& e) {
     EXPECT_NE(std::string(e.what()).find("E-PHYSICS-BC-DUPLICATE"), std::string::npos)
         << "refused for another reason: " << e.what();
   }
@@ -331,7 +333,7 @@ TEST(BoundaryConditionTest, NonPositiveRobinCoefficientRefusesByName) {
       manager.set(BoundaryId::XMin, BoundaryCondition{BoundaryConditionKind::Robin,
                                                        [](const Point&, double) { return 0.0; }, bad_coefficient});
       FAIL() << "a non-positive Robin coefficient (" << bad_coefficient << ") must be refused";
-    } catch (const std::invalid_argument& e) {
+    } catch (const fuse::InvalidArgument& e) {
       EXPECT_NE(std::string(e.what()).find("E-PHYSICS-BC-ROBIN-COEFFICIENT"), std::string::npos)
           << "refused for another reason: " << e.what();
     }
@@ -356,7 +358,7 @@ TEST(BoundaryConditionTest, NoConditionsRegisteredRefusesByName) {
     const AlgebraicSystem system(mesh, dof_map);
     manager.resolve(dof_map, system, basis);
     FAIL() << "resolve() with no registered condition must be refused";
-  } catch (const std::invalid_argument& e) {
+  } catch (const fuse::InvalidArgument& e) {
     EXPECT_NE(std::string(e.what()).find("E-PHYSICS-BC-NO-CONDITIONS"), std::string::npos)
         << "refused for another reason: " << e.what();
   }

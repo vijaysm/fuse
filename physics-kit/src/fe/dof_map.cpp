@@ -3,6 +3,7 @@
 // numbering diverge from KARMA's own MOAB/PETSc-based construction.
 
 #include "fuse_physics/fe/dof_map.hpp"
+#include "fuse_physics/refuse.hpp"
 
 #include <algorithm>
 #include <array>
@@ -10,7 +11,6 @@
 #include <cstdint>
 #include <limits>
 #include <optional>
-#include <stdexcept>
 
 // Explicit, not transitive: the feature macro FUSE_HAVE_MPI is read below
 // (same posture as src/field/collective_agreement.cpp's own comment).
@@ -26,7 +26,6 @@ namespace fuse::physics::fe {
 
 namespace {
 
-[[noreturn]] void refuse(const char* message) { throw std::invalid_argument(message); }
 
 unsigned cell_dim(const spatial::Mesh& mesh, spatial::EntityHandle element) {
   return cell_dimension(cell_family(mesh.element_kind(element)));

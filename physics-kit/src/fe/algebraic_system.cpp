@@ -4,10 +4,10 @@
 // PETSc Mat/Vec construction.
 
 #include "fuse_physics/fe/algebraic_system.hpp"
+#include "fuse_physics/refuse.hpp"
 
 #include <algorithm>
 #include <cstdint>
-#include <stdexcept>
 
 #include "fuse/base/config.hpp"
 #include "fuse/base/error.hpp"
@@ -16,7 +16,6 @@ namespace fuse::physics::fe {
 
 namespace {
 
-[[noreturn]] void refuse(const char* message) { throw std::invalid_argument(message); }
 
 /// Which rank owns global row/dof `index`, read from `row_lo` (ascending,
 /// one entry per rank, DofMap::row_lo_by_rank()'s own contract).

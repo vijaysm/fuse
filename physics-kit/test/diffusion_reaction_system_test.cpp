@@ -33,6 +33,8 @@
 
 #include <gtest/gtest.h>
 
+#include "fuse/base/error.hpp"
+
 #include "fuse/linalg/preconditioner.hpp"
 #include "fuse/num/newton_krylov.hpp"
 #include "fuse_physics/fe/basis.hpp"
@@ -301,7 +303,7 @@ template <class Call>
 std::string refusal_of(Call&& call) {
   try {
     call();
-  } catch (const std::invalid_argument& e) {
+  } catch (const fuse::InvalidArgument& e) {
     return e.what();
   }
   return "accepted";

@@ -23,18 +23,17 @@
 // eigenvector (Golub-Welsch 1969, theorem stated in the paper's section 2).
 
 #include "fuse_physics/fe/quadrature.hpp"
+#include "fuse_physics/refuse.hpp"
 
 #include <algorithm>
 #include <cmath>
 #include <limits>
-#include <stdexcept>
 #include <vector>
 
 namespace fuse::physics::fe {
 
 namespace {
 
-[[noreturn]] void refuse(const char* message) { throw std::invalid_argument(message); }
 
 /// Eigenvalues (ascending) and first-row eigenvector components of a real
 /// symmetric tridiagonal matrix with diagonal `diag` and off-diagonal

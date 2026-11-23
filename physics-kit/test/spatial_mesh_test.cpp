@@ -25,6 +25,8 @@
 
 #include <gtest/gtest.h>
 
+#include "fuse/base/error.hpp"
+
 #include "fuse/backend/native_mesh.hpp"
 #include "fuse_physics/spatial/mesh_utils.hpp"
 
@@ -203,7 +205,7 @@ TEST(SpatialMeshTest, ExtractEdgeAtCoordinateFindsTheRightLine) {
 TEST(SpatialMeshTest, ExtractEdgeAtCoordinateRefusesOnA3dMesh) {
   Mesh volume(3);
   volume.generate_box(1, 1, 1, Point(0, 0, 0), Point(1, 1, 1));
-  EXPECT_THROW((void)extract_edge_at_coordinate(volume, 0, 0.0, 1.0e-9), std::invalid_argument);
+  EXPECT_THROW((void)extract_edge_at_coordinate(volume, 0, 0.0, 1.0e-9), fuse::InvalidArgument);
 }
 
 // physics.spatial_mesh.FromMeshViewReadsOwnershipAndGlobalIds --

@@ -14,6 +14,8 @@
 
 #include <gtest/gtest.h>
 
+#include "fuse/base/error.hpp"
+
 #include "fuse_physics/fe/basis.hpp"
 #include "fuse_physics/spatial/mesh.hpp"
 
@@ -83,7 +85,7 @@ TEST(FEFaceTest, FaceReinitOnVolumeFiniteElementRefuses) {
   FEBase fe(mesh, GeometryVariant::Hex8,
             registry.create({CellFamily::Hexahedron, FieldBasisFamily::LagrangeNodal, 1, BasisContinuity::cG}), 2,
             FEIntegrationDomain::Volume);
-  EXPECT_THROW(fe.reinit(1, 0), std::invalid_argument);
+  EXPECT_THROW(fe.reinit(1, 0), fuse::InvalidArgument);
 }
 
 // physics.fe_face_test.EveryFaceAreaOfPrismAndPyramidMatchesItsOwnShape

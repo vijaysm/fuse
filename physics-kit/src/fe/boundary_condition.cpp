@@ -3,6 +3,7 @@
 // single-rank scope diverge from KARMA's own MOAB side-set lookup.
 
 #include "fuse_physics/fe/boundary_condition.hpp"
+#include "fuse_physics/refuse.hpp"
 
 #include <algorithm>
 #include <array>
@@ -10,7 +11,6 @@
 #include <limits>
 #include <map>
 #include <set>
-#include <stdexcept>
 #include <string>
 #include <utility>
 #include <vector>
@@ -23,7 +23,6 @@ namespace fuse::physics::fe {
 
 namespace {
 
-[[noreturn]] void refuse(const char* message) { throw std::invalid_argument(message); }
 
 /// The one axis and side (lo = false means the MIN face, true the MAX
 /// face) each BoundaryId names.

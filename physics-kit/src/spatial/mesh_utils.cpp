@@ -3,11 +3,11 @@
 // See mesh_utils.hpp's header comment for scope and the adaptation note.
 
 #include "fuse_physics/spatial/mesh_utils.hpp"
+#include "fuse_physics/refuse.hpp"
 
 #include <algorithm>
 #include <cmath>
 #include <map>
-#include <stdexcept>
 
 namespace fuse::physics::spatial {
 
@@ -22,8 +22,8 @@ std::vector<SideId> extract_boundary_faces(const Mesh& volume) {
 }
 
 Mesh extract_edge_at_coordinate(const Mesh& surface, unsigned direction, double value, double tolerance) {
-  if (surface.dimension() != 2) throw std::invalid_argument("extract_edge_at_coordinate requires a 2-D source mesh");
-  if (direction > 1) throw std::invalid_argument("extract_edge_at_coordinate: direction must be 0 (x) or 1 (y)");
+  if (surface.dimension() != 2) refuse("extract_edge_at_coordinate requires a 2-D source mesh");
+  if (direction > 1) refuse("extract_edge_at_coordinate: direction must be 0 (x) or 1 (y)");
 
   Mesh boundary(1);
   std::map<EntityHandle, EntityHandle> source_to_boundary_vertex;  // dedup by SOURCE vertex handle

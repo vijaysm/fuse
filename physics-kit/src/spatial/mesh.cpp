@@ -3,10 +3,10 @@
 // ported from KARMA's karma_mesh.h/.C.
 
 #include "fuse_physics/spatial/mesh.hpp"
+#include "fuse_physics/refuse.hpp"
 
 #include <algorithm>
 #include <map>
-#include <stdexcept>
 
 #include "fuse/backend/cell_simplices.hpp"  // fuse::CellShape
 #include "fuse/backend/mesh_view.hpp"       // fuse::MeshView, fuse::Point
@@ -14,7 +14,6 @@
 namespace fuse::physics::spatial {
 
 namespace {
-[[noreturn]] void refuse(const char* message) { throw std::invalid_argument(message); }
 
 Point from_backend_point(const fuse::Point& q) { return Point(q.x, q.y, q.z); }
 

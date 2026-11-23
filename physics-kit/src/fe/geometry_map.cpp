@@ -2,19 +2,18 @@
 // karma_geometry_map.h/.C. See geometry_map.hpp's header comment for scope.
 
 #include "fuse_physics/fe/geometry_map.hpp"
+#include "fuse_physics/refuse.hpp"
 
 #include <algorithm>
 #include <array>
 #include <cmath>
 #include <functional>
 #include <limits>
-#include <stdexcept>
 
 namespace fuse::physics::fe {
 
 namespace {
 
-[[noreturn]] void refuse(const char* message) { throw std::invalid_argument(message); }
 
 constexpr double scaled_tolerance = 256.0 * std::numeric_limits<double>::epsilon();
 
