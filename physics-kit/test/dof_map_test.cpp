@@ -14,6 +14,8 @@
 
 #include <gtest/gtest.h>
 
+#include "fuse/base/error.hpp"
+
 #include "fuse/backend/native_mesh.hpp"
 #include "fuse_physics/fe/basis.hpp"
 #include "fuse_physics/fe/geometry_map.hpp"
@@ -154,11 +156,11 @@ TEST(DofMapTest, RefusesAGhostDofWithoutACommunicator) {
   BasisRegistry registry;
   // The refusal's own code, not merely its type (a type-only EXPECT_THROW
   // would let a mutation that fell through to a DIFFERENT, later
-  // std::invalid_argument survive undetected).
+  // fuse::InvalidArgument survive undetected).
   try {
     DofMap dof_map(mesh, {scalar_p1("u")}, registry);
     FAIL() << "a ghost dof without a communicator must be refused";
-  } catch (const std::invalid_argument& e) {
+  } catch (const fuse::InvalidArgument& e) {
     EXPECT_NE(std::string(e.what()).find("E-PHYSICS-DOFMAP-GHOST-WITHOUT-COMMUNICATOR"), std::string::npos)
         << "refused for another reason: " << e.what();
   }
@@ -468,7 +470,7 @@ TEST(DofMapTest, LocalIndexOfGlobalInvertsLocalToGlobal) {
   try {
     (void)dof_map.local_index_of_global(dof_map.n_dofs());
     FAIL() << "a global index this rank cannot see must be refused";
-  } catch (const std::invalid_argument& e) {
+  } catch (const fuse::InvalidArgument& e) {
     EXPECT_NE(std::string(e.what()).find("E-PHYSICS-DOFMAP-GLOBAL-NOT-VISIBLE"), std::string::npos)
         << "refused for another reason: " << e.what();
   }

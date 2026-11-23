@@ -51,7 +51,14 @@ Two static checks keep the boundary and the naming honest:
   naming map states for code arriving from `upstream/karma`, applied here because physics-kit is
   outside the four directories `tools/check-layering.py`'s own naming check already covers.
 
-`tools/check-invariants.py` also scans `physics-kit/`. The test directory has its own
+`tools/check-invariants.py` also scans `physics-kit/`, and applies its library-code rules to
+`physics-kit/src` and `physics-kit/include`: no `assert`, no `<iostream>`, and no throw of a
+standard-library exception. A refusal goes through `fuse::physics::refuse`
+(`fuse_physics/refuse.hpp`), which raises `fuse::InvalidArgument` through the coupler's error path
+with the source location of the refusing call. `tools/check-throws-labels.py` reads
+`physics-kit/test/CMakeLists.txt` as well, so a physics-kit test that asserts an error is registered
+with `THROWS` and is left out of the run with `FUSE_ENABLE_EXCEPTIONS=OFF` (`ctest -LE throws`).
+The test directory has its own
 unregistered-test audit (`physics-kit/test/CMakeLists.txt`), because `test/CMakeLists.txt`'s audit
 globs `test/*/*_test.cpp` and does not see it.
 

@@ -20,6 +20,8 @@
 
 #include <gtest/gtest.h>
 
+#include "fuse/base/error.hpp"
+
 #include "box_partition.hpp"
 #include "emulated_ranks.hpp"
 #include "fuse/linalg/comm.hpp"
@@ -227,7 +229,7 @@ TEST(BoundaryConditionEmulatedRanksTest, TheUnmatchedRefusalFiresIdenticallyOnEv
           try {
             manager.resolve(dof_map, system, basis);
             throw std::runtime_error("the unmatched boundary must be refused");
-          } catch (const std::invalid_argument& e) {
+          } catch (const fuse::InvalidArgument& e) {
             errors[static_cast<std::size_t>(rank)] = e.what();
           }
         });
@@ -272,7 +274,7 @@ TEST(BoundaryConditionEmulatedRanksTest, ARefusalOnlyOneRankCanSeeIsAgreedWithTh
         try {
           manager.resolve(dof_map, system, basis);
           throw std::runtime_error("rank " + std::to_string(kOrigin) + " registered no condition; must be refused");
-        } catch (const std::invalid_argument& e) {
+        } catch (const fuse::InvalidArgument& e) {
           errors[static_cast<std::size_t>(rank)] = e.what();
         }
       });

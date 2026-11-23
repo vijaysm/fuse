@@ -23,6 +23,8 @@
 
 #include <gtest/gtest.h>
 
+#include "fuse/base/error.hpp"
+
 #include "emulated_ranks.hpp"
 #include "fuse/backend/native_mesh.hpp"
 #include "fuse_physics/fe/basis.hpp"
@@ -259,7 +261,7 @@ TEST(DofMapEmulatedRanksTest, LocalIndexOfGlobalInvertsLocalToGlobalAcrossRanksI
           try {
             (void)dof_map.local_index_of_global(out_of_range);
             throw std::runtime_error("an out-of-range global index must be refused");
-          } catch (const std::invalid_argument& e) {
+          } catch (const fuse::InvalidArgument& e) {
             if (std::string(e.what()).find("E-PHYSICS-DOFMAP-GLOBAL-NOT-VISIBLE") == std::string::npos)
               throw std::runtime_error(std::string("refused for another reason: ") + e.what());
           }

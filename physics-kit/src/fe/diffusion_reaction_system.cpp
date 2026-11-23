@@ -3,10 +3,10 @@
 // integrator-facing forms and the treatment of Dirichlet rows.
 
 #include "fuse_physics/fe/diffusion_reaction_system.hpp"
+#include "fuse_physics/refuse.hpp"
 
 #include <cmath>
 #include <limits>
-#include <stdexcept>
 #include <utility>
 
 #include "fuse/linalg/collective_agreement.hpp"
@@ -20,7 +20,6 @@
 namespace fuse::physics::fe {
 
 namespace {
-[[noreturn]] void refuse(const char* message) { throw std::invalid_argument(message); }
 
 /// Shared by both constructors below -- refuses E-PHYSICS-DRS-NOT-SCALAR
 /// once, named here rather than duplicated per constructor so a mutation

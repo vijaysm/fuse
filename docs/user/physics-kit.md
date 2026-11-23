@@ -258,8 +258,11 @@ area 2  perimeter 6  boundary sides 16  stiffness row sum -2.2e-16
 - **Handles are 1-based.** `EntityHandle` is a mesh-local index starting at 1; 0 means no entity.
   Loop `for (e = 1; e <= mesh.n_elements(); ++e)`. Global ids (`vertex_global_id()`,
   `element_global_id()`) are separate, and vertices and cells are numbered in separate spaces.
-- **Programmer errors throw, assembly returns.** An invalid argument (a basis the registry does not
-  hold, an unsupported cell shape, an unrecognised domain shape) throws `std::invalid_argument`.
+- **Programmer errors raise, assembly returns.** An invalid argument (a basis the registry does not
+  hold, an unsupported cell shape, an unrecognised domain shape) raises `fuse::InvalidArgument`
+  through the coupler's error path, as `FUSE_THROW` does: the on-error policy (`FUSE_ON_ERROR`) runs,
+  the error carries the source location of the refusing call and the rank, and with
+  `FUSE_ENABLE_EXCEPTIONS=OFF` the process reports the error and aborts.
   `assemble_matrix()` and `assemble_vector()` return a `fuse::Result`, so check `.ok()`.
 - **Element kernels reinitialise `FEBase` themselves.** `element_stiffness_matrix(fe, element)` calls
   `fe.reinit(element)`; build the `FEBase` once and reuse it for every element.

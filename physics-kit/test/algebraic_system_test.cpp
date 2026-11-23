@@ -14,6 +14,8 @@
 
 #include <gtest/gtest.h>
 
+#include "fuse/base/error.hpp"
+
 #include "fuse_physics/fe/basis.hpp"
 #include "fuse_physics/fe/dof_map.hpp"
 #include "fuse_physics/spatial/mesh.hpp"
@@ -109,7 +111,7 @@ TEST(AlgebraicSystemTest, EliminateDirichletRowsRefusesSizeMismatch) {
   try {
     eliminate_dirichlet_rows(triplets, 2, {0, 1}, {1.0}, rhs);
     FAIL() << "a dirichlet_rows/values size mismatch must be refused";
-  } catch (const std::invalid_argument& e) {
+  } catch (const fuse::InvalidArgument& e) {
     EXPECT_NE(std::string(e.what()).find("dirichlet_rows and values must have the same size"), std::string::npos)
         << "refused for another reason: " << e.what();
   }
@@ -211,7 +213,7 @@ TEST(AlgebraicSystemTest, AssembleVectorRefusesMismatchedVectorSize) {
         wrong_size);
     (void)result;
     FAIL() << "a mismatched-size vector must be refused";
-  } catch (const std::invalid_argument& e) {
+  } catch (const fuse::InvalidArgument& e) {
     EXPECT_NE(std::string(e.what()).find("does not match this system's own row distribution"), std::string::npos)
         << "refused for another reason: " << e.what();
   }

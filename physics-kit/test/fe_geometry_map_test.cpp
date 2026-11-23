@@ -14,6 +14,8 @@
 #include <cmath>
 
 #include <gtest/gtest.h>
+
+#include "fuse/base/error.hpp"
 #include <stdexcept>
 #include <string>
 
@@ -184,7 +186,7 @@ TEST(GeometryMapTest, MapRoundTripsThroughInverseMapOnAShearedPrismAndPyramid) {
 TEST(GeometryMapTest, DegenerateGeometryRefuses) {
   const ReferenceTopology topology(GeometryVariant::Tri3);
   const std::array<Point, 3> collinear{Point(0, 0), Point(1, 0), Point(2, 0)};
-  EXPECT_THROW(GeometryMap(topology, collinear), std::invalid_argument);
+  EXPECT_THROW(GeometryMap(topology, collinear), fuse::InvalidArgument);
 }
 
 // physics.fe_geometry_map.ZeroScaleGeometryRefuses -- three COINCIDENT
@@ -195,7 +197,7 @@ TEST(GeometryMapTest, DegenerateGeometryRefuses) {
 TEST(GeometryMapTest, ZeroScaleGeometryRefuses) {
   const ReferenceTopology topology(GeometryVariant::Tri3);
   const std::array<Point, 3> coincident{Point(1, 1), Point(1, 1), Point(1, 1)};
-  EXPECT_THROW(GeometryMap(topology, coincident), std::invalid_argument);
+  EXPECT_THROW(GeometryMap(topology, coincident), fuse::InvalidArgument);
 }
 
 // physics.fe_geometry_map.ConstantJacobianIsDetectedExactly -- the query
@@ -241,7 +243,7 @@ std::string validation_refusal(GeometryVariant variant, const std::array<Point, 
   try {
     const GeometryMap geometry{ReferenceTopology(variant), nodes};
     (void)geometry;
-  } catch (const std::invalid_argument& e) {
+  } catch (const fuse::InvalidArgument& e) {
     return e.what();
   }
   return "accepted";

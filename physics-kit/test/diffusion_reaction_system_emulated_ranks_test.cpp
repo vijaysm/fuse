@@ -28,6 +28,8 @@
 
 #include <gtest/gtest.h>
 
+#include "fuse/base/error.hpp"
+
 #include "box_partition.hpp"
 #include "diffusion_reaction_steady_order.hpp"
 #include "emulated_ranks.hpp"
@@ -410,7 +412,7 @@ TEST(DiffusionReactionSystemEmulatedRanksTest, TransientEntryPointsRefuseByCodeO
         auto refusal_of = [](const std::function<void()>& f) -> std::string {
           try {
             f();
-          } catch (const std::invalid_argument& e) {
+          } catch (const fuse::InvalidArgument& e) {
             return e.what();
           }
           return "";

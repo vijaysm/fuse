@@ -12,12 +12,12 @@
 // stand-alone basis family (basis.cpp's variant_for() never selects it).
 
 #include "fuse_physics/fe/reference_topology.hpp"
+#include "fuse_physics/refuse.hpp"
 
 #include <algorithm>
 #include <array>
 #include <cmath>
 #include <limits>
-#include <stdexcept>
 #include <utility>
 
 namespace fuse::physics::fe {
@@ -26,7 +26,6 @@ namespace {
 
 Point p(double x, double y = 0.0, double z = 0.0) { return Point(x, y, z); }
 
-[[noreturn]] void refuse(const char* message) { throw std::invalid_argument(message); }
 
 std::vector<Point> nodes_for(GeometryVariant variant) {
   switch (variant) {
