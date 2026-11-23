@@ -1069,7 +1069,7 @@ fuse_tests_gated_by(FUSE_ENABLE_MPI
   parallel/nodal_remap_runner_test.cpp parallel/window_runner_mpi_test.cpp
   parallel/window_newton_mpi_test.cpp
   parallel/linalg_mpi_test.cpp parallel/brusselator_grid_mpi_test.cpp
-  parallel/basic_dist_vector_mpi_test.cpp
+  parallel/basic_dist_vector_mpi_test.cpp parallel/basic_dist_vector_algebra_mpi_test.cpp
   parallel/schur_slab_mpi_test.cpp parallel/krylov_mpi_test.cpp
   parallel/derivative_gate_mpi_test.cpp parallel/participant_reducer_mpi_test.cpp
   parallel/restart_collective_mpi_test.cpp parallel/device_ghost_exchange_test.cpp
@@ -1098,6 +1098,10 @@ if(FUSE_ENABLE_MPI)
   # (GhostExchanger::update_bytes), over a real MPI_COMM_WORLD. RANKS 2 3:
   # built here, run on the host.
   fuse_add_mpi_test(parallel basic_dist_vector_mpi LIBS fuse::linalg RANKS 2 3 LABELS linalg)
+  # BasicDistVector<float>'s reductions (dot/norm2/norm_inf, widened to
+  # double), over a real MPI_COMM_WORLD. RANKS 2 3: built here, run on the
+  # host.
+  fuse_add_mpi_test(parallel basic_dist_vector_algebra_mpi LIBS fuse::linalg RANKS 2 3 LABELS linalg)
   # fuse::linalg::make_participant_set_reducer(),
   # over a REAL MPI_COMM_WORLD -- the Reducer window-/ordinary-Newton
   # regions build when RegionRuntime::participants is a proper subset of
@@ -1449,6 +1453,10 @@ fuse_add_gtest(linalg dist_vector THROWS)
 # exchange only (dist_vector.hpp's own "TWO LEVELS" comment) -- on 1
 # rank (serial exchanger) and on 2/3 emulated ranks.
 fuse_add_gtest(linalg basic_dist_vector)
+# BasicDistVector<T> vector algebra: double (unchanged, against fixed
+# data) and float (reductions widened to double, a derived bound on 1/2/3
+# emulated ranks; axpy/scale elementwise in float, exact data).
+fuse_add_gtest(linalg basic_dist_vector_algebra)
 fuse_add_gtest(linalg dist_sparse_matrix THROWS)
 fuse_add_gtest(linalg comm)
 fuse_add_gtest(linalg collective_agreement)
@@ -1812,19 +1820,20 @@ endif()
 # uses above: a WILL_FAIL target and a same-shape control that MUST
 # build, so the failure is known to be about the element type, not a
 # typo or a missing include.
-foreach(case compile_fail_float_vector_algebra compile_ok_double_vector_algebra
+foreach(case compile_fail_int64_vector_algebra compile_ok_double_vector_algebra
+             compile_ok_float_vector_algebra
              compile_fail_non_trivial_element compile_ok_trivial_element)
   add_executable(fuse_linalg_${case} EXCLUDE_FROM_ALL linalg/${case}.cpp)
   target_link_libraries(fuse_linalg_${case} PRIVATE fuse::linalg)
 endforeach()
 
-add_test(NAME linalg.compile_fail.float_vector_algebra
+add_test(NAME linalg.compile_fail.int64_vector_algebra
   COMMAND ${CMAKE_COMMAND} --build ${CMAKE_BINARY_DIR}
-          --target fuse_linalg_compile_fail_float_vector_algebra)
-set_tests_properties(linalg.compile_fail.float_vector_algebra PROPERTIES
+          --target fuse_linalg_compile_fail_int64_vector_algebra)
+set_tests_properties(linalg.compile_fail.int64_vector_algebra PROPERTIES
   WILL_FAIL TRUE LABELS "compile_fail" RESOURCE_LOCK fuse_build_tree)
 if(_fuse_nested_build_env_mods)
-  set_tests_properties(linalg.compile_fail.float_vector_algebra PROPERTIES
+  set_tests_properties(linalg.compile_fail.int64_vector_algebra PROPERTIES
     ENVIRONMENT_MODIFICATION "${_fuse_nested_build_env_mods}")
 endif()
 
@@ -1835,6 +1844,16 @@ set_tests_properties(linalg.compile_ok.double_vector_algebra PROPERTIES
   LABELS "compile_fail" RESOURCE_LOCK fuse_build_tree)
 if(_fuse_nested_build_env_mods)
   set_tests_properties(linalg.compile_ok.double_vector_algebra PROPERTIES
+    ENVIRONMENT_MODIFICATION "${_fuse_nested_build_env_mods}")
+endif()
+
+add_test(NAME linalg.compile_ok.float_vector_algebra
+  COMMAND ${CMAKE_COMMAND} --build ${CMAKE_BINARY_DIR}
+          --target fuse_linalg_compile_ok_float_vector_algebra)
+set_tests_properties(linalg.compile_ok.float_vector_algebra PROPERTIES
+  LABELS "compile_fail" RESOURCE_LOCK fuse_build_tree)
+if(_fuse_nested_build_env_mods)
+  set_tests_properties(linalg.compile_ok.float_vector_algebra PROPERTIES
     ENVIRONMENT_MODIFICATION "${_fuse_nested_build_env_mods}")
 endif()
 

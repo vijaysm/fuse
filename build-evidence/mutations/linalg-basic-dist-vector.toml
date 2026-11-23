@@ -57,3 +57,30 @@ old = '''    return Failure{"E-LINALG-GHOST-EXCHANGER-NO-BYTE-PATH",
 new = '''    return Result<void>::success();'''
 target = "fuse_linalg_basic_dist_vector_test"
 test = "linalg.basic_dist_vector"
+[[mutation]]
+id = "linalg-basic-dist-vector-float-dot-accumulates-in-float"
+area = "linalg"
+describes = "BasicDistVector<T>::dot()'s running sum is declared float instead of double -- the 'accumulate in float' mutation dist_vector.hpp's own VectorAlgebraElement comment names explicitly: each product is still widened to double before adding (unchanged), but the SUM itself is narrowed back to float on every addition, losing the double accumulation the comment derives as necessary. Killed by DotNorm2NormInfOnOneEmulatedRank/PartitionIndependentOnTwoEmulatedRanks/PartitionIndependentOnThreeEmulatedRanks (basic_dist_vector_algebra_test.cpp), whose derived forward-error bound (u = 2^-53) is missed by four to five orders of magnitude once the running sum rounds at float's own u = 2^-24 instead."
+file = "include/fuse/linalg/dist_vector.hpp"
+old = '''    check_same_distribution(*this, other, "dot");
+    double local = 0.0;
+    for (std::size_t i = 0; i < owned_n_; ++i)
+      local += static_cast<double>(storage_[i]) * static_cast<double>(other.storage_[i]);'''
+new = '''    check_same_distribution(*this, other, "dot");
+    float local = 0.0f;
+    for (std::size_t i = 0; i < owned_n_; ++i)
+      local += static_cast<double>(storage_[i]) * static_cast<double>(other.storage_[i]);'''
+target = "fuse_linalg_basic_dist_vector_algebra_test"
+test = "linalg.basic_dist_vector_algebra"
+
+[[mutation]]
+id = "linalg-basic-dist-vector-float-dot-product-formed-in-float"
+area = "linalg"
+describes = "BasicDistVector<T>::dot() multiplies the two elements in T and widens the product, so for float each product is rounded to 24 bits before it enters the double sum."
+file = "include/fuse/linalg/dist_vector.hpp"
+old = '''      local += static_cast<double>(storage_[i]) * static_cast<double>(other.storage_[i]);'''
+new = '''      local += static_cast<double>(storage_[i] * other.storage_[i]);'''
+target = "fuse_linalg_basic_dist_vector_algebra_test"
+test = "linalg.basic_dist_vector_algebra"
+# The float dot products on 1, 2 and 3 emulated ranks exceed the derived bound.
+

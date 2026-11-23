@@ -12,18 +12,36 @@ needs no MPI symbol at all and an MPI implementation
 ## Two levels: storage and exchange, and vector algebra
 
 `DistVector` is `fuse::linalg::BasicDistVector<double>`. `BasicDistVector<T>`
-itself is open to any trivially copyable, standard-layout `T` -- an index,
-a mixed struct of an id and a weight, a double -- for construction,
+itself is open to any trivially copyable `T` -- an index, a mixed struct
+of an id and a weight, a double -- for construction,
 `data()`/`owned_size()`/`ghost_size()`/`size()`, `update_ghosts()`,
 `copy_from()` and `set_zero()`: these move or zero `T`'s bytes with no
 arithmetic on them, the same "an operation that only moves values moves
 the limbs" posture `Reducer::allgather`'s int64 overload already takes.
 The arithmetic methods -- `axpy`, `scale`, `dot`, `norm2`, `norm_inf` --
-are defined only where a cross-rank reduction of `T` exists: today that is
-`double` alone, named by `BasicDistVector`'s own `VectorAlgebraElement<T>`
-concept (`dist_vector.hpp`) so that widening it later is editing one
+are defined only where a cross-rank reduction of `T` exists: `double` and
+`float`, named by `BasicDistVector`'s own `VectorAlgebraElement<T>`
+concept (`dist_vector.hpp`) so that widening it further is editing one
 definition, not re-declaring every arithmetic method. A `BasicDistVector<
-float>` compiles and exchanges; calling `.dot()` on one does not.
+std::int64_t>` compiles and exchanges; calling `.dot()` on one does not.
+
+**Float reductions widen to `double`, reuse the existing `Reducer`, and
+return `double`.** `fuse::linalg::Reducer::sum`/`max` (`comm.hpp`) are
+`double`-typed alone; `dot`/`norm2`/`norm_inf` on a `BasicDistVector<
+float>` cast every element to `double` BEFORE any arithmetic (a binary32
+value's 24-bit significand needs at most 24 + 24 = 48 bits for an exact
+product, inside binary64's own 53-bit significand, with binary32's own
+exponent range entirely inside binary64's, for every finite operand pair
+-- `dist_vector.hpp`'s own `VectorAlgebraElement` comment has the full
+derivation), accumulate in `double`, and reduce through the SAME
+`sum`/`max` a `double` vector already uses -- no new `Reducer` virtual.
+For `T = double` this cast is the identity, so the `double` path is
+UNCHANGED bit for bit. Both methods return `double` regardless of `T`: a
+caller compares the accumulated value against a tolerance in the
+precision it was computed in, converting to `T` itself only if it wants
+to. `axpy`/`scale` stay elementwise in `T` -- no cross-entry accumulation
+exists for widening to protect, so each entry takes the same one rounding
+in `T`'s own precision either way.
 
 ## Data layout: owned, then ghost
 
