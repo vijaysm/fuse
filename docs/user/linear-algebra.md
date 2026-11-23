@@ -48,13 +48,15 @@ rank and on many.
 
 A row-distributed vector: owned entries first, ghosts after. `DistVector`
 is `fuse::linalg::BasicDistVector<double>` -- the template parameter is
-open to any trivially copyable, standard-layout element type for storage
-and ghost exchange (construction, `data()`, `update_ghosts()`,
-`copy_from()`, `set_zero()`), but the arithmetic below (`axpy`, `scale`,
-`dot`, `norm2`, `norm_inf`) is defined only for element types with a
-working cross-rank reduction, which today is `double` alone -- a
-`BasicDistVector<float>` compiles and exchanges ghosts; calling `.dot()`
-on one does not.
+open to any trivially copyable element type for storage and ghost
+exchange (construction, `data()`, `update_ghosts()`, `copy_from()`,
+`set_zero()`), but the arithmetic below (`axpy`, `scale`, `dot`, `norm2`,
+`norm_inf`) is defined only for element types with a working cross-rank
+reduction, which is `double` and `float` -- a `BasicDistVector<
+std::int64_t>` compiles and exchanges ghosts; calling `.dot()` on one does
+not. For `float`, `dot`/`norm2`/`norm_inf` widen every element to `double`
+before any arithmetic (exact, for the reason `docs/dev/linalg-distributed.md`
+derives) and return `double`; `axpy`/`scale` stay in `float`.
 
 ```cpp
 const std::size_t n = 8;

@@ -15,7 +15,7 @@
 /// position in docs/dev/layering.md requires (it depends on `base` alone).
 ///
 /// TWO LEVELS. `BasicDistVector<T>` offers storage and ghost exchange for
-/// any trivially copyable, standard-layout `T` -- construction,
+/// any trivially copyable `T` -- construction,
 /// `data()`/`owned_size()`/`ghost_size()`/`size()`, `update_ghosts()`,
 /// `copy_from()`, `set_zero()` move or zero `T`'s bytes with no arithmetic
 /// on them, the same "an operation that only moves values moves the
@@ -23,13 +23,14 @@
 /// (comm.hpp). The arithmetic methods below -- `axpy`, `scale`, `dot`,
 /// `norm2`, `norm_inf` -- are defined only where a cross-rank reduction of
 /// `T` exists: `VectorAlgebraElement<T>` below names exactly that set,
-/// which at this point in `fuse::linalg::Reducer`'s own development
-/// (comm.hpp: `sum`/`max` are `double`-only) is `double` alone.
-/// `DistVector = BasicDistVector<double>` is the one type every existing
-/// caller already names; it is unaffected by `T` ever being anything
-/// else, the same precedent `fuse::BasicFieldRef<T>`/`fuse::FieldRef`
-/// (`fuse/field/field_ref.hpp`) already sets for a type with one
-/// overwhelmingly common instantiation named by its own alias.
+/// `double` and `float` (its own comment has the double-to-float widening
+/// this reduction takes, and why `dot`/`norm2`/`norm_inf` return `double`
+/// regardless of `T`). `DistVector = BasicDistVector<double>` is the one
+/// type every existing caller already names; it is unaffected by `T`
+/// ever being anything else, the same precedent
+/// `fuse::BasicFieldRef<T>`/`fuse::FieldRef` (`fuse/field/field_ref.hpp`)
+/// already sets for a type with one overwhelmingly common instantiation
+/// named by its own alias.
 
 #include <algorithm>
 #include <cmath>
@@ -46,17 +47,52 @@
 namespace fuse::linalg {
 
 /// The element types `BasicDistVector`'s own arithmetic is defined for:
-/// exactly the types `fuse::linalg::Reducer`'s own `sum()`/`max()` reduce
-/// (comm.hpp), which is `double` alone. Extending `Reducer` with a closed
-/// list of typed overloads (the same
-/// `FUSE_ARITHMETIC_TYPE`-style X-macro mechanism
+/// `double` and `float`. `fuse::linalg::Reducer`'s own `sum()`/`max()`
+/// (comm.hpp) reduce `double` alone; a `float` reduction widens every
+/// value to `double` first (below) and reduces through that SAME
+/// double-typed `sum()`/`max()`, so no new `Reducer` virtual is needed
+/// for it. Extending `Reducer` with a closed list of further typed
+/// overloads (the same `FUSE_ARITHMETIC_TYPE`-style X-macro mechanism
 /// `include/fuse/num/arithmetic_types.def` already uses for `dd`/`qd`)
 /// widens this set by editing this ONE definition; nothing else in
 /// `BasicDistVector` changes shape when it does, because every arithmetic
 /// method below is gated on this concept alone, not re-templated or
 /// re-declared.
+///
+/// WHY A FLOAT PRODUCT WIDENS TO DOUBLE EXACTLY. A binary32 (`float`)
+/// value has a 24-bit significand (23 stored, plus the implicit leading
+/// bit); the product of two such values needs at most 24 + 24 = 48
+/// significand bits to represent exactly -- inside binary64 (`double`)'s
+/// own 53-bit significand, so casting both operands to `double` before
+/// multiplying introduces NO rounding in the multiplication itself. The
+/// EXPONENT RANGE this also requires: binary32's own exponent range
+/// (normal down to 2^-126, subnormal down to 2^-149, up to just under
+/// 2^128) means the product of two finite binary32 values has an exponent
+/// within roughly [-298, 254] -- entirely inside binary64's own
+/// representable exponent range ([-1074, 1023] including subnormals),
+/// for EVERY finite pair, never a case that can be chosen to fail.
+/// Outside "finite" (a NaN or an infinity among the operands) the product
+/// is a NaN or an infinity in either precision, the same IEEE-754
+/// propagation rule either way -- not a precision question. Each method
+/// below therefore casts every element to `double` BEFORE any arithmetic
+/// on it, accumulates in `double`, and reduces in `double`: for `T =
+/// double` this cast is the identity (no rounding: bit for bit the same
+/// expression this type already evaluated before `float` joined this
+/// concept), so the `double` behaviour below is UNCHANGED.
+///
+/// RETURN TYPE: `double`, for every `T` this concept admits, never `T`.
+/// `dot()`/`norm2()`/`norm_inf()` accumulate in `double` regardless of
+/// `T` (above); returning the accumulated value itself, rather than
+/// rounding it down to `T` on the way out, lets a caller compare it
+/// against a tolerance in the precision it was actually computed in -- a
+/// caller that wants a `T` converts explicitly. `include/fuse/linalg/
+/// pcg.hpp` and `gmres.hpp` already read every one of these as `const
+/// double` (`pcg.hpp:77,92,103,107,113,121,134,142`;
+/// `gmres.hpp:129,149,183,186,249`); nothing found there needs `T` back
+/// from a reduction once a native Krylov solver over this element type is
+/// templated.
 template <class T>
-concept VectorAlgebraElement = std::same_as<T, double>;
+concept VectorAlgebraElement = std::same_as<T, double> || std::same_as<T, float>;
 
 template <class T>
 class BasicDistVector {
@@ -119,7 +155,9 @@ class BasicDistVector {
     }
   }
 
-  /// The owned-block partial dot, reduced across every participant. Reads
+  /// The owned-block partial dot, each product widened to `double` BEFORE
+  /// the sum (`VectorAlgebraElement`'s own comment: exact for any finite
+  /// `T` this concept admits), reduced across every participant. Reads
   /// only `[0, owned_size())` of `this` and `other` -- a caller that wants
   /// the ghost region included has mixed up which block means what.
   [[nodiscard]] double dot(const BasicDistVector& other) const
@@ -127,7 +165,8 @@ class BasicDistVector {
   {
     check_same_distribution(*this, other, "dot");
     double local = 0.0;
-    for (std::size_t i = 0; i < owned_n_; ++i) local += storage_[i] * other.storage_[i];
+    for (std::size_t i = 0; i < owned_n_; ++i)
+      local += static_cast<double>(storage_[i]) * static_cast<double>(other.storage_[i]);
     return reducer_->sum(local);
   }
   /// `sqrt(dot(*this, *this))`.
@@ -136,21 +175,30 @@ class BasicDistVector {
   {
     return std::sqrt(dot(*this));
   }
-  /// The owned-block partial max absolute value, reduced (via
-  /// `Reducer::max`) across every participant.
+  /// The owned-block partial max absolute value, each entry widened to
+  /// `double` before the comparison (exact: taking an absolute value
+  /// rounds nothing, in either precision), reduced (via `Reducer::max`)
+  /// across every participant.
   [[nodiscard]] double norm_inf() const
     requires VectorAlgebraElement<T>
   {
     double local = 0.0;
-    for (std::size_t i = 0; i < owned_n_; ++i) local = std::max(local, std::fabs(storage_[i]));
+    for (std::size_t i = 0; i < owned_n_; ++i)
+      local = std::max(local, std::fabs(static_cast<double>(storage_[i])));
     return reducer_->max(local);
   }
 
   /// `this <- this + a * x`, owned block AND ghost region both (an axpy
   /// is elementwise and needs no communication either way; leaving the
   /// ghost region stale here would silently disagree with whichever of
-  /// `this`/`x` was updated more recently).
-  void axpy(double a, const BasicDistVector& x)
+  /// `this`/`x` was updated more recently). ELEMENTWISE IN `T`: unlike
+  /// dot/norm2/norm_inf above, this never accumulates across entries --
+  /// there is no running sum whose rounding grows with `owned_size()` for
+  /// widening to `double` to avoid. Each entry's own update takes exactly
+  /// one rounding, in `T`'s own precision, either way, so computing it in
+  /// `T` is both the plain reading of "axpy in T" and no less accurate
+  /// than a promote-then-narrow alternative would be.
+  void axpy(T a, const BasicDistVector& x)
     requires VectorAlgebraElement<T>
   {
     check_same_distribution(*this, x, "axpy");
@@ -160,7 +208,9 @@ class BasicDistVector {
                size(), x.size());
     for (std::size_t i = 0; i < storage_.size(); ++i) storage_[i] += a * x.storage_[i];
   }
-  void scale(double a)
+  /// `this <- a * this`, elementwise in `T` -- the same reasoning as
+  /// `axpy` above (no cross-entry accumulation to protect by widening).
+  void scale(T a)
     requires VectorAlgebraElement<T>
   {
     for (T& v : storage_) v *= a;
