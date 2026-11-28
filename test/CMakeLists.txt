@@ -1076,6 +1076,7 @@ fuse_tests_gated_by(FUSE_ENABLE_MPI
   parallel/window_newton_mpi_test.cpp
   parallel/linalg_mpi_test.cpp parallel/brusselator_grid_mpi_test.cpp
   parallel/basic_dist_vector_mpi_test.cpp parallel/basic_dist_vector_algebra_mpi_test.cpp
+  parallel/gmres_float_mpi_test.cpp
   parallel/schur_slab_mpi_test.cpp parallel/krylov_mpi_test.cpp
   parallel/derivative_gate_mpi_test.cpp parallel/participant_reducer_mpi_test.cpp
   parallel/restart_collective_mpi_test.cpp parallel/device_ghost_exchange_test.cpp
@@ -1108,6 +1109,9 @@ if(FUSE_ENABLE_MPI)
   # double), over a real MPI_COMM_WORLD. RANKS 2 3: built here, run on the
   # host.
   fuse_add_mpi_test(parallel basic_dist_vector_algebra_mpi LIBS fuse::linalg RANKS 2 3 LABELS linalg)
+  # gmres() over BasicDistVector<float>, over a real MPI_COMM_WORLD.
+  # RANKS 2 3: built here, run on the host.
+  fuse_add_mpi_test(parallel gmres_float_mpi LIBS fuse::linalg RANKS 2 3 LABELS linalg)
   # fuse::linalg::make_participant_set_reducer(),
   # over a REAL MPI_COMM_WORLD -- the Reducer window-/ordinary-Newton
   # regions build when RegionRuntime::participants is a proper subset of
@@ -1469,6 +1473,13 @@ fuse_add_gtest(linalg collective_agreement)
 fuse_add_gtest(linalg emulated_ranks)
 fuse_add_gtest(linalg preconditioner THROWS)
 fuse_add_gtest(linalg gmres_attainable_accuracy)
+# gmres()/pcg() templated on the element type T (double, float):
+# double stays bit-for-bit unchanged (recorded from HEAD); float solves a
+# power-of-two diagonal SPD problem (kappa known exactly) with every
+# bound derived; the three preconditioners; attainable accuracy below
+# what float can certify; the type-dependent default tolerances; and
+# partition independence on 1/2/3 emulated ranks.
+fuse_add_gtest(linalg gmres_pcg_float)
 # Native preconditioned conjugate gradient and restarted,
 # right-preconditioned GMRES(m) (include/fuse/linalg/{pcg,gmres}.hpp),
 # checked one rank against Eigen::ConjugateGradient and Eigen's unsupported
