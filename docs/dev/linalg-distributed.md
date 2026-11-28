@@ -43,6 +43,79 @@ to. `axpy`/`scale` stay elementwise in `T` -- no cross-entry accumulation
 exists for widening to protect, so each entry takes the same one rounding
 in `T`'s own precision either way.
 
+## Krylov solvers and preconditioners: the basis in T, the dense part in double
+
+`gmres()`/`pcg()` (`gmres.hpp`/`pcg.hpp`), the `LinearOperator`/
+`Preconditioner` concepts (`operator.hpp`/`preconditioner.hpp`), and
+`BasicIdentityPreconditioner`/`BasicJacobiPreconditioner`/
+`BasicSsorPreconditioner` (`preconditioner.hpp`) are templates on an
+element type `T` in `{double, float}`, `T` deduced from the
+`BasicDistVector<T>&` arguments exactly as `axpy`/`scale`/`dot` already
+deduce it. `MatrixFreeOperator`, `IdentityPreconditioner`,
+`JacobiPreconditioner`, `SsorPreconditioner` remain the `T = double`
+aliases every existing caller already spells, so no caller names `T`
+itself.
+
+The Krylov basis lives in `T`; the dense bookkeeping around it stays in
+`double` regardless of `T`. Every basis vector, iterate, residual
+vector, and preconditioner application is stored and computed in `T` --
+the same "one rounding, in `T`'s own precision, at the point a double
+coefficient multiplies a `T` vector" posture `axpy`/`scale` already take
+(the section above). `gmres()`'s own Hessenberg matrix, its Givens
+rotations, and its residual estimate; `pcg()`'s `alpha`, `beta`, and the
+two inner products that produce them; both solvers' stopping-test
+comparisons and `gmres()`'s small triangular solve -- all of these stay
+`std::vector<double>`/`double`, unconditionally on `T`, so a `T = double`
+caller's bit pattern is the SAME one the untemplated solvers produced.
+
+`test/linalg/gmres_pcg_float_test.cpp`'s `KrylovFloatAttainableAccuracy`
+suite is also where this split's own correctness is checked: holding the
+Hessenberg or the Givens rotations in `T` instead of `double` does not
+change the residual floor an ill-conditioned float solve eventually
+reaches (the stopping test always recomputes the residual rather than
+trusting the recurrence alone, so a less precise correction step still
+arrives at the same floor), but it does change how many iterations the
+correction step needs to get there -- 59 iterations for one recorded
+problem with the Hessenberg in `double`, 65 with it in `T`
+(`build-evidence/mutations/linalg-krylov-float.toml`'s own
+`krylov-gmres-hessenberg-kept-in-element-type` row).
+
+`default_rel_tol<T>()` and `default_gmres_breakdown_threshold<T>()`
+(`krylov_defaults.hpp`) scale `GmresOptions`/`PcgOptions`'s default
+tolerance and breakdown threshold with `T`'s own unit roundoff rather
+than carrying one `double` literal for every `T`. Both are a ratio of
+`T`'s unit roundoff to `double`'s, against a fixed anchor:
+`default_rel_tol<T>()` is `1e-10` for `double` (an `if constexpr` branch
+keeps this the historical literal, unchanged) and `(1e-12 / u_double) *
+u_T` for any other `T` -- `5.3687091200e-04` for `float`;
+`default_gmres_breakdown_threshold<T>()` is `(1e-14 / u_double) * u_T`
+for every `T`, which reduces to exactly `1e-14` at `T = double` with no
+branch needed (`u_T == u_double` there) -- `5.3687091200e-06` for
+`float`. `u_T` is `std::numeric_limits<T>::epsilon() / 2` throughout,
+the unit roundoff, not `epsilon()` itself. Both are a function template
+of `T`, not a member default on the options struct, so a caller who
+wants a different value still names `GmresOptions::rel_tol` or
+`GmresOptions::gmres_breakdown_threshold` explicitly, in `double`, for
+every `T`.
+
+## `DistSparseMatrix` stays double; float preconditioners round once
+
+`DistSparseMatrix` is not templated this stage -- it stays
+`double`-valued throughout (`dist_sparse_matrix.hpp` is untouched). A
+float `JacobiPreconditioner`/`SsorPreconditioner` over a `T = float`
+solve is still built `from_matrix()` a `double` `DistSparseMatrix`: the
+inverse diagonal (Jacobi), or the diagonal-block CSR values and the
+sweep diagonal (SSOR), are computed in `double` first -- the division
+and the zero-diagonal check both happen at full precision -- then cast
+to `T` exactly ONCE, at `from_matrix()`, and every `apply()` call
+afterwards reads the already-`T` values with no further cast. Rounding
+once rather than per application is not separately mutation-tested: a
+`static_cast<T>` of a `double` value that never changes between calls is
+a pure, deterministic function of that value, so the two orderings are
+numerically identical call for call and no test could observe a
+difference (`preconditioner.hpp`'s own header comment carries the full
+argument).
+
 ## Data layout: owned, then ghost
 
 Every participant's `DistVector` is one contiguous buffer, the OWNED block

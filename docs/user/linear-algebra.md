@@ -106,25 +106,34 @@ computes y = A x (refreshing `x`'s ghosts first), `diagonal(d)` extracts the dia
 
 ## Operators and preconditioners
 
-The solvers are templates over two concepts, so a matrix, a lambda or your own class all fit:
+The solvers, `LinearOperator`, and `Preconditioner` are templates on an element type `T` (`double` or
+`float`), deduced from the `BasicDistVector<T>&` arguments -- a matrix, a lambda, or your own class
+all fit, for either `T`:
 
 ```cpp
-template <class T>
-concept LinearOperator = requires(const T& op, DistVector& x, DistVector& y) {
+template <class Op, class T>
+concept LinearOperator = requires(const Op& op, BasicDistVector<T>& x, BasicDistVector<T>& y) {
   { op.apply(x, y) } -> std::same_as<Result<void>>;
 };
 ```
 
-`Preconditioner` has the same shape. Ready-made implementations:
+`Preconditioner<P, T>` has the same shape. `DistVector` is the `T = double` alias, and so are
+`MatrixFreeOperator`, `IdentityPreconditioner`, `JacobiPreconditioner`, and `SsorPreconditioner` below
+-- an existing `double` call site needs no change. Ready-made implementations:
 
 | Type | Use |
 |---|---|
-| `MatrixFreeOperator(std::function<Result<void>(DistVector&, DistVector&)>)` | wrap any action as an operator |
-| `IdentityPreconditioner{}` | no preconditioning |
-| `JacobiPreconditioner::from_matrix(a)` | inverse diagonal; a zero diagonal entry is `E-LINALG-ZERO-DIAGONAL` |
+| `BasicMatrixFreeOperator<T>(std::function<Result<void>(BasicDistVector<T>&, BasicDistVector<T>&)>)`, alias `MatrixFreeOperator = BasicMatrixFreeOperator<double>` | wrap any action as an operator, in either `T` |
+| `BasicIdentityPreconditioner<T>{}`, alias `IdentityPreconditioner` | no preconditioning |
+| `BasicJacobiPreconditioner<T>::from_matrix(a)`, alias `JacobiPreconditioner` | inverse diagonal; a zero diagonal entry is `E-LINALG-ZERO-DIAGONAL` |
+| `BasicSsorPreconditioner<T>::from_matrix(a, omega)`, alias `SsorPreconditioner` | symmetric Gauss-Seidel sweep with relaxation `omega` |
 | `fuse::num::BlockJacobiPreconditioner::from_blocks(blocks, n)` | block-diagonal from `PreconditionerBlock{offset, length, apply}` entries that must tile `[0, n)` exactly (`E-NEWTON-PRECOND-COVERAGE`) |
 
-Every solver returns a `SolverReport{iterations, residual_norm, converged}`.
+`a` above is always the one `DistSparseMatrix` (`double`-valued, unchanged); a float Jacobi or SSOR
+preconditioner rounds `a`'s entries to `T` once, at `from_matrix()`, not on every `apply()` (both are
+numerically identical; see `docs/dev/linalg-distributed.md`). Every solver returns a
+`SolverReport{iterations, residual_norm, converged}`; `residual_norm` is always `double`, for either
+`T`.
 
 ## Krylov solvers: `pcg` and `gmres`
 
@@ -164,10 +173,20 @@ gmres: 4 iterations, x[0] = 4
 | | `pcg` | `gmres` |
 |---|---|---|
 | Signature | `pcg(op, precond, x, b, PcgOptions = {})` | `gmres(op, precond, x, b, GmresOptions = {})` |
-| Options | `rel_tol = 1e-10`, `max_iterations = 1000`, `monitor` | the same plus `restart = 30` |
+| Options | `rel_tol`, `max_iterations = 1000`, `monitor` | the same plus `restart = 30` |
 | Requires | symmetric positive definite operator, symmetric preconditioner | any operator; right-preconditioned (z = M⁻¹v, w = Az) |
 | Convergence | relative to ‖b‖; the true residual is recomputed before convergence is accepted | the same; `restart < 1` is `E-LINALG-OPTIONS` |
 | Failure | `E-LINALG-NO-CONVERGENCE` after `max_iterations`, with the last relative residual in the message | the same; `E-LINALG-ATTAINABLE-ACCURACY` when the operator's own error prevents the tolerance from being reached (below) |
+
+Both `T = double` and `T = float` are supported, `T` deduced from `x`/`b`'s own element type; a
+restated member default on `PcgOptions`/`GmresOptions` cannot see the caller's `T` (a struct's default
+member initialiser cannot depend on the calling function's template parameter), so the member default
+shown above is only ever the `double` value, `1e-10`. Omitting `opt` entirely gets
+`default_rel_tol<T>()` (`krylov_defaults.hpp`) instead -- `1e-10` for `double`, `5.3687091200e-04` for
+`float` (both scale `T`'s own unit roundoff against the same anchor; see `docs/dev/
+linalg-distributed.md` for the formula). Writing `opt.rel_tol` explicitly always means exactly that
+`double` value, for every `T`. `gmres`'s breakdown threshold follows the same pattern:
+`default_gmres_breakdown_threshold<T>()` is `1e-14` for `double`, `5.3687091200e-06` for `float`.
 
 A zero right-hand side returns immediately with x = 0 and `converged = true`. `monitor(iteration,
 residual_norm)` is called at every iteration when set.
