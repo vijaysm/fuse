@@ -555,11 +555,123 @@ lowest rank that has an element on it, and global ids are those of the single-ra
 | `physics.dof_map_ghost_elements` | `DofMap` and `AlgebraicSystem` are unaffected by ghost elements being present: identical dof counts and an identical assembled vector, with and without them |
 | `physics.boundary_condition_emulated_ranks` | global Dirichlet dof counts (2-D and 3-D, first- and second-order bases) and Neumann and Robin face counts equal the single-rank ones, including on a ghost-element partition; the tie rule at 1, 2 and 3 ranks; the unmatched, no-conditions and marker refusals, each identical on every rank and the last two naming the rank they came from |
 | `physics.diffusion_reaction_system_emulated_ranks` | the L2 error of the steady manufactured problem agrees between 1, 2 and 3 ranks, and between solves with and without a Jacobi or SSOR preconditioner, within the sum of the algebraic error bounds (Newton and GMRES counts printed); the Jacobian has exactly the identity row at every Dirichlet dof; the seven flat-buffer entry points refuse `E-PHYSICS-DRS-SPAN-MPI-NOT-SUPPORTED` on every rank |
+| `physics.fe_transfer_emulated_ranks` | the DISTRIBUTED consistent FE transfer (a replicated source mesh and field, `gather_source_field_replica`/`gather_global_dof_values`) reproduces the single-rank serial builder's own values, point for point, on 2 and 3 emulated ranks -- partition independence |
 
 **Under MPI.** `parallel.physics_mesh_mpi`, `parallel.physics_assembly_mpi` and
 `parallel.physics_dof_map_mpi` (2 and 3 ranks) run the bodies of
 `physics-kit/test/multirank_shared_bodies.hpp`, the same ones the emulated rows run;
-`parallel.moab_owner_mpi` runs on 2 ranks. They need `FUSE_ENABLE_MPI=ON` and a launcher.
+`parallel.moab_owner_mpi` runs on 2 ranks. `parallel.physics_fe_transfer_mpi` (2 and 3 ranks) runs
+`fe_transfer_shared_bodies.hpp`'s own `consistent_partition_independence_body`, the same body
+`physics.fe_transfer_emulated_ranks` runs on emulated ranks, over a REAL communicator. They need
+`FUSE_ENABLE_MPI=ON` and a launcher.
+
+## FE transfer: point location, consistent and conservative maps
+
+`fuse_physics::fe` gains a transfer backend over two independently-built, non-matching
+`spatial::Mesh`/`DofMap`/`Basis` triples (`point_locator.hpp`, `fe_transfer.hpp`), adapted from
+KARMA's `karma_point_locator.h`, `karma_moab_point_locator.h/.C`, `karma_distributed_point_locator.h/.C`,
+`karma_fem_transfer.h/.C` and `karma_transfer_map.h/.C` -- see those two headers' own file comments for
+the full port-adaptation rationale (what changed, and why). The built operator is a
+`fuse::LinearOperator` (the S5.1 contract), wrapped through the SAME `fuse::WeightsOperator` adapter
+every other backend's `build_*_weights()` function already uses (`weights_operator.hpp`), rather than a
+new `LinearOperator` subclass: the builders below return a `fuse::RemapWeights`, so the adjoint
+identity, the claims machinery and the signature all come from code already exercised by
+`test/backend/operator_conformance_test.cpp` -- a NEW case was deliberately NOT added there (see
+"What was deliberately not done" below).
+
+**Point location.** `fe::PointLocator` (`point_locator.hpp`) is a broad-phase/narrow-phase locator:
+the broad phase is a plain per-element, padded axis-aligned bounding box test over whatever candidates
+were `add_element`-ed (no MOAB, no tree -- physics-kit reaches MOAB only through `fuse::backend`,
+[](layering.md)); the narrow phase is `fe::GeometryMap::try_inverse_map`, the port's own existing
+Newton solve. One engine serves two roles: `make_mesh_point_locator(mesh)` populates it from a
+`spatial::Mesh`'s own elements (KARMA's `KARMAMoabPointLocator`'s role), and the distributed builders
+below populate the SAME class from a gathered replica of every rank's own elements instead (KARMA's
+`KARMADistributedPointLocator`'s role). The broad phase is O(n_elements) per query, not O(log
+n_elements); a tree (ArborX-backed, `fuse::search`, already used elsewhere in `fuse::backend`) is the
+natural efficiency follow-up, not implemented here. Only KARMA's default tie-break
+(`BoundaryTracePolicy::LowestStableElementId`) is ported: candidates are searched in add order and the
+first `Located` one wins, so a caller wanting the lowest-GLOBAL-id tie-break adds candidates in that
+order (both callers here do); `RejectAmbiguous` is not provided.
+
+**Consistent (pointwise sampling) transfer.** `build_fe_consistent_transfer_weights` builds `W_jk =
+phi_k(xi_j)`: row `j` a target evaluation point, column `k` a source dof, `xi_j` that point's own
+reference coordinate in whichever source element the locator resolved it to. Exact for reproducing the
+source field's own polynomial space (a Lagrange basis is a partition of unity, so every row sums to 1
+when covered); NOT conservative (a dof carries no measure to weight a column sum by -- the same
+`max_col_defect`/`col_defect_is_measure_weighted` caveat `consistent_interp.hpp`'s own `H` already
+states, applied here to a general isoparametric Lagrange basis rather than only a 1-D hat function).
+Measured convergence (P1 source, a smooth but non-polynomial field, four 2-D refinement levels, log-log
+regression): order within (1.6, 2.6) -- `physics.fe_transfer_convergence`'s own
+`ConsistentOperatorObservedOrderIsAboutTwo`, consistent with the standard P1 interpolation-error rate
+(Ciarlet, 1978, Thm 3.1.6).
+
+**Conservative (row-lumped Galerkin) transfer.** `build_fe_conservative_transfer_weights` builds `W =
+diag(1/m) P`, `P_ik = sum_q phi_i^tgt(x_q) JxW_q phi_k^src(xi(x_q))` over the TARGET's own quadrature
+points `x_q` (`fe::FEBase`), `m_i = sum_k P_ik` the ACHIEVED row sum. Because the source basis is a
+partition of unity at every quadrature point the locator resolves, `m_i` is exactly the target basis
+function's own integral over the COVERED part of its support, so `W`'s rows sum to 1 wherever `m_i > 0`
+and `sum_i m_i y_i == integral_over_covered_region(source field)` holds by construction -- the same
+row-sum-one-implies-total-conserved argument `consistent_interp.hpp`'s header proves for its own `H^T
+D`, generalised from a 1-D hat function to an arbitrary Lagrange basis and quadrature rule.
+`physics.fe_transfer`'s own `ConservativeOperatorConservesTheTotalOverTheCoveredRegion` checks that
+identity directly (NOT through `OperatorClaims::conservative`, which needs a measure-weighted column sum
+no dof has -- `col_defect_is_measure_weighted` is false here too). KARMA's own `project_cg` (a CG solve
+of the full, non-lumped Galerkin system against a target `KARMASystem`) is NOT ported: a `LinearOperator`
+cannot call a solver internally and still satisfy `apply`'s pure, fixed-cost contract, so row-lumping
+(the standard simplification in the non-matching-mesh transfer literature, e.g. de Boer, van Zuijlen &
+Bijl, *Comput. Methods Appl. Mech. Engrg.* 196 (2007) 1515-1525) stands in for the mass solve. Measured
+convergence (P1 source and target meshes refined together at a fixed non-integer ratio -- the same
+"deliberately non-matching" technique `ConsistentInterp.ObservedOrderIsTwoUnderRefinement` uses,
+generalised to 2-D): order about 1.58 at {8,16,32,48} (finest RMS error 0.0011317696243078339), BELOW
+the idealized P1 rate of 2 -- `physics.fe_transfer_convergence`'s own
+`ConservativeOperatorObservedOrderIsAboutTwo`, whose own test comment states this is a measured fact,
+not a theorem (deriving the error of a row-lumped coupling matrix between two independently-refined,
+non-matching meshes is an open analysis question, left open rather than asserted).
+
+**Distributed (partition independence at 2 and 3 ranks).** Mirrors `nodal_remap_distributed.hpp`'s own
+documented design choice for the IDENTICAL problem (two independently-partitioned, non-matching meshes,
+with no shared-topology ghost halo to reuse): `gather_source_field_replica` replicates the WHOLE source
+field (geometry plus global dof ids) across every rank of a `fe::ParallelEnvironment` via
+`Reducer::allgather`, padded to the global max per-rank width since `Reducer` carries no allgatherv
+(`detail::allgather_varlen`, `fe_transfer.cpp`) -- the max width is derived LOCALLY from the per-rank
+counts the first allgather already synchronised identically everywhere, so no second collective is
+needed for it. `build_fe_consistent_transfer_weights_distributed` then locates and evaluates against
+that replica exactly as the serial path does against a local `Mesh`; its rows are this rank's own OWNED
+target points (`DistributedInterpRow`'s own row-ownership convention, `nodal_remap_distributed.hpp`),
+its columns GLOBAL source dof ids directly (the replica numbers 0..`global_dof_count`-1, same on every
+rank). `build_fe_conservative_transfer_weights_distributed` assembles local (target GLOBAL dof, source
+GLOBAL dof, value) triplets from this rank's own OWNED target elements, then `allgather`s the FULL
+triplet list so every rank sums the SAME global list before keeping only the rows it owns -- the
+row-lumped normalisation is applied AFTER that sum, so a target dof shared between two ranks' own
+elements is normalised against its TRUE, global row sum. `physics.fe_transfer_emulated_ranks` (2 and 3
+EMULATED ranks, `test/support/emulated_ranks.hpp`) and `parallel.physics_fe_transfer_mpi` (2 and 3 REAL
+ranks) both run `fe_transfer_shared_bodies.hpp`'s own `consistent_partition_independence_body` and both
+measure BIT-level agreement (1e-10 absolute) with the single-rank serial reference, on every target
+point, on every rank -- genuine partition independence, not merely "builds".
+
+**What was deliberately not done.**
+
+- No case was added to `test/backend/operator_conformance_test.cpp`. That file is one of the four
+  directories `tools/check-layering.py`'s `check_physics_kit_boundary` does NOT forbid a `fuse_physics/`
+  include in (only `include/fuse/`, `src/`, `python/` and `examples/` are forbidden), so it would have
+  compiled; the decision not to was to avoid entangling fuse-core's own shared conformance suite's build
+  graph with `fuse::physics_kit` (a new `FUSE_HAVE_PHYSICS_KIT`-style conditional would be needed for a
+  build configured with `FUSE_ENABLE_PHYSICS_KIT=OFF`) for marginal benefit: the SAME adjoint, claims,
+  row/col-sum and shape properties are checked directly in `physics-kit/test/fe_transfer_test.cpp`
+  (`AdjointIdentityHoldsForTheConsistentOperator` calls `fuse::adjoint_defect` exactly as the shared
+  suite does) via `fuse::WeightsOperator`, the SAME already-conformance-tested adapter. Reversible;
+  flagged as a decision the owner may want revisited.
+- `KARMATransferMap`'s three `TransferMapRepresentation` values and its own `apply_b`/
+  `validate_distribution` map-level API are not ported: `RemapWeights`/`WeightsOperator`, already wired
+  into `fuse::backend`, is this port's representation and apply path. `transfer_map_io.hpp` (fuse's own,
+  S5.4) already persists and reloads any `LinearOperator`'s weights; no second persistence format is
+  added.
+- Scoped to `components == 1` (scalar fields, refused `E-PHYSICS-TRANSFER-COMPONENTS` otherwise) and to
+  a single `GeometryVariant` per mesh (`make_fe_field_source` reads element 1's own kind and uses it for
+  every element -- true of every box-generated mesh, not of a genuinely mixed-topology one).
+- The distributed conservative builder's triplet gather is the SAME "replicate everything" trade as the
+  rest of this file: correct and simple, not point-to-point-efficient, at the scale a
+  partition-independence study needs.
 
 ## Known limits
 
@@ -622,3 +734,29 @@ lowest rank that has an element on it, and global ids are those of the single-ra
 - `eliminate_dirichlet_rows` is single-rank. The mass matrices `DiffusionReactionSystem::initialize()`
   caches follow the rule of one identity row per Dirichlet dof, written by the owning rank, but only
   the single-rank transient entry points read them.
+- The FE transfer's broad-phase point location (`fe::PointLocator`) is a per-element bounding-box scan,
+  O(n_elements) per query; a tree-based broad phase is not implemented (this section's own "FE
+  transfer" header).
+- The conservative FE transfer's measured convergence order (about 1.58, see above) is BELOW the
+  idealized P1 rate of 2; no closed-form bound for a row-lumped cross-mesh coupling matrix (as opposed
+  to a single-mesh row-lumped mass matrix) has been derived.
+- The FE transfer builders are scoped to `components == 1` and a single `GeometryVariant` per mesh (this
+  section's own "FE transfer" header, "What was deliberately not done").
+- No case was added to `test/backend/operator_conformance_test.cpp` for the FE transfer operators (a
+  deliberate choice to avoid entangling that shared file's build graph with `fuse::physics_kit`; see
+  this section's own "FE transfer" header for the reasoning and what checks the SAME properties
+  instead).
+
+## What this port supersedes
+
+The FE transfer section above is the FULL port of these `upstream/karma` files (every file this section
+exercises or re-expresses, named for the Upstream retirement track): `include/coupling/karma_point_
+locator.h`, `include/coupling/karma_moab_point_locator.h` + `src/coupling/karma_moab_point_locator.C`,
+`include/coupling/karma_distributed_point_locator.h` + `src/coupling/karma_distributed_point_locator.C`,
+`include/coupling/karma_fem_transfer.h` + `src/coupling/karma_fem_transfer.C`, and `include/coupling/
+karma_transfer_map.h` + `src/coupling/karma_transfer_map.C` (its `TransferMapRepresentation`/`apply_b`/
+`validate_distribution` API is NOT ported -- "What was deliberately not done" above -- but
+`RemapWeights`/`WeightsOperator` plus `transfer_map_io.hpp`'s own persistence, both already in
+`fuse::backend`, cover the same ground this file's own API served). `karma_transfer_map_io.h`/`.C` is
+NOT in this list: `fuse::backend::transfer_map_io.hpp` already supersedes it, from S5.4, before this
+track started.
