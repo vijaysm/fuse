@@ -6,13 +6,16 @@
 
 #include <algorithm>
 #include <array>
+#include <bit>
 #include <cmath>
 #include <cstdlib>
 #include <limits>
 #include <map>
 #include <utility>
 
+#include "fuse/base/bytes.hpp"
 #include "fuse_physics/fe/fe_base.hpp"
+#include "fuse_physics/fe/generic_operators.hpp"
 #include "fuse_physics/fe/geometry_map.hpp"
 
 namespace fuse::physics::fe {
@@ -374,6 +377,84 @@ Basis replica_basis(const SourceFieldReplica& replica, const BasisRegistry& regi
 
 }  // namespace
 
+namespace detail {
+
+/// The accumulation step `build_fe_conservative_transfer_weights_distributed`
+/// and the Galerkin-projection distributed builder both need: the RAW
+/// (un-normalised) mixed-mass triplets `P_ik = sum_q phi_i^tgt(x_q) * JxW_q
+/// * phi_k^src(xi(x_q))` (fe_transfer.hpp's own header), keyed by GLOBAL
+/// (target dof, source dof) ids and summed over EVERY rank's own
+/// contribution (the same padded-allgather `gather_source_field_replica`
+/// already uses) -- extracted here so the row-lumped NORMALISATION (that
+/// function's own, unchanged below) and the Galerkin operator's own use of
+/// the raw matrix (no normalisation at all) share one accumulation loop
+/// rather than two copies of it.
+struct MixedMassAccumulation {
+  std::map<std::pair<std::int64_t, std::int64_t>, double> entries;
+  std::size_t n_quadrature_total = 0;    // THIS rank's own owned-element quadrature points
+  std::size_t n_quadrature_located = 0;  // ... of which this rank's own locator resolved
+};
+
+Result<MixedMassAccumulation> accumulate_mixed_mass_triplets(const SourceFieldReplica& source_replica,
+                                                              const FEFieldSource& target, int quadrature_degree,
+                                                              const ParallelEnvironment& environment,
+                                                              const PointLocatorOptions& locator_options) {
+  BasisRegistry registry;
+  const Basis source_basis = replica_basis(source_replica, registry);
+  const PointLocator source_locator = make_replica_point_locator(source_replica, locator_options);
+
+  FEBase target_fe(*target.mesh, target.element_kind, target.basis, quadrature_degree);
+  std::vector<double> phi_src(source_basis.size());
+  std::vector<double> local_triplets;  // (row_global, col_global, value) flattened
+  MixedMassAccumulation result;
+
+  for (spatial::EntityHandle element = 1; element <= target.mesh->n_elements(); ++element) {
+    if (!target.dof_map->owns_element_for_assembly(element)) continue;
+    target_fe.reinit(element);
+    std::vector<std::int64_t> target_global;
+    target.dof_map->dof_indices(element, target_global, target.variable);
+    const auto& phi_tgt = target_fe.get_phi();
+    const auto& jxw = target_fe.get_JxW();
+    const auto& xyz = target_fe.get_xyz();
+
+    for (std::size_t q = 0; q < target_fe.n_quadrature_points(); ++q) {
+      ++result.n_quadrature_total;
+      const LocatedPoint lp = source_locator.locate(xyz[q]);
+      if (lp.status != PointLocationStatus::Located) continue;
+      ++result.n_quadrature_located;
+      source_basis.evaluate_values(lp.reference_point, phi_src);
+      const ReplicatedElement& elem = source_replica.elements.at(lp.element_id);
+      const double weight = jxw[q];
+      for (std::size_t i = 0; i < phi_tgt.size(); ++i) {
+        const double weighted_phi_i = weight * phi_tgt[i][q];
+        if (weighted_phi_i == 0.0) continue;
+        if (!gid_fits_double(target_global[i])) {
+          return Failure{"E-PHYSICS-TRANSFER-GID-RANGE",
+                         "accumulate_mixed_mass_triplets: a target global dof id exceeds a double's "
+                         "exact integer range"};
+        }
+        for (std::size_t k = 0; k < phi_src.size(); ++k) {
+          local_triplets.push_back(static_cast<double>(target_global[i]));
+          local_triplets.push_back(static_cast<double>(elem.global_dofs[k]));
+          local_triplets.push_back(weighted_phi_i * phi_src[k]);
+        }
+      }
+    }
+  }
+
+  const std::vector<std::vector<double>> by_rank = allgather_varlen(local_triplets, environment);
+  for (const std::vector<double>& block : by_rank) {
+    for (std::size_t i = 0; i + 3 <= block.size(); i += 3) {
+      const auto row = static_cast<std::int64_t>(std::llround(block[i]));
+      const auto col = static_cast<std::int64_t>(std::llround(block[i + 1]));
+      result.entries[{row, col}] += block[i + 2];
+    }
+  }
+  return result;
+}
+
+}  // namespace detail
+
 Result<RemapWeights> build_fe_consistent_transfer_weights_distributed(const SourceFieldReplica& replica,
                                                                       std::span<const Point> owned_target_points,
                                                                       const PointLocatorOptions& locator_options,
@@ -435,60 +516,13 @@ Result<RemapWeights> build_fe_conservative_transfer_weights_distributed(const So
   const auto tgt_scalar = check_scalar_variable(*target.dof_map, target.variable, "target");
   if (!tgt_scalar.ok()) return tgt_scalar.error();
 
-  BasisRegistry registry;
-  const Basis source_basis = replica_basis(source_replica, registry);
-  const PointLocator source_locator = make_replica_point_locator(source_replica, locator_options);
+  const auto accumulation =
+      detail::accumulate_mixed_mass_triplets(source_replica, target, quadrature_degree, environment, locator_options);
+  if (!accumulation.ok()) return accumulation.error();
+  const auto& accumulated = accumulation.value().entries;
+  const std::size_t n_quadrature_total = accumulation.value().n_quadrature_total;
+  const std::size_t n_quadrature_located = accumulation.value().n_quadrature_located;
 
-  FEBase target_fe(*target.mesh, target.element_kind, target.basis, quadrature_degree);
-  std::vector<double> phi_src(source_basis.size());
-  std::vector<double> local_triplets;  // (row_global, col_global, value) flattened
-  std::size_t n_quadrature_total = 0;
-  std::size_t n_quadrature_located = 0;
-
-  for (spatial::EntityHandle element = 1; element <= target.mesh->n_elements(); ++element) {
-    if (!target.dof_map->owns_element_for_assembly(element)) continue;
-    target_fe.reinit(element);
-    std::vector<std::int64_t> target_global;
-    target.dof_map->dof_indices(element, target_global, target.variable);
-    const auto& phi_tgt = target_fe.get_phi();
-    const auto& jxw = target_fe.get_JxW();
-    const auto& xyz = target_fe.get_xyz();
-
-    for (std::size_t q = 0; q < target_fe.n_quadrature_points(); ++q) {
-      ++n_quadrature_total;
-      const LocatedPoint lp = source_locator.locate(xyz[q]);
-      if (lp.status != PointLocationStatus::Located) continue;
-      ++n_quadrature_located;
-      source_basis.evaluate_values(lp.reference_point, phi_src);
-      const ReplicatedElement& elem = source_replica.elements.at(lp.element_id);
-      const double weight = jxw[q];
-      for (std::size_t i = 0; i < phi_tgt.size(); ++i) {
-        const double weighted_phi_i = weight * phi_tgt[i][q];
-        if (weighted_phi_i == 0.0) continue;
-        if (!gid_fits_double(target_global[i])) {
-          return Failure{"E-PHYSICS-TRANSFER-GID-RANGE",
-                         "build_fe_conservative_transfer_weights_distributed: a target global dof id "
-                         "exceeds a double's exact integer range"};
-        }
-        for (std::size_t k = 0; k < phi_src.size(); ++k) {
-          local_triplets.push_back(static_cast<double>(target_global[i]));
-          local_triplets.push_back(static_cast<double>(elem.global_dofs[k]));
-          local_triplets.push_back(weighted_phi_i * phi_src[k]);
-        }
-      }
-    }
-  }
-
-  const std::vector<std::vector<double>> by_rank = detail::allgather_varlen(local_triplets, environment);
-
-  std::map<std::pair<std::int64_t, std::int64_t>, double> accumulated;
-  for (const std::vector<double>& block : by_rank) {
-    for (std::size_t i = 0; i + 3 <= block.size(); i += 3) {
-      const auto row = static_cast<std::int64_t>(std::llround(block[i]));
-      const auto col = static_cast<std::int64_t>(std::llround(block[i + 1]));
-      accumulated[{row, col}] += block[i + 2];
-    }
-  }
   std::map<std::int64_t, double> lumped_mass;
   for (const auto& [key, value] : accumulated) lumped_mass[key.first] += value;
 
@@ -532,6 +566,213 @@ Result<RemapWeights> build_fe_conservative_transfer_weights_distributed(const So
       n_quadrature_total == 0 ? 1.0 : static_cast<double>(n_quadrature_located) / static_cast<double>(n_quadrature_total);
   w.monotone = (min_weight >= -1.0e-12) && (w.max_row_defect <= 1.0e-10);
   return w;
+}
+
+// ---------------------------------------------------------------------------
+// Galerkin projection (project_cg)
+// ---------------------------------------------------------------------------
+
+GalerkinProjectionOperator::GalerkinProjectionOperator(RemapWeights mixed_mass, linalg::DistSparseMatrix target_mass,
+                                                       AlgebraicSystem target_system,
+                                                       linalg::JacobiPreconditioner jacobi, double coverage_fraction,
+                                                       linalg::PcgOptions pcg_options)
+    : mixed_mass_(std::move(mixed_mass)),
+      mixed_mass_operator_(mixed_mass_),
+      target_mass_(std::move(target_mass)),
+      jacobi_(std::move(jacobi)),
+      target_system_(std::move(target_system)),
+      pcg_options_(pcg_options),
+      coverage_fraction_(coverage_fraction) {}
+
+std::size_t GalerkinProjectionOperator::rows() const noexcept { return mixed_mass_operator_.rows(); }
+std::size_t GalerkinProjectionOperator::cols() const noexcept { return mixed_mass_operator_.cols(); }
+
+OperatorClaims GalerkinProjectionOperator::claims() const noexcept {
+  OperatorClaims c;
+  c.rank_local = false;
+  c.monotone = false;
+  const bool fully_covered = coverage_fraction_ >= (1.0 - 1.0e-9);
+  c.preserves_constants = fully_covered;
+  c.conservative = fully_covered;
+  return c;
+}
+
+Result<void> GalerkinProjectionOperator::apply(std::span<const double> x, std::span<double> y,
+                                               int components) const {
+  if (components != 1) {
+    return Failure{"E-PHYSICS-TRANSFER-COMPONENTS",
+                   "GalerkinProjectionOperator::apply: this port's own Galerkin projection builders are "
+                   "scoped to components == 1 (fe_transfer.hpp's own header, \"SCOPE\")"};
+  }
+  const std::size_t n = rows();
+  if (y.size() != n) {
+    return Failure{"E-PHYSICS-TRANSFER-SHAPE",
+                   "GalerkinProjectionOperator::apply: y has " + std::to_string(y.size()) + " entries, expected " +
+                       std::to_string(n)};
+  }
+
+  linalg::DistVector rhs = target_system_.new_vector_for(target_mass_);
+  {
+    std::vector<double> rhs_owned(rhs.owned_size());
+    const Result<void> mm = mixed_mass_operator_.apply(x, rhs_owned, 1);
+    if (!mm.ok()) return mm.error();
+    std::copy(rhs_owned.begin(), rhs_owned.end(), rhs.data());
+  }
+
+  linalg::DistVector solution = target_system_.new_vector_for(target_mass_);
+  solution.set_zero();
+  const auto report = linalg::pcg(target_mass_, jacobi_, solution, rhs, pcg_options_);
+  if (!report.ok()) {
+    return Failure{"E-PHYSICS-TRANSFER-PCG-NOT-CONVERGED",
+                   "GalerkinProjectionOperator::apply: the target mass solve did not converge: " +
+                       report.error().message};
+  }
+  last_solve_.iterations = report.value().iterations;
+  last_solve_.residual_norm = report.value().residual_norm;
+  last_solve_.converged = report.value().converged;
+
+  std::copy(solution.data(), solution.data() + static_cast<std::ptrdiff_t>(n), y.begin());
+  return Result<void>::success();
+}
+
+Result<void> GalerkinProjectionOperator::apply_transpose(std::span<const double> y, std::span<double> x,
+                                                         int components) const {
+  if (components != 1) {
+    return Failure{"E-PHYSICS-TRANSFER-COMPONENTS",
+                   "GalerkinProjectionOperator::apply_transpose: this port's own Galerkin projection builders "
+                   "are scoped to components == 1 (fe_transfer.hpp's own header, \"SCOPE\")"};
+  }
+  const std::size_t n = rows();
+  if (y.size() != n) {
+    return Failure{"E-PHYSICS-TRANSFER-SHAPE",
+                   "GalerkinProjectionOperator::apply_transpose: y has " + std::to_string(y.size()) +
+                       " entries, expected " + std::to_string(n)};
+  }
+
+  linalg::DistVector rhs = target_system_.new_vector_for(target_mass_);
+  std::copy(y.begin(), y.end(), rhs.data());  // owned block first -- y IS the owned block (dist_vector.hpp)
+
+  linalg::DistVector solution = target_system_.new_vector_for(target_mass_);
+  solution.set_zero();
+  const auto report = linalg::pcg(target_mass_, jacobi_, solution, rhs, pcg_options_);
+  if (!report.ok()) {
+    return Failure{"E-PHYSICS-TRANSFER-PCG-NOT-CONVERGED",
+                   "GalerkinProjectionOperator::apply_transpose: the target mass solve did not converge: " +
+                       report.error().message};
+  }
+  last_solve_.iterations = report.value().iterations;
+  last_solve_.residual_norm = report.value().residual_norm;
+  last_solve_.converged = report.value().converged;
+
+  std::vector<double> z(solution.data(), solution.data() + static_cast<std::ptrdiff_t>(n));
+  return mixed_mass_operator_.apply_transpose(z, x, 1);
+}
+
+Result<void> GalerkinProjectionOperator::row_sums(std::span<double> out) const {
+  std::vector<double> ones(cols(), 1.0);
+  return apply(ones, out, 1);
+}
+
+Result<void> GalerkinProjectionOperator::col_sums(std::span<double> out) const {
+  std::vector<double> ones(rows(), 1.0);
+  return apply_transpose(ones, out, 1);
+}
+
+std::uint64_t GalerkinProjectionOperator::signature() const {
+  // Over the mixed-mass operator's own signature, the target mass matrix's
+  // global shape and the solve tolerance -- NOT over the PCG iteration
+  // count or residual of any past solve (those are measurements ABOUT a
+  // call, not properties of what this operator computes, the same
+  // exclusion `WeightsOperator::signature()`'s own header states for its
+  // audit fields).
+  std::vector<std::byte> out;
+  bytes::put_integer(out, mixed_mass_operator_.signature(), 8);
+  bytes::put_integer(out, static_cast<std::uint64_t>(target_mass_.global_rows()), 8);
+  bytes::put_integer(out, std::bit_cast<std::uint64_t>(pcg_options_.rel_tol), 8);
+  return bytes::fnv1a(out);
+}
+
+Result<std::unique_ptr<GalerkinProjectionOperator>> build_fe_galerkin_projection_operator_distributed(
+    const SourceFieldReplica& source_replica, const FEFieldSource& target, int quadrature_degree,
+    const ParallelEnvironment& environment, const linalg::PcgOptions& pcg_options,
+    const PointLocatorOptions& locator_options) {
+  const auto tgt_scalar = check_scalar_variable(*target.dof_map, target.variable, "target");
+  if (!tgt_scalar.ok()) return tgt_scalar.error();
+
+  const auto accumulation =
+      detail::accumulate_mixed_mass_triplets(source_replica, target, quadrature_degree, environment, locator_options);
+  if (!accumulation.ok()) return accumulation.error();
+  const auto& accumulated = accumulation.value().entries;
+
+  const std::int64_t first_owned = target.dof_map->first_owned_dof();
+  const std::int64_t end_owned = target.dof_map->end_owned_dof();
+
+  // The RAW mixed-mass matrix M_ts, this rank's own owned target rows,
+  // NOT row-normalised (unlike build_fe_conservative_transfer_weights_
+  // distributed's own use of the same accumulation): a RemapWeights is
+  // reused here purely as a (row, col, val) triplet container that
+  // WeightsOperator already knows how to apply/transpose, not as a claim
+  // that this matrix is itself a remap -- col_defect_is_measure_weighted,
+  // order and the coverage/defect audit fields below are therefore left
+  // at RemapWeights' own defaults except min_weight, which costs nothing
+  // extra to fill in from the same loop.
+  RemapWeights mixed_mass;
+  mixed_mass.n_rows = static_cast<std::size_t>(target.dof_map->n_local_dofs());
+  mixed_mass.n_cols = static_cast<std::size_t>(source_replica.global_dof_count);
+  mixed_mass.order = static_cast<int>(std::min(source_replica.basis_key.order, target.basis.key().order)) + 1;
+  mixed_mass.col_defect_is_measure_weighted = false;
+
+  double min_weight = 0.0;
+  bool any_weight = false;
+  std::size_t covered_rows = 0;
+
+  for (const auto& [key, value] : accumulated) {
+    const auto& [row, col] = key;
+    if (row < first_owned || row >= end_owned) continue;  // another rank's own owned row
+    mixed_mass.row.push_back(static_cast<std::int32_t>(row - first_owned));
+    mixed_mass.col.push_back(static_cast<std::int32_t>(col));
+    mixed_mass.val.push_back(value);
+    min_weight = any_weight ? std::min(min_weight, value) : value;
+    any_weight = true;
+  }
+  for (std::int64_t row = first_owned; row < end_owned; ++row) {
+    const bool has_entries = accumulated.lower_bound({row, std::numeric_limits<std::int64_t>::min()}) !=
+                             accumulated.upper_bound({row, std::numeric_limits<std::int64_t>::max()});
+    if (has_entries) ++covered_rows;
+  }
+  mixed_mass.min_weight = min_weight;
+  const std::int64_t n_owned = end_owned - first_owned;
+  const double coverage_fraction =
+      n_owned == 0 ? 1.0 : static_cast<double>(covered_rows) / static_cast<double>(n_owned);
+
+  AlgebraicSystem target_system(*target.mesh, *target.dof_map, environment);
+  FEBase target_fe(*target.mesh, target.element_kind, target.basis, quadrature_degree);
+  const auto mass_matrix = target_system.assemble_matrix(
+      [&](spatial::EntityHandle element, const std::vector<std::int64_t>& indices,
+          std::vector<linalg::Triplet>& out) {
+        const auto local = element_mass_matrix(target_fe, element);
+        const std::size_t n = indices.size();
+        for (std::size_t i = 0; i < n; ++i)
+          for (std::size_t j = 0; j < n; ++j) out.push_back(linalg::Triplet{indices[i], indices[j], local[i * n + j]});
+      });
+  if (!mass_matrix.ok()) return mass_matrix.error();
+
+  auto jacobi = linalg::JacobiPreconditioner::from_matrix(mass_matrix.value());
+  if (!jacobi.ok()) return jacobi.error();
+
+  return std::unique_ptr<GalerkinProjectionOperator>(
+      new GalerkinProjectionOperator(std::move(mixed_mass), std::move(mass_matrix).value(), std::move(target_system),
+                                     std::move(jacobi).value(), coverage_fraction, pcg_options));
+}
+
+Result<std::unique_ptr<GalerkinProjectionOperator>> build_fe_galerkin_projection_operator(
+    const FEFieldSource& source, const FEFieldSource& target, int quadrature_degree,
+    const linalg::PcgOptions& pcg_options, const PointLocatorOptions& locator_options) {
+  const ParallelEnvironment environment = make_serial_parallel_environment();
+  const auto replica = gather_source_field_replica(source, environment);
+  if (!replica.ok()) return replica.error();
+  return build_fe_galerkin_projection_operator_distributed(replica.value(), target, quadrature_degree, environment,
+                                                           pcg_options, locator_options);
 }
 
 }  // namespace fuse::physics::fe
