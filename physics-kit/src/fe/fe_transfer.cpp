@@ -74,12 +74,10 @@ Result<FEFieldSource> make_fe_field_source(const spatial::Mesh& mesh, const DofM
                    "make_fe_field_source: the BasisRegistry has no factory for this variable's own "
                    "(cell, family, order, continuity) key"};
   }
-  FEFieldSource source;
-  source.mesh = &mesh;
-  source.dof_map = &dof_map;
-  source.variable = variable;
-  source.basis = registry.create(key);
-  source.element_kind = element_kind;
+  // FEFieldSource has no default constructor (its own Basis member has
+  // none, basis.hpp), so every field is set in one aggregate-init
+  // expression rather than default-constructed then assigned.
+  FEFieldSource source{&mesh, &dof_map, variable, registry.create(key), element_kind};
   return source;
 }
 
