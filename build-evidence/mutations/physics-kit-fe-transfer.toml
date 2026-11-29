@@ -1,0 +1,42 @@
+# Mutations for S8.1/S8.2 FE transfer (physics-kit/{include,src}/fe/point_locator.*,
+# fe_transfer.*). area = "physics-kit", tier 0, no MPI.
+
+[[mutation]]
+id = "point-locator-skips-the-last-element"
+area = "physics-kit"
+describes = "make_mesh_point_locator's own element loop drops its last element (off-by-one, < instead of <=), so that element's own centroid is never added as a candidate. FePointLocatorTest.FindsThePointInsideItsOwnElement queries every element's own centroid including the last one and expects it Located."
+file = "physics-kit/src/fe/point_locator.cpp"
+old = "  for (spatial::EntityHandle element = 1; element <= mesh.n_elements(); ++element) {"
+new = "  for (spatial::EntityHandle element = 1; element < mesh.n_elements(); ++element) {"
+target = "fuse_physics_fe_point_locator_test"
+test = "physics.fe_point_locator"
+
+[[mutation]]
+id = "consistent-transfer-coverage-check-inverted"
+area = "physics-kit"
+describes = "build_fe_consistent_transfer_weights inverts its own coverage check (!= becomes ==), so a LOCATED point is treated as uncovered and an uncovered one as located -- every point refuses under the default policy. FeTransferTest.ConsistentOperatorReproducesALinearFieldExactly builds against four interior (covered) points and asserts the build succeeds."
+file = "physics-kit/src/fe/fe_transfer.cpp"
+old = "    if (lp.status != PointLocationStatus::Located) {\n      ++uncovered_rows;\n      if (policy == TransferCoveragePolicy::Refuse) {\n        return Failure{\"E-PHYSICS-TRANSFER-UNCOVERED\",\n                       \"build_fe_consistent_transfer_weights: target point \""
+new = "    if (lp.status == PointLocationStatus::Located) {\n      ++uncovered_rows;\n      if (policy == TransferCoveragePolicy::Refuse) {\n        return Failure{\"E-PHYSICS-TRANSFER-UNCOVERED\",\n                       \"build_fe_consistent_transfer_weights: target point \""
+target = "fuse_physics_fe_transfer_test"
+test = "physics.fe_transfer"
+
+[[mutation]]
+id = "conservative-transfer-row-lumped-normalisation-dropped"
+area = "physics-kit"
+describes = "build_fe_conservative_transfer_weights's row-lumped division is dropped (val keeps the raw, un-normalised accumulated value), breaking the exact row-sum-one / total-conservation identity the header proves. FeTransferTest.ConservativeOperatorConservesTheTotalOverTheCoveredRegion checks that identity directly."
+file = "physics-kit/src/fe/fe_transfer.cpp"
+old = "      const double val = it->second / mass;\n      w.row.push_back(static_cast<std::int32_t>(it->first.first));"
+new = "      const double val = it->second;\n      w.row.push_back(static_cast<std::int32_t>(it->first.first));"
+target = "fuse_physics_fe_transfer_test"
+test = "physics.fe_transfer"
+
+[[mutation]]
+id = "gather-global-dof-values-shape-check-inverted"
+area = "physics-kit"
+describes = "gather_global_dof_values's own shape refusal is inverted (!= becomes ==), so it refuses exactly the CORRECTLY-sized input every caller passes and accepts a mismatched one. FeTransferEmulatedRanksTest.ConsistentTransferMatchesTheSerialReferenceOn2And3Ranks calls it with a correctly-sized array on every emulated rank and expects success."
+file = "physics-kit/src/fe/fe_transfer.cpp"
+old = "  if (static_cast<std::int64_t>(local_owned_values.size()) != dof_map.n_local_dofs()) {"
+new = "  if (static_cast<std::int64_t>(local_owned_values.size()) == dof_map.n_local_dofs()) {"
+target = "fuse_physics_fe_transfer_emulated_ranks_test"
+test = "physics.fe_transfer_emulated_ranks"
