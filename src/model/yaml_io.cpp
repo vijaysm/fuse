@@ -197,6 +197,8 @@ const char* const kNewtonSubstrateNames[] = {"Native", "Petsc"};
 // rule as every other enum table on this page.
 const char* const kNewtonNormNames[] = {"Plain", "MeasureWeighted"};
 const char* const kNewtonResidualPathNames[] = {"Advance", "Direct"};
+const char* const kIterationPredictorNames[] = {"AdvanceOnce", "PreviousWindowValue",
+                                               "Extrapolate"};
 // Must stay in DtPolicy's declaration order
 // (fuse/model/iteration.hpp), same reasoning as the three tables above.
 const char* const kDtPolicyNames[] = {"Fixed", "Adjustable"};
@@ -735,6 +737,18 @@ Result<std::string> to_yaml(const CouplingGraph& g) {
     if (r.requires_linearization_capability) {
       e << YAML::Key << "requires_linearization_capability" << YAML::Value << true;
     }
+    // Emitted only when non-default, the same reasoning the two
+    // capability booleans above already follow: AdvanceOnce is the
+    // implicit state of every region declared before this field existed,
+    // so an omitted key reads back as exactly that default.
+    if (r.predictor != IterationPredictor::AdvanceOnce) {
+      e << YAML::Key << "predictor" << YAML::Value
+        << enum_name(r.predictor, kIterationPredictorNames);
+      if (r.predictor == IterationPredictor::Extrapolate) {
+        e << YAML::Key << "predictor_extrapolation_order" << YAML::Value
+          << r.predictor_extrapolation_order;
+      }
+    }
     // The Newton options. Conditional on the kind actually being
     // Newton (unlike the two booleans above): twenty-odd fields that mean
     // nothing for every OTHER accelerator would otherwise clutter every
@@ -1270,7 +1284,8 @@ Result<CouplingGraph> from_yaml_body(const YAML::Node& root) {
                 "acceleration", "window_scope",
                 // The capability seam.
                 "requires_residual_capability",
-                "requires_linearization_capability", "newton_config"},
+                "requires_linearization_capability", "newton_config",
+                "predictor", "predictor_extrapolation_order"},
             "iteration region entry")) {
       return *e;
     }
@@ -1367,6 +1382,24 @@ Result<CouplingGraph> from_yaml_body(const YAML::Node& root) {
     if (n["requires_linearization_capability"]) {
       d.requires_linearization_capability =
           n["requires_linearization_capability"].as<bool>();
+    }
+    if (n["predictor"] &&
+        !lookup_enum(n["predictor"].as<std::string>(), kIterationPredictorNames,
+                     d.predictor)) {
+      return Failure{"E-YAML-PARSE",
+                     "iteration region '" + d.name + "': unknown predictor '" +
+                         n["predictor"].as<std::string>() + "'"};
+    }
+    if (n["predictor_extrapolation_order"]) {
+      d.predictor_extrapolation_order =
+          n["predictor_extrapolation_order"].as<int>();
+      if (d.predictor_extrapolation_order < 1) {
+        return Failure{"E-YAML-PARSE",
+                       "iteration region '" + d.name +
+                           "': predictor_extrapolation_order must be at "
+                           "least 1, got " +
+                           std::to_string(d.predictor_extrapolation_order)};
+      }
     }
     if (const auto& nn = n["newton_config"]) {
       if (auto e = check_unknown_keys(
