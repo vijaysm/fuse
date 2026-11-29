@@ -490,6 +490,29 @@ the Galerkin operator specifically).
 | `E-PHYSICS-TRANSFER-GID-RANGE` | a global dof id exceeded a `double`'s exact-integer range during a distributed gather |
 | `E-PHYSICS-TRANSFER-SHAPE`, `E-PHYSICS-TRANSFER-GATHER` | `gather_global_dof_values()` was given the wrong number of owned values, or ranks disagreed on their own owned count or ordering |
 | `E-PHYSICS-TRANSFER-PCG-NOT-CONVERGED` | the Galerkin projection operator's own target-mass PCG solve exhausted `PcgOptions::max_iterations` without meeting `rel_tol` |
+| `E-PHYSICS-CN-SIZE`, `E-PHYSICS-CN-INTERVAL`, `E-PHYSICS-CN-SINGULAR`, `E-PHYSICS-CN-DIVERGED` | `crank_nicolson_step()`'s own argument-size, interval, singular-Jacobian and non-convergence refusals |
+| `E-PHYSICS-PARTICIPANT-COMPONENT`, `E-PHYSICS-PARTICIPANT-NO-CHECKPOINT`, `E-PHYSICS-PARTICIPANT-RESIDUAL-SHAPE`, `E-PHYSICS-PARTICIPANT-RESIDUAL-DIVERGED` | `DiffusionReactionParticipant`'s own refusals (`coupling/diffusion_reaction_participant.hpp`) |
+| `E-PHYSICS-PROVIDER-DESCRIBE`, `E-PHYSICS-PROVIDER-COMPONENT`, `E-PHYSICS-PROVIDER-FIELD`, `E-PHYSICS-PROVIDER-MEMSPACE`, `E-PHYSICS-PROVIDER-BIND`, `E-PHYSICS-PROVIDER-ADVANCE`, `E-PHYSICS-PROVIDER-SAVE`, `E-PHYSICS-PROVIDER-RESTORE` | `ProviderComponent`'s own refusals (`coupling/provider_component.hpp`) |
+
+## Coupling: physics-kit as a FUSE participant
+
+`coupling/diffusion_reaction_participant.hpp` wraps one `DiffusionReactionSystem` as a real
+`fuse::Component` + `fuse::ImplicitComponent`: `Component::advance()` steps it in time (Crank-Nicolson,
+single rank); `ImplicitComponent::evaluate_residual()` solves it to steady state given a partner's
+delivered interface value (any rank count). Two participants coupled this way exchange one Robin
+boundary's own reference value against the partner's own domain mean -- a Robin-Robin substructuring
+coupling that needs no flux computation on either side.
+
+`coupling/gray_scott_species.hpp` and `coupling/operator_split.hpp` give Gray-Scott U and V as a
+reciprocal pair, advanced by `advance_operator_split(SplitScheme::Lie` or `Strang, ...)` -- first- and
+second-order operator splitting respectively, reproducing KARMA `master`'s own measured Gray-Scott
+temporal-order baseline (`physics.gray_scott_operator_split`). `coupling/gray_scott_provider.hpp`
+exposes the same two species through `include/fuse/abi/provider.h`'s plain-C provider ABI; mount either
+table into a real `fuse::Component` with `coupling/provider_component.hpp`'s `ProviderComponent`, which
+drives ANY `fuse_provider_abi_v1` table, not only these two.
+
+See docs/dev/physics-kit.md's own "Coupling (S8.2)" section for the full design and what remains open
+(a spatially resolved boundary trace, a real-MPI row, the Gray-Scott spatial MMS baseline).
 
 ## Tests
 
@@ -500,9 +523,11 @@ steady reaction-diffusion problem solved with Newton-Krylov, boundary conditions
 diffusion-reaction physics module, the FE transfer point locator and its consistent/conservative/
 Galerkin-projection builders -- the Galerkin one reproducing KARMA's own `cg_transfer_accuracy_test.C`
 cases side by side with KARMA's own quoted numbers -- their measured convergence order under mesh
-refinement, and partition independence on 2 and 3 emulated ranks for all three variants) and, in an MPI
-build, the `parallel.physics_*` entries (including `parallel.physics_fe_transfer_mpi`, the same three
-partition-independence checks over a real communicator).
+refinement, partition independence on 2 and 3 emulated ranks for all three variants, the
+Component/ImplicitComponent coupling adapter (single-rank and 1-2-3 emulated-rank rows), the Gray-Scott
+operator-split temporal order, and the provider-ABI participant) and, in an MPI build, the
+`parallel.physics_*` entries (including `parallel.physics_fe_transfer_mpi`, the same three
+partition-independence checks over a real communicator, and `parallel.diffusion_reaction_participant_mpi`).
 
 ## See also
 

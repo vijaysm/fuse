@@ -261,6 +261,25 @@ superseded = [                       # upstream paths fuse has replaced (fuse::b
                                                           # header comment: "ONE CONCRETE CLASS, NOT
                                                           # AN ABSTRACT BASE"); physics.diffusion_
                                                           # reaction_system
+  # S8.2: the two-component operator-split graph and its fixed-point precursor (the plan's own words,
+  # 2026-09-15-fuse-plan.md's S8.2 line), and the Gray-Scott coupling/model files they drove, retired
+  # in favour of physics-kit/include/fuse_physics/coupling/ (gray_scott_species.hpp, operator_split.hpp,
+  # gray_scott_provider.hpp, diffusion_reaction_participant.hpp, provider_component.hpp,
+  # crank_nicolson_step.hpp) and the KARMA baseline table in docs/dev/physics-kit.md's own "Coupling
+  # (S8.2)" section. NOT a literal port: a dedicated two-reciprocal-participant Lie/Strang driver
+  # (advance_operator_split) at the SAME scope KARMA's own scheduler had (its own user guide:
+  # "the native fixed-point path is limited to the scheduler's two reciprocal components... does not
+  # claim general graph fixed-point support"), reproducing physics.gray_scott_operator_split's own
+  # measured baseline (Lie rates 0.9977/0.9989/0.9994, Strang rates 2.0001/1.9991/1.9986 against the
+  # SAME 0.85/1.8 thresholds KARMA's own test asserts) rather than a general coupling graph.
+  "include/coupling/karma_operator_split_graph.h", "src/coupling/karma_operator_split_graph.C",
+  "include/coupling/karma_operator_split_checkpoint.h", "src/coupling/karma_operator_split_checkpoint.C",
+  "include/coupling/karma_transient_reaction_diffusion_adapter.h",
+  "include/physics/diffusion-reaction/gray_scott_model.h", "src/physics/diffusion-reaction/gray_scott_model.C",
+  "test/gray_scott_operator_split_test.C",                 # restated as physics.gray_scott_operator_split
+                                                            # (temporal order only; the spatial MMS,
+                                                            # restart and partitioned rows remain open,
+                                                            # named below)
 ]
 retire_at = "all superseded"          # subtree deleted whole when every path is superseded
 retired   = ""                       # "<date> @ <fuse sha>" once done
@@ -272,7 +291,9 @@ open      = ["PETSc-backed native component unregistered",
              "the nonlinear convergence-rate study (physics.steady_reaction_diffusion_mms) runs in 2-D (Quad4, N = 4, 8, 16; about 44,000 FEBase::reinit calls, 0.83 s wall in a Debug build, about 19 us per call). A 3-D ratio-2 ladder (N = 4, 8, 16 Hex8, 4096 elements at the finest level) is tractable and is the open follow-up",
              "the steady Jacobian K - M diag(R'(u)) is built directly from element_mass_matrix/element_stiffness_matrix/reaction_derivative, because element_transient_reaction_diffusion's Jacobian under the state=state_old substitution is only half the steady Jacobian plus an M/h term. It is wired through JacobiPreconditioner and SsorPreconditioner (RefreshPreconditionerFn/PreconditionerApplyFn) and, for a coupled two-variable row, fuse::num::BlockJacobiPreconditioner; each preconditioned solve is checked for agreement with the unpreconditioned baseline within the summed algebraic_l2_error_bound, not against an iteration count (no reference solver to compare counts with)",
              "DofMap's ghost resolution (dof_map.cpp pass 3) and AlgebraicSystem's foreign-entry exchange (exchange_foreign_entries) route through fuse::linalg::Reducer::alltoallv, a point-to-point exchange (one MPI_Alltoall for counts, one MPI_Alltoallv for the payload); build-verified with FUSE_ENABLE_MPI=ON, not run where MPI cannot start",
-             "MoabMeshView::owner refuses with E-MESH-NO-OWNER when no ParallelComm is attached; MoabMeshView::set_parallel_comm is called at both construction sites (moab_backend.cpp's base load() path and load_into_placements()) with the backend's adopted moab::ParallelComm, build-verified with FUSE_ENABLE_MOAB=ON FUSE_ENABLE_MPI=ON. test/parallel/moab_owner_mpi_test.cpp (RANKS 2) checks owner() agreement for a ghost entity against the sphere fixture; the FUSE_SPHERE_ATM branch is only syntax-checked (mpicxx -fsyntax-only)"]
+             "MoabMeshView::owner refuses with E-MESH-NO-OWNER when no ParallelComm is attached; MoabMeshView::set_parallel_comm is called at both construction sites (moab_backend.cpp's base load() path and load_into_placements()) with the backend's adopted moab::ParallelComm, build-verified with FUSE_ENABLE_MOAB=ON FUSE_ENABLE_MPI=ON. test/parallel/moab_owner_mpi_test.cpp (RANKS 2) checks owner() agreement for a ghost entity against the sphere fixture; the FUSE_SPHERE_ATM branch is only syntax-checked (mpicxx -fsyntax-only)",
+             "S8.2: test/gray_scott_spatial_mms_test.C (nonmatching-mesh spatial MMS, second-order combined U/V rate) is NOT superseded -- needs a genuine two-mesh field transfer between species, which belongs to the parallel FE transfer maps track, not this one. test/gray_scott_partitioned_test.C and test/gray_scott_restart_test.C (mbpart partitioning, restart-to-disk) are likewise not superseded: the physics-kit reference participants run single-rank/emulated-rank only and physics-kit has no restart-to-disk mechanism yet (S8.0's own open question on reusing FUSE's restart_io). include/coupling/karma_semantics_adapter.h (the general plugin-agreement/semantics layer behind the two-component scheduler) is untouched: physics-kit's own participants bypass it entirely, consistent with 'not a general graph' (docs/dev/physics-kit.md's own Coupling section).",
+             "S8.2: KARMA's own gray_scott_operator_split_test.C was not run live in this environment to cross-check physics-kit's measured rates numerically -- a PETSc+MOAB build was completed against a freshly built PETSc 3.26 (--download-moab/hdf5/zlib/metis/parmetis), but upstream/karma's own CMake PETSc include-path resolution (an -isystem flag missing its own /include suffix against this PETSc's pkg-config metadata) could not compile libkarma itself in the time available; physics-kit's own measured rates (recorded in docs/dev/physics-kit.md's Coupling section) match KARMA's documented qualitative baseline (first order Lie, second order Strang, docs/user-guide/gray-scott-coupler.md) and clear the identical numeric pass thresholds its own test asserts, but are not a live bit-for-bit cross-check."]
 # Measured in fuse at import, 2026-09-15, Apple clang 21 / CMake 4.3.2, with
 # MOAB 5.6.0 + PETSc + MPICH from /opt:
 #   Release: configures, builds with 0 errors, 418 ctest entries registered

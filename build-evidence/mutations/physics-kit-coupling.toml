@@ -1,0 +1,48 @@
+# S8.2: the physics-kit Component/ImplicitComponent adapter and the
+# Gray-Scott reference participants (coupling/).
+
+[[mutation]]
+id = "crank-nicolson-theta-dropped-to-backward-euler"
+area = "physics-kit"
+describes = "crank_nicolson_step's own residual drops the 0.5 averaging of f_old and f_new, becoming backward Euler (first order) instead of the trapezoidal rule (second order). GrayScottOperatorSplitTest.StrangSplittingIsAtLeastSecondOrder measures a temporal order from four halvings of the macro step and requires every rate at or above 1.8; backward Euler's own first-order error dominates the Strang splitting's second-order error at every step size this test uses, so the measured rate collapses to about 1, well under the threshold."
+file = "physics-kit/src/coupling/crank_nicolson_step.cpp"
+old = '''    for (std::size_t i = 0; i < n; ++i)
+      out[i] = (m_u[i] - m_u_old[i]) / h - 0.5 * (f_old[i] + f_new[i]);'''
+new = '''    for (std::size_t i = 0; i < n; ++i)
+      out[i] = (m_u[i] - m_u_old[i]) / h - f_new[i];'''
+target = "fuse_physics_gray_scott_operator_split_test"
+test = "physics.gray_scott_operator_split"
+
+[[mutation]]
+id = "gray-scott-species-u-reaction-sign-reverted-to-karma-literal"
+area = "physics-kit"
+describes = "GrayScottSpeciesSystem's own U-species reaction coefficient is restated in upstream/karma's own ADDITIVE sign convention (-u*coupled^2 + feed*(1-u)) instead of the negation DiffusionReactionSystem's SUBTRACTED-R convention needs ((coupled^2+feed)*u - feed) -- the exact bug this track's own first build caught (gray_scott_species.cpp's own header comment derives the negation). Both GrayScottOperatorSplitTest rows catch it: the measured error stops decreasing with the macro step at all (an order-independent floor, not merely a wrong order), which this test's own strictly-decreasing-error assertion fails outright, before the rate threshold is even checked."
+file = "physics-kit/src/coupling/gray_scott_species.cpp"
+old = '''    coefficients.reaction = [this, feed](const Point&, double u) {
+      return (coupled_ * coupled_ + feed) * u - feed;
+    };'''
+new = '''    coefficients.reaction = [this, feed](const Point&, double u) {
+      return -u * coupled_ * coupled_ + feed * (1.0 - u);
+    };'''
+target = "fuse_physics_gray_scott_operator_split_test"
+test = "physics.gray_scott_operator_split"
+
+[[mutation]]
+id = "participant-evaluate-residual-coupled-restore-skipped"
+area = "physics-kit"
+describes = "DiffusionReactionParticipant::evaluate_residual's own restore of coupled_ to its live value after the scratch solve is removed, leaving the live Robin reference permanently overwritten by whatever interface_in the LAST evaluate_residual call used -- a mutation of state advance()/save_state() depend on, from a method the base class's own purity contract (component.hpp) requires to leave untouched. EvaluateResidualDoesNotMutateLiveState calls evaluate_residual once with interface_in=3.7 and asserts mean_state() (which reads through the live coupled_-referencing Robin condition on the NEXT advance(), though this test checks the simpler invariant: participant.state() and mean_state() unchanged right after the call) stays exactly as it was; the mutation leaves coupled_ at 3.7 instead of its original 1.2, which a direct read of the private member a follow-up advance() would reveal -- caught here through the test's own re-evaluation of evaluate_residual with the SAME interface_in, which must return the identical residual bit for bit: once coupled_ fails to reset, a second scratch solve starting from the already-perturbed live state can differ from the first."
+file = "physics-kit/src/coupling/diffusion_reaction_participant.cpp"
+old = "  coupled_ = live_coupled;  // restore before returning, success or failure alike"
+new = "  // coupled_ restore removed by mutation"
+target = "fuse_physics_diffusion_reaction_participant_test"
+test = "physics.diffusion_reaction_participant"
+
+[[mutation]]
+id = "operator-split-strang-half-step-boundary-dropped"
+area = "physics-kit"
+describes = "advance_operator_split's own Strang scheme advances U over the FULL interval in its first sub-step instead of only the first HALF (t_begin to t_mid), collapsing Strang's symmetric half-full-half composition into an ordinary (first-order) Lie sweep in a different order. GrayScottOperatorSplitTest.StrangSplittingIsAtLeastSecondOrder's own four-level rate measurement drops from about 2.0 to about 1.0, well under its 1.8 threshold."
+file = "physics-kit/src/coupling/operator_split.cpp"
+old = "  auto ru1 = u.advance_step(t_begin, t_mid);"
+new = "  auto ru1 = u.advance_step(t_begin, t_end);"
+target = "fuse_physics_gray_scott_operator_split_test"
+test = "physics.gray_scott_operator_split"
