@@ -613,7 +613,7 @@ Result<void> Runner::Impl::resolve_regions(ComponentSet& components,
         decl.requires_residual_capability,
         decl.requires_linearization_capability,
         decl.acceleration.kind, decl.predictor,
-        decl.newton_config.residual_path);
+        decl.newton_config.residual_path, decl.window_scope.has_value());
     if (gate.has_errors()) return first_error(gate, "E-ITER-REGION");
 
     const CheckpointSet cp = derive_checkpoint_set(graph, dag, reg);

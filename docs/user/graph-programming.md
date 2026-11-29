@@ -337,12 +337,30 @@ highlights of `NewtonConfig`: `line_search_kind` (`BT`, `CP`, `Basic`), `forcing
 capability), `substrate` (`Native` or `Petsc`), `norm` (`Plain` or `MeasureWeighted`) and
 `residual_path` (`Advance` or `Direct`). [](convergence.md) explains the choices.
 
+**The predictor.** `.predictor(p, order = 1)` declares, independently of `residual_path`, how the
+region's own `x_0` seed is obtained: `AdvanceOnce` (the default -- every checkpointed member is
+advanced once, under `save_state()`/`restore_state()`, before the solve begins), `PreviousWindowValue`
+(seed from the interface value the previous period left behind; no member is advanced before the
+solve), or `Extrapolate` (seed by a degree-`order` polynomial fit through the region's own past
+converged period values). This is a property of the region's own temporal coupling, not of the
+nonlinear method: a Picard sweep re-advances every checkpointed member every sweep regardless of
+the predictor, so `PreviousWindowValue`/`Extrapolate` is implemented only for an ordinary (non-window)
+Newton-accelerated region today -- anything else declaring a predictor other than `AdvanceOnce` is
+refused with `E-ITER-PREDICTOR-UNSUPPORTED`. Paired with `residual_path: Direct`, a non-`AdvanceOnce`
+predictor additionally means no member of the region needs `kCapabilityRollback` at all: nothing
+ever advances a member except the one committing evaluation, at the converged iterate, once per
+period. [](convergence.md) has the full account, including the rollback-requirement derivation and
+the mutation check (`E-NEWTON-DIRECT-MUTATION`) that stands in for rollback verification when it is
+not required.
+
 A region's own consistency is not checked by `validate()`. `lower()` refuses a region that covers no
 nodes (`E-IR-REGION-EMPTY`); `Runner::initialize()` refuses an empty criterion
 (`E-ITER-NOCONVERGE`), `max_iterations < 1` (`E-ITER-MAXITER`), an unmeasured or ambiguously
-measured channel (`E-ITER-MEASURE`), a member without rollback (`E-ITER-NOROLLBACK`) or with
-undeclared determinism (`E-ITER-NONDETERMINISTIC`), and a Newton region whose members lack the
-capability (`E-NEWTON-CAPABILITY`). `schedule()` refuses a region whose channels sit on two clocks
+measured channel (`E-ITER-MEASURE`), a member without rollback when one is required
+(`E-ITER-NOROLLBACK`) or with undeclared determinism (`E-ITER-NONDETERMINISTIC`), a predictor other
+than `AdvanceOnce` outside an ordinary Newton-accelerated region (`E-ITER-PREDICTOR-UNSUPPORTED`),
+and a Newton region whose members lack the capability (`E-NEWTON-CAPABILITY`). `schedule()` refuses
+a region whose channels sit on two clocks
 with no window (`E-SCHED-REGION`).
 
 ### Coupling windows

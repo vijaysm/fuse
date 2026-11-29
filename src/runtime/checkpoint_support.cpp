@@ -174,33 +174,49 @@ Diagnostics verify_iteration_region(const CouplingGraph& g,
                                     bool requires_linearization_capability,
                                     AccelKind acceleration_kind,
                                     IterationPredictor predictor,
-                                    NewtonResidualPath residual_path) {
+                                    NewtonResidualPath residual_path,
+                                    bool window_scoped) {
   Diagnostics diags = verify_iteration_declaration(
       region.name, region.max_iterations, convergence);
 
   // The predictor declaration is implemented only for an ordinary
-  // Newton-accelerated region today -- this track's own scope decision,
-  // not something docs/dev/newton-krylov.md specifies: a Picard (or
-  // other-accelerator) sweep always re-advances every checkpointed
-  // member every sweep regardless of what seeded the first one, so there
-  // is no rollback relief to gain by skipping the generic first tick
-  // there, and resolve_regions() (src/runtime/iteration.cpp) does not
-  // seed such a region's own iterate from anything but that first tick's
-  // own output.
+  // (non-window) Newton-accelerated region today -- this track's own
+  // scope decision, not something docs/dev/newton-krylov.md specifies.
+  // Non-Newton: a Picard (or other-accelerator) sweep always re-advances
+  // every checkpointed member every sweep regardless of what seeded the
+  // first one, so there is no rollback relief to gain by skipping the
+  // generic first tick there, and resolve_regions() (src/runtime/
+  // iteration.cpp) does not seed such a region's own iterate from
+  // anything but that first tick's own output. Window-scoped: such a
+  // region already has its own, separate predictor (`CouplingWindowScope`'s
+  // own lagged-import/extrapolation machinery, fuse/runtime/window_
+  // coupler.hpp) and resolve_regions() never builds `tick_indices` for a
+  // window member at all (it has no ordinary tick to skip), so a
+  // non-default value here would otherwise be silently ignored rather
+  // than refused.
   if (predictor != IterationPredictor::AdvanceOnce &&
-      acceleration_kind != AccelKind::Newton) {
+      (acceleration_kind != AccelKind::Newton || window_scoped)) {
     diags.add(
         Severity::Error, "E-ITER-PREDICTOR-UNSUPPORTED",
         "iteration region '" + region.name +
-            "' declares a predictor other than AdvanceOnce, but its own "
-            "acceleration is not AccelKind::Newton. PreviousWindowValue and "
-            "Extrapolate are implemented only for an ordinary (non-window) "
-            "Newton-accelerated region today: a Picard sweep always "
-            "re-advances every checkpointed member every sweep regardless "
-            "of what seeded the first one, so there is nothing to gain by "
-            "skipping the generic first tick, and this region would silently "
-            "start its sweep loop from a value nothing in the loop ever "
-            "reconciles against what the predictor promised");
+            "' declares a predictor other than AdvanceOnce, but " +
+            (window_scoped
+                 ? std::string(
+                       "it is window-scoped, which has its own, separate "
+                       "predictor (CouplingWindowScope's own lagged-import/"
+                       "extrapolation machinery) that this field does not "
+                       "affect")
+                 : std::string(
+                       "its own acceleration is not AccelKind::Newton. "
+                       "PreviousWindowValue and Extrapolate are implemented "
+                       "only for an ordinary (non-window) Newton-accelerated "
+                       "region today: a Picard sweep always re-advances "
+                       "every checkpointed member every sweep regardless of "
+                       "what seeded the first one, so there is nothing to "
+                       "gain by skipping the generic first tick, and this "
+                       "region would silently start its sweep loop from a "
+                       "value nothing in the loop ever reconciles against "
+                       "what the predictor promised")));
   }
 
   const CheckpointSet set = derive_checkpoint_set(g, dag, region);

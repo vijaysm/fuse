@@ -512,3 +512,22 @@ TEST(Checkpoint, PredictorOtherThanAdvanceOnceIsRejectedWithoutNewton) {
       fuse::IterationPredictor::PreviousWindowValue, fuse::NewtonResidualPath::Advance);
   EXPECT_TRUE(has_code(diags, "E-ITER-PREDICTOR-UNSUPPORTED")) << diags.to_string();
 }
+
+// A window-scoped region keeps its own, separate predictor
+// (CouplingWindowScope's own lagged-import/extrapolation machinery) --
+// IterationPredictor would otherwise be silently ignored there (resolve_
+// regions() never builds tick_indices for a window member), so it is
+// refused instead, even when acceleration.kind == AccelKind::Newton.
+TEST(Checkpoint, PredictorOtherThanAdvanceOnceIsRejectedWhenWindowScoped) {
+  const CouplingGraph g = iterated_two_way(true);
+  const auto lowered = lower(g);
+  const auto& region = lowered.dag.region_at(fuse::RegionIdx{0});
+  const ComponentSet cs = make_set(true, true);
+  const auto diags = verify_iteration_region(
+      g, lowered.dag, region, one_measure(), cs,
+      /*requires_residual_capability=*/false,
+      /*requires_linearization_capability=*/false, fuse::AccelKind::Newton,
+      fuse::IterationPredictor::PreviousWindowValue, fuse::NewtonResidualPath::Advance,
+      /*window_scoped=*/true);
+  EXPECT_TRUE(has_code(diags, "E-ITER-PREDICTOR-UNSUPPORTED")) << diags.to_string();
+}

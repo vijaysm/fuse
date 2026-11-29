@@ -75,6 +75,16 @@ makes it fire (`test/schedule/window_scope_test.cpp`,
 `WindowCouplerRefusals` suite) — per [](testing.md), an unexercised refusal
 is not verified.
 
+A window-scoped region's own predictor is entirely the machinery this file
+describes (the lagged-import/extrapolation seed, `advance_window()`'s own
+`use_predictor` branch) — `fuse::IterationPredictor`
+(`IterationRegionDecl::predictor`, docs/dev/newton-krylov.md Sec. 12.5) is a
+DIFFERENT, ordinary-region-only field that resolve_regions() never reads for
+a window member at all (it has no generic tick to skip in the first place).
+A window-scoped region declaring anything but `IterationPredictor::
+AdvanceOnce` is refused at setup with `E-ITER-PREDICTOR-UNSUPPORTED` rather
+than silently ignored, precisely so the two predictors are never confused.
+
 ## Two bugs found in the straddle replay, and one gap found but not fixed
 
 Two defects made a `Fixed` member's error stop shrinking with refinement

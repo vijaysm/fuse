@@ -8,13 +8,13 @@
 [[mutation]]
 id = "descriptor-version-bump-reverted"
 area = "descriptor"
-describes = "kGraphVersion is reverted from 15 back to 14, so this build's own serialize()/deserialize() silently behave as the SUPERSEDED version instead of refusing the mismatch -- the version bump itself is what marks the byte-order fix as a deliberate, versioned change rather than a silent one"
+describes = "kGraphVersion is reverted from 16 back to 15, so this build's own serialize()/deserialize() silently behave as the SUPERSEDED version instead of refusing the mismatch -- the version bump itself is what marks a field-adding change as deliberate and versioned rather than silent"
 file = "include/fuse/model/descriptor.hpp"
-old = """inline constexpr std::uint32_t kGraphVersion = 15u;"""
-new = """inline constexpr std::uint32_t kGraphVersion = 14u;"""
+old = """inline constexpr std::uint32_t kGraphVersion = 16u;"""
+new = """inline constexpr std::uint32_t kGraphVersion = 15u;"""
 target = "fuse_model_descriptor_test"
 test = "model.descriptor"
-result = "CONFIRMED: 3 of 30 Descriptor tests failed -- SupersededFrozenBytesAreRefusedByThisReader (waist-v14.bin, now matching kGraphVersion again, was accepted instead of refused with E-DESC-VERSION), V14AndV15BytesOfTheSameGraphDifferOnlyInTheVersionWord (the version word this test's own offset-4 check expects no longer differs from the v14 golden at all), and MatchesTheFrozenWaistBytes (serialize() now writes version 14 at the frozen graph's bytes, not the 15 waist-v15.bin was regenerated under). The other 27 Descriptor tests, which do not depend on the specific version NUMBER (only on consistent self-agreement between this build's own serialize()/deserialize()), still passed. Restored; rebuilt; all 30 Descriptor tests passed again; the restored file matched the pre-mutation text exactly (single old/new string reverted verbatim)."
+result = "ANCHOR MECHANICALLY UPDATED for the v16 predictor-declaration bump (previously pinned to the 15-to-14 reversion; the `result` text below is that EARLIER run's own account, carried forward for its reasoning, not re-executed against v16 by this track -- the equivalent v16-vs-v15 run is an open item). Earlier (15-to-14) run: CONFIRMED, 3 of 30 Descriptor tests failed -- SupersededFrozenBytesAreRefusedByThisReader, V14AndV15BytesOfTheSameGraphDifferOnlyInTheVersionWord, and MatchesTheFrozenWaistBytes; the other 27 Descriptor tests (independent of the specific version NUMBER) passed. Restored; rebuilt; all 30 Descriptor tests passed again."
 
 [[mutation]]
 id = "get-signed-sign-extension-removed"

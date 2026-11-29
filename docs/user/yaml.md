@@ -463,6 +463,8 @@ writes `merges` only when the graph has at least one.
 | `requires_residual_capability` | bool | no | `false`; forced `true` for `Newton` |
 | `requires_linearization_capability` | bool | no | `false`; forced `true` for `Newton` with `use_block_jacobi_preconditioner` |
 | `newton_config` | map | no | the Newton defaults below |
+| `predictor` | enum | no | `AdvanceOnce`; see below |
+| `predictor_extrapolation_order` | int ≥ 1 | no | `1`; read only when `predictor: Extrapolate`; smaller is `E-YAML-PARSE` |
 | `window_scope` | map | no | absent: an ordinary single-clock region |
 
 **`convergence[]`** entries have exactly three keys, all required:
@@ -528,6 +530,19 @@ constructor, whose kind is `Constant`. The emitter always writes all seven keys.
 
 `acceleration: {kind: Newton}` alone is a complete declaration: the capability flag is set for you
 and every other value takes its default.
+
+**`predictor`** declares, independently of `newton_config.residual_path`, how the region's own
+`x_0` seed is obtained:
+
+| Value | Meaning |
+|---|---|
+| `AdvanceOnce` (default) | Advance every checkpointed member once before the solve begins, and seed from what that advance delivered. |
+| `PreviousWindowValue` | Seed from the interface value the previous period left behind; no member is advanced before the solve. |
+| `Extrapolate` | Seed by a degree-`predictor_extrapolation_order` polynomial fit through the region's own past converged period values. |
+
+An unknown name is `E-YAML-PARSE`. `PreviousWindowValue`/`Extrapolate` is implemented only for an
+ordinary (non-window) region with `acceleration: {kind: Newton}`; anything else is refused at run
+time with `E-ITER-PREDICTOR-UNSUPPORTED`. [](convergence.md) has the full account.
 
 (window-scope)=
 **`window_scope`: a coupling window.** Components whose steps do not divide one another are

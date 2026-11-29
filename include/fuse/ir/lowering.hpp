@@ -502,16 +502,22 @@ struct MeasureTarget {
 /// true -- everything verify_newton_capability_
 /// support() checks. Both default to `false` (no Newton solver selected
 /// for this region).
-/// `acceleration_kind`/`predictor`/`residual_path` (defaults: `AccelKind::
-/// None`, `IterationPredictor::AdvanceOnce`, `NewtonResidualPath::Advance`
-/// -- every pre-existing call site's own implicit state) additionally
-/// gate and derive two things specific to the predictor declaration
-/// (`IterationRegionDecl::predictor`, fuse/model/coupling_graph.hpp):
-/// `E-ITER-PREDICTOR-UNSUPPORTED` when `predictor != AdvanceOnce` and
-/// `acceleration_kind != AccelKind::Newton` (implemented only for an
-/// ordinary Newton-accelerated region today), and the `rollback_required`
-/// argument `verify_rollback_support()` reads -- `false` only for
-/// `residual_path == Direct` with a non-`AdvanceOnce` predictor.
+/// `acceleration_kind`/`predictor`/`residual_path`/`window_scoped`
+/// (defaults: `AccelKind::None`, `IterationPredictor::AdvanceOnce`,
+/// `NewtonResidualPath::Advance`, `false` -- every pre-existing call
+/// site's own implicit state) additionally gate and derive two things
+/// specific to the predictor declaration (`IterationRegionDecl::
+/// predictor`, fuse/model/coupling_graph.hpp): `E-ITER-PREDICTOR-
+/// UNSUPPORTED` when `predictor != AdvanceOnce` and EITHER
+/// `acceleration_kind != AccelKind::Newton` OR `window_scoped` is true
+/// (implemented only for an ordinary, non-window, Newton-accelerated
+/// region today -- a window-scoped region keeps its own, separate
+/// predictor, `CouplingWindowScope`'s own lagged-import/extrapolation
+/// machinery, untouched by this field, so a non-default value there
+/// would otherwise be silently ignored rather than refused), and the
+/// `rollback_required` argument `verify_rollback_support()` reads --
+/// `false` only for `residual_path == Direct` with a non-`AdvanceOnce`
+/// predictor.
 [[nodiscard]] Diagnostics verify_iteration_region(
     const CouplingGraph& g, const OperatorDAG& dag,
     const OperatorDAG::IterationRegion& region,
@@ -520,7 +526,8 @@ struct MeasureTarget {
     bool requires_linearization_capability = false,
     AccelKind acceleration_kind = AccelKind::None,
     IterationPredictor predictor = IterationPredictor::AdvanceOnce,
-    NewtonResidualPath residual_path = NewtonResidualPath::Advance);
+    NewtonResidualPath residual_path = NewtonResidualPath::Advance,
+    bool window_scoped = false);
 
 /// Defined across src/ir/rules_channel.cpp and src/ir/rules_derived.cpp.
 void register_builtin_rules(LoweringRegistry& reg);

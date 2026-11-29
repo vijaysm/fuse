@@ -1854,29 +1854,54 @@ also agrees to the bit
 (`NewtonDirect.FullNewtonTrajectoryIsIdenticalBetweenAdvanceAndDirect`),
 as does the persisted state (`q`/`u`) the committing sweep leaves behind.
 
-**The rollback question, measured rather than assumed.** Could a member WITHOUT rollback
-run Newton on `Direct`
+**The rollback question, measured rather than assumed -- now predictor-
+conditional.** Could a member WITHOUT rollback run Newton on `Direct`
 specifically, since `Direct` itself never calls `save_state()`/
-`restore_state()` on anything. MEASURED: no -- `verify_rollback_support()`
-(`src/runtime/checkpoint_support.cpp`) unconditionally refuses `E-ITER-
-NOROLLBACK` for EVERY checkpointed member of ANY iteration region, at the
-single call site inside `resolve_regions()`, BEFORE any Newton-specific
-code (Advance's own setup, `Direct`'s own `build_newton_direct_members()`)
-is ever reached -- because `step_period()`'s own generic first tick
-(§4's own top comment: "By the time control reaches the region the
-participants have already advanced once") needs that SAME rollback to
-undo itself regardless of which residual path the region's own Newton
-solve will use. A synthetic component with `kCapabilityResidual` set and
-`capabilities()`'s own rollback bit CLEARED fires `E-ITER-NOROLLBACK` for
-BOTH `residual_path: Direct` AND `residual_path: Advance`, identically
-(`NewtonDirect.AMemberWithoutRollbackRefusesNewtonOnDirect`,
-`...TheSameRefusalFiresForAdvanceTooProvingItIsPathIndependent`) --
-proving this is `verify_rollback_support()`'s own pre-existing,
-path-independent rule, not a limitation `Direct` introduces, and NOT a
-benefit `Direct` grants either. Lifting this restriction, if ever wanted,
-is a change to the generic first-tick's own rollback requirement, not to
-`NewtonResidualPath`; it is recorded as an
-open question (§12.5).
+`restore_state()` on anything. With the DEFAULT predictor
+(`fuse::IterationPredictor::AdvanceOnce`, branch `predictor-declaration`):
+no -- `verify_rollback_support()` (`src/runtime/checkpoint_support.cpp`)
+still refuses `E-ITER-NOROLLBACK` for EVERY checkpointed member of a region
+whose predictor is `AdvanceOnce`, at the single call site inside
+`resolve_regions()`, BEFORE any Newton-specific code (Advance's own
+setup, `Direct`'s own `build_newton_direct_members()`) is ever reached --
+because `step_period()`'s own generic first tick (§4's own top comment:
+"By the time control reaches the region the participants have already
+advanced once") needs that SAME rollback to undo itself regardless of
+which residual path the region's own Newton solve will use, when nothing
+has told the generic tick to skip that member. A synthetic component with
+`kCapabilityResidual` set and `capabilities()`'s own rollback bit CLEARED
+fires `E-ITER-NOROLLBACK` for BOTH `residual_path: Direct` AND
+`residual_path: Advance` at this predictor, identically
+(`NewtonDirect.AMemberWithoutRollbackRefusesNewtonOnDirectWithTheAdvanceOncePredictor`,
+`...TheSameRefusalFiresForAdvanceTooWithTheAdvanceOncePredictor`) --
+proving this remains `verify_rollback_support()`'s own path-independent
+rule AT THAT PREDICTOR, not a limitation `Direct` introduces on its own,
+and not a benefit `Direct` grants on its own either.
+
+With `IterationPredictor::PreviousWindowValue` or `::Extrapolate` instead,
+paired with `residual_path: Direct`: yes -- the SAME synthetic no-rollback
+component is admitted
+(`NewtonDirect.ARollbackFreeMemberIsAdmittedOnDirectWithThePreviousWindowValuePredictor`),
+and converges to the identical solution a rollback-capable member reaches
+on Direct with the default predictor
+(`NewtonDirect.ARollbackFreeMemberOnDirectConvergesToTheSameSolutionAsTheRollbackCapableRun`,
+tolerance `1e-6`, the fixture's own convergence criterion). `Advance`
+paired with either non-default predictor still refuses
+(`Checkpoint.AdvanceWithAPredictorOtherThanAdvanceOnceStillNeedsRollback`):
+Advance's own sweep re-advances every checkpointed member on every call
+regardless of what seeded the first one, so rollback is required there
+unconditionally. What changed is not `verify_rollback_support()`'s own
+rule but what feeds it: `step_period()`'s generic first tick now skips a
+non-`AdvanceOnce` region's own members entirely (`Runner::Impl::
+skip_generic_tick`), so there is nothing left for rollback to undo. This
+answers §12.5's own former open question ("the rollback restriction's own
+scope") -- see that section's own update for the full account, including
+the `E-ITER-PREDICTOR-UNSUPPORTED` scope limit (ordinary Newton-
+accelerated regions only) and the new `E-NEWTON-DIRECT-MUTATION` check
+(`evaluate_region_residual_direct()`, src/runtime/fixed_point_
+residual.cpp) that verifies `evaluate_residual()` leaves the member's
+Provides storage untouched -- the mutation-level safety net that replaces
+rollback verification exactly where this change makes it unnecessary.
 
 **Cost, measured.** One `F` evaluation, Advance vs Direct, median of 11
 repetitions after a warm-up call, `n = 8` (dn_heat's own affine map):
@@ -2003,13 +2028,39 @@ contribution. A real cross-rank `R.newton_reducer` (Sec. 9.10) is what
 `MeasureWeighted` needs to keep computing `D`
 correctly over a genuinely multi-participant region; this is open.
 
-**The rollback restriction's own scope.** §12.3's own measured finding
-(`E-ITER-NOROLLBACK` fires identically for Advance and Direct) is a
-property of `step_period()`'s own generic first tick, not of either
-residual path -- lifting it, if ever wanted, means teaching that generic
-tick itself to skip the rollback bracket for a region whose OWN residual
-path never needs to undo it (`Direct` specifically), which is a change to
-shared scheduling code, and is recorded here rather than attempted.
+**The rollback restriction's own scope -- RESOLVED.** §12.3's own measured
+finding (`E-ITER-NOROLLBACK` fires identically for Advance and Direct) is
+a property of `step_period()`'s own generic first tick, not of either
+residual path -- lifting it means teaching that generic tick itself to
+skip the rollback bracket for a region whose OWN residual path never
+needs to undo it (`Direct` specifically). This is no longer merely
+recorded: `fuse::IterationPredictor` (fuse/model/iteration.hpp) declares,
+independently of `residual_path`, how a region's own `x_0` seed is
+obtained -- `AdvanceOnce` (the default, unchanged) or `PreviousWindowValue`/
+`Extrapolate`, either of which tells `step_period()` to skip the generic
+first tick for that region's own members entirely (`Runner::Impl::
+skip_generic_tick`, src/runtime/runner_impl.hpp) rather than advance and
+later undo it. `verify_iteration_region()` (src/runtime/checkpoint_
+support.cpp) derives the rollback requirement from the PAIR: Advance
+always needs it (its own sweep re-advances every call regardless of
+predictor); Direct needs it only when the predictor is `AdvanceOnce` --
+paired with `PreviousWindowValue`/`Extrapolate`, nothing ever advances a
+member except the one committing evaluation at the converged iterate,
+once per period, so `E-ITER-NOROLLBACK` is not raised. The owner's own
+position motivating this (branch `predictor-declaration`): the nonlinear
+method must not impose how temporal coupling is done, so the predictor is
+declared on `IterationRegionDecl` itself, not on `NewtonResidualPath` or
+`NewtonConfig`. Scope: implemented only for an ordinary (non-window)
+Newton-accelerated region -- a Picard (or other-accelerator) sweep always
+re-advances every checkpointed member every sweep regardless of what
+seeded the first one, so a region whose `acceleration.kind !=
+AccelKind::Newton` declaring anything but `AdvanceOnce` is refused at
+setup with `E-ITER-PREDICTOR-UNSUPPORTED`; a window-scoped region keeps
+its own, separate predictor (`CouplingWindowScope`'s lagged-import/
+extrapolation machinery) untouched. See §12.3's own update for the
+Direct-specific half of this (the mutation check that replaces rollback
+verification when it is not required) and docs/user/convergence.md for
+the user-facing account.
 
 ## 13. Two Newton regions, two substrates, in one graph
 
