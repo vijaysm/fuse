@@ -172,20 +172,31 @@ at the source instead:
   recorded trajectory -- rather than either silently dropping data or
   crashing.
 
-Both configurations are checked for order-2 convergence by
-`TwoFixedMembersBothStraddlingConvergesAtOrderTwo` and
-`AFixedStepLongerThanTheWindowSkipsWindowsAndConvergesAtOrderTwo`
-(`test/runtime/window_coupler_test.cpp`), using the same `d = 35*m` /
-`n_windows` scaling as `AWindowNeitherStepDividesConvergesAtOrderTwo` to
-keep total simulated time and straddle phase fixed across refinement --
-PENDING an actual build/test run (not yet executed as of this writing;
-update this paragraph with the measured orders once ctest has run). The
-Runner (`src/runtime/iteration.cpp`) mirrors only the LONGSTEP relaxation
-today, not the two-simultaneous-straddlers one: it still refuses a second
-Fixed member whose step does not divide the window
-(`E-RT-WINDOW-STRADDLE`, `iteration.cpp`'s own setup-time check) -- an
-intentional, documented divergence from `WindowCoupler`, not an oversight,
-until `resolve_pending_window_straddles()` (`iteration.cpp`) gets the
+Both configurations use the same `d = 35*m` / `n_windows` scaling as
+`AWindowNeitherStepDividesConvergesAtOrderTwo` to keep total simulated time
+and straddle phase fixed across refinement.
+`AFixedStepLongerThanTheWindowSkipsWindowsAndConvergesAtOrderTwo` (the
+single-straddler, long-Fixed-step case) is MEASURED at order 2 on
+perlmutter and passes. `TwoFixedMembersBothStraddlingConvergesAtOrderTwo`
+(both members straddling simultaneously for 2+ consecutive windows) is
+measured to NOT converge at order 2 -- the fix no longer throws or crashes
+on this case (`TwoFixedMembersBothStraddlingRunsWithoutThrowing` passes),
+but `pad_provider_trajectories()`'s anchor sample at the earliest pending
+member's `straddle_window_start` is a polynomial extrapolation
+(`extrapolate_boundary_value`) when no exact `history` entry falls there,
+and that extrapolation's own error does not shrink with refinement the way
+the rest of the scheme's does -- it can dominate once `h` is small enough,
+which is exactly what the measured errors show (order oscillating well
+below 2, sometimes near 0). This is a genuine, understood, but unresolved
+accuracy limitation of the current fix for this specific doubly-compounded
+scenario, left open rather than silently hidden; the crash this issue
+reported is fixed either way. The Runner (`src/runtime/iteration.cpp`)
+mirrors only the LONGSTEP relaxation today, not the two-simultaneous-
+straddlers one: it still refuses a second Fixed member whose step does not
+divide the window (`E-RT-WINDOW-STRADDLE`, `iteration.cpp`'s own
+setup-time check) -- an intentional, documented divergence from
+`WindowCoupler`, not an oversight, until
+`resolve_pending_window_straddles()` (`iteration.cpp`) gets the
 equivalent padded-snapshot fix.
 
 ## The window-to-window seed

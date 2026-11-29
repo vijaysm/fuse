@@ -299,13 +299,21 @@ default `--driver window`) use the direct driver.
 
 - `WindowCoupler` accepts any number of simultaneously straddling Fixed members, and a Fixed step
   longer than the window (GitHub issue #10): `resolve_pending_straddles()` pads every member's own
-  committed trajectory back to the window's start before any member's replay reads it, so two
-  straddlers replaying in the same call see a consistent snapshot regardless of order; a window a
-  long-step member skips entirely reports its carried-forward value explicitly rather than hitting
-  a gap in the bookkeeping. Both are checked for order-2 convergence by
-  `test/runtime/window_coupler_test.cpp`'s `TwoFixedMembersBothStraddlingConvergesAtOrderTwo` and
-  `AFixedStepLongerThanTheWindowSkipsWindowsAndConvergesAtOrderTwo` -- pending an actual test run;
-  update this paragraph with the measured orders once ctest has executed them.
+  committed trajectory back to the EARLIEST pending member's own `straddle_window_start` (not just
+  the current window's start -- a member that has itself been straddling for 2+ consecutive windows
+  needs data from further back than that) before any member's replay reads it, so straddlers
+  replaying in the same call see a consistent snapshot regardless of order; a window a long-step
+  member skips entirely reports its carried-forward value explicitly rather than hitting a gap in
+  the bookkeeping. MEASURED on perlmutter: the long-Fixed-step case
+  (`AFixedStepLongerThanTheWindowSkipsWindowsAndConvergesAtOrderTwo`) converges at order 2 and no
+  longer crashes. The two-simultaneous-straddlers case no longer crashes either
+  (`TwoFixedMembersBothStraddlingRunsWithoutThrowing` passes), but does NOT reliably converge at
+  order 2 when both members have been straddling for 2+ consecutive windows
+  (`TwoFixedMembersBothStraddlingConvergesAtOrderTwo`): the padding anchor is then a polynomial
+  extrapolation rather than an exact committed value, and that extrapolation's own error does not
+  shrink with refinement the way the scheme's other error sources do. This is a known, open accuracy
+  limitation for that specific doubly-compounded scenario -- the originally reported crash is fixed
+  either way.
 - The Runner path still refuses a second simultaneously straddling Fixed member with
   `E-RT-WINDOW-STRADDLE` -- a documented divergence from `WindowCoupler`, not yet ported to the
   Runner's own replay (`resolve_pending_window_straddles()`, `iteration.cpp`). A Fixed step longer

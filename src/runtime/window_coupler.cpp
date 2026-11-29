@@ -2,7 +2,6 @@
 
 #include <algorithm>
 #include <cmath>
-
 #include "fuse/num/space_kernels.hpp"
 #include "fuse/num/temporal_basis.hpp"
 
@@ -458,7 +457,6 @@ WindowCoupler::pad_provider_trajectories(Rational t0) const {
       earliest = s.straddle_window_start;
     }
   }
-
   std::vector<std::vector<std::unique_ptr<Waveform>>> out(members_.size());
   for (std::size_t p = 0; p < members_.size(); ++p) {
     const MemberState& pst = state_[p];
@@ -466,24 +464,42 @@ WindowCoupler::pad_provider_trajectories(Rational t0) const {
     for (std::size_t e = 0; e < members_[p].length; ++e) {
       const Waveform& src = *pst.last_window_waveform[e];
       const Rational lo = std::min(src.window_begin(), earliest);
-      // Every one of `history[e]`'s own entries in `[lo, window_begin())`
-      // is an EXACT committed window-end value (`sweep_window()`'s commit
-      // loop pushes one every window, straddling or not) -- not an
-      // approximation invented here. Pushed in ascending time order onto a
-      // Linear-basis waveform, consecutive history points are read as a
-      // piecewise-linear bridge across the gap the provider's own
-      // trajectory does not cover; `build_delivered_member()`'s own single-
-      // point version of this (its `start_clock[i] > T0` branch) is the
-      // special case where exactly one such point exists.
+      const bool needs_pad = lo < src.window_begin();
       std::size_t n_history_pad = 0;
       for (const auto& [t, v] : pst.history[e]) {
-        if (t >= lo && t < src.window_begin()) ++n_history_pad;
+        if (t > lo && t < src.window_begin()) ++n_history_pad;
       }
       auto wf = std::make_unique<Waveform>(
-          1, src.capacity() + n_history_pad, src.basis(), src.degree());
+          1, src.capacity() + n_history_pad + (needs_pad ? 1 : 0), src.basis(),
+          src.degree());
       wf->reset(lo, src.window_end());
+      // `Waveform::integrate`'s actual notion of "inside the support" is the
+      // range the PUSHED samples cover, not the bound `reset()` just
+      // declared (measured directly: `reset(lo, ...)` alone left a query
+      // starting at `lo` still refused when the first real push stayed at
+      // `window_begin()` -- the single-level padding's exact bug). A real
+      // anchor sample AT `lo` is therefore required whenever padding is
+      // needed at all, not merely a declared bound; `history[e]` need not
+      // have an exact entry there, so this one point IS an extrapolation
+      // (the same `extrapolate_boundary_value` predictor
+      // `resolve_pending_straddles()`'s own tail chunks already use for an
+      // identical gap), not a committed value like the ones below.
+      if (needs_pad && !pst.history[e].empty()) {
+        double v_lo = extrapolate_boundary_value(pst.history[e], lo, order_for(p));
+        (void)wf->push(lo, &v_lo);
+      }
+      // Every one of `history[e]`'s own entries STRICTLY BETWEEN `lo` and
+      // `window_begin()` is an EXACT committed window-end value
+      // (`sweep_window()`'s commit loop pushes one every window, straddling
+      // or not), so each is its own anchor rather than being left to the
+      // single extrapolated point above to cover the whole gap alone.
+      // Pushed in ascending time order onto a Linear-basis waveform,
+      // consecutive points are read as a piecewise-linear bridge;
+      // `build_delivered_member()`'s own single-point version of this
+      // bridge (its `start_clock[i] > T0` branch) is the special case
+      // where no such intermediate point exists.
       for (const auto& [t, v] : pst.history[e]) {
-        if (t < lo || t >= src.window_begin()) continue;
+        if (t <= lo || t >= src.window_begin()) continue;
         double vv = v;
         (void)wf->push(t, &vv);
       }
