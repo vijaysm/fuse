@@ -67,6 +67,18 @@ fuse_add_gtest(physics diffusion_reaction_participant_emulated_ranks SRC_DIR . N
 fuse_add_gtest(physics gray_scott_operator_split SRC_DIR . NO_LAYER_LIB LIBS fuse::physics_kit)
 fuse_add_gtest(physics provider_abi_participant SRC_DIR . NO_LAYER_LIB LIBS fuse::physics_kit fuse::runtime)
 
+# The REAL multi-rank row for DiffusionReactionParticipant::evaluate_residual
+# and save_state()/restore_state() -- the SAME shared body (diffusion_
+# reaction_participant_shared_body.hpp) diffusion_reaction_participant_
+# emulated_ranks_test.cpp runs on emulated ranks, now under an ACTUAL
+# communicator. Same gating convention as physics_mesh_mpi_test.cpp above;
+# never run in this environment.
+fuse_tests_gated_by(FUSE_ENABLE_MPI diffusion_reaction_participant_mpi_test.cpp)
+if(FUSE_ENABLE_MPI)
+  fuse_add_mpi_test(parallel diffusion_reaction_participant_mpi SRC_DIR . RANKS 2 3
+                    LIBS fuse::physics_kit fuse::runtime fuse::field)
+endif()
+
 # The collective mesh contract over a real communicator: owned
 # counts sum to the global total and a ghost vertex's global id agrees with its
 # owner's; refusals through fuse::agree_outcome. Registered HERE, where
