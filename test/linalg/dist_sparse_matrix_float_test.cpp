@@ -222,4 +222,81 @@ TEST(DistSparseMatrixFloat, ApplyMatchesTheClosedFormReferenceAcrossPartitions) 
   }
 }
 
+// ---------------------------------------------------------------------
+// BasicJacobiPreconditioner<float>/BasicSsorPreconditioner<float> refusals,
+// built from a BasicDistSparseMatrix<float> directly (the X4 "a matrix
+// matching T" design, preconditioner.hpp's own top comment) -- paired with
+// test/linalg/preconditioner_test.cpp's own SsorRefusals.* rows at
+// T = double, so the SAME refusal is proved at both element types the
+// closed list (VectorAlgebraElement) admits this pass, not only the one
+// every pre-existing test already names.
+// ---------------------------------------------------------------------
+
+namespace {
+
+/// A single-rank, local 3x3 matrix -- the refusal checks below need no
+/// distribution at all, only `BasicDistSparseMatrix<float>`'s own CSR
+/// construction.
+fuse::linalg::BasicDistSparseMatrix<float> small_float_matrix(const std::vector<Triplet>& t) {
+  auto reducer = fuse::linalg::make_serial_reducer();
+  RowOwnership rows;
+  rows.row_lo = {0};
+  auto built = fuse::linalg::BasicDistSparseMatrix<float>::from_triplets(0, 3, 3, t, reducer, rows);
+  return std::move(built.value());
+}
+
+}  // namespace
+
+TEST(DistSparseMatrixFloat, SsorRefusesOmegaAtOrBeyondTheConvergenceBound) {
+  // tridiag(-1, 2, -1): the SAME SPD test matrix
+  // test/linalg/preconditioner_test.cpp's own SsorRefusals.OmegaOutOfRangeIsRefused
+  // uses, here built directly as a BasicDistSparseMatrix<float>.
+  const std::vector<Triplet> t = {{0, 0, 2.0}, {0, 1, -1.0}, {1, 0, -1.0}, {1, 1, 2.0},
+                                  {1, 2, -1.0}, {2, 1, -1.0}, {2, 2, 2.0}};
+  auto a = small_float_matrix(t);
+  // The open interval's own boundary, exactly: omega = 2.0 is NOT in
+  // (0, 2) and must be refused -- the one value a widened upper bound
+  // (omega < 3.0, say) would wrongly admit. Checked in isolation, not
+  // only as one row of a sweep, so a mutation widening this bound cannot
+  // survive by this row alone being absorbed into a loop's aggregate
+  // outcome.
+  {
+    auto prec = fuse::linalg::BasicSsorPreconditioner<float>::from_matrix(a, 2.0);
+    ASSERT_FALSE(prec.ok()) << "omega = 2.0 must be refused (SOR convergence needs the OPEN "
+                              "interval (0, 2))";
+    EXPECT_EQ(prec.error().code, "E-LINALG-SSOR-OMEGA-RANGE");
+  }
+  // A value a widened-to-3.0 upper bound would ALSO wrongly admit.
+  {
+    auto prec = fuse::linalg::BasicSsorPreconditioner<float>::from_matrix(a, 2.5);
+    ASSERT_FALSE(prec.ok()) << "omega = 2.5 must be refused";
+    EXPECT_EQ(prec.error().code, "E-LINALG-SSOR-OMEGA-RANGE");
+  }
+  // The interior stays legal -- the refusal is the (0, 2) bound, not a
+  // blanket rejection.
+  {
+    auto prec = fuse::linalg::BasicSsorPreconditioner<float>::from_matrix(a, 1.0);
+    EXPECT_TRUE(prec.ok()) << (prec.ok() ? "" : prec.error().message);
+  }
+}
+
+TEST(DistSparseMatrixFloat, SsorRefusesAZeroDiagonalEntry) {
+  // Row 1 has no diagonal triplet at all -- a structurally absent entry,
+  // the same fixture test/linalg/preconditioner_test.cpp's own
+  // SsorRefusals.ZeroDiagonalEntryIsRefused uses.
+  const std::vector<Triplet> t = {{0, 0, 2.0}, {0, 1, -1.0}, {1, 0, -1.0}, {1, 2, -1.0}, {2, 1, -1.0}, {2, 2, 2.0}};
+  auto a = small_float_matrix(t);
+  auto prec = fuse::linalg::BasicSsorPreconditioner<float>::from_matrix(a);
+  ASSERT_FALSE(prec.ok()) << "a structurally absent diagonal entry must be refused";
+  EXPECT_EQ(prec.error().code, "E-LINALG-ZERO-DIAGONAL");
+}
+
+TEST(DistSparseMatrixFloat, JacobiRefusesAZeroDiagonalEntry) {
+  const std::vector<Triplet> t = {{0, 0, 2.0}, {0, 1, -1.0}, {1, 0, -1.0}, {1, 2, -1.0}, {2, 1, -1.0}, {2, 2, 2.0}};
+  auto a = small_float_matrix(t);
+  auto prec = fuse::linalg::BasicJacobiPreconditioner<float>::from_matrix(a);
+  ASSERT_FALSE(prec.ok()) << "a structurally absent diagonal entry must be refused";
+  EXPECT_EQ(prec.error().code, "E-LINALG-ZERO-DIAGONAL");
+}
+
 }  // namespace
