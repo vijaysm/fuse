@@ -833,17 +833,28 @@ if(FUSE_LINALG_BACKEND_IS_EIGEN)
                        -P ${CMAKE_SOURCE_DIR}/tools/compare-runs.cmake)
       set_tests_properties(example.fsi_channel.omp_identical PROPERTIES LABELS "example;omp")
     endif()
-    # FUSE_ENABLE_CUSPARSE=ON: these two rows are DISABLED (ctest reports them
-    # as "Not Run (Disabled)", not hidden). Measured: the example's IQN-ILS coupling is marginally stable
-    # at the step nearest the beam's first natural period (step 7 of the
-    # default run). With Eigen it passes that step in 46 sweeps, twice its
-    # usual count; with the cusolverRf backend -- whose solutions agree with
-    # Eigen's to <= 1.1e-12 on every one of the 730 solves before the
-    # divergence, and are closer to a long-double reference than Eigen's own
-    # -- the same step diverges to 2e80. The flag-off build itself diverges
-    # with --accel none and --accel aitken at the same periods the flag-on
-    # build does. The fsi_* verification rows (test/verification) still run
-    # under the flag and pass.
+    # GitHub issue #12 (root cause partially identified, NOT fixed):
+    # FUSE_ENABLE_CUSPARSE=ON DISABLES these rows (ctest reports them as
+    # "Not Run (Disabled)", not hidden). The step nearest the beam's first
+    # natural period needs 41-46 sweeps with Eigen (twice the usual count)
+    # and, per the issue's own report, diverges outright with the
+    # cusolverRf backend, whose solutions agreed with Eigen's to <= 1.1e-12
+    # on every solve before the divergence and were closer to a long-double
+    # reference than Eigen's own -- a near-singular secant system
+    # amplifying noise, not a backend accuracy difference. The obvious
+    # candidate fix (the IQN-ILS accelerator's own column filter,
+    # accel_config() above, which this example sets to FilterKind::None,
+    # overriding the library's own FilterKind::QR2 default) was tried and
+    # measured WRONG: restoring QR2, or QR1, at every threshold tried from
+    # 1e-2 to 1e-8, makes the coupling diverge to non-finite values on
+    # EVERY window on the Eigen path, not just the resonance one -- see
+    # test/verification/fsi_coupled_test.cpp's FsiChannel.* tests and
+    # docs/user/fsi-channel.md. The shipped filter=None configuration is
+    # kept. The cusolverRf path needs the reference GPU this repository was
+    # built without access to, so neither the divergence it reports nor any
+    # fix for it could be verified here; the DISABLED guard stays until
+    # someone with that GPU investigates -- an open item, not a fix in
+    # progress.
     if(FUSE_ENABLE_CUSPARSE)
       set_tests_properties(example.fsi_channel PROPERTIES DISABLED TRUE)
       set_tests_properties(example.fsi_channel.off_grid_dt PROPERTIES DISABLED TRUE)
