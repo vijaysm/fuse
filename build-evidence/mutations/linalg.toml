@@ -40,10 +40,10 @@ area = "linalg"
 describes = "DistSparseMatrix::apply's off-diagonal (ghost-column) CSR product loop is given an upper bound equal to its own lower bound, so it runs zero iterations and every off-process contribution to y = A x is silently dropped -- the 'off-diagonal product dropped' mutation row. A one-partition matrix has an empty off-diagonal block already, so only a genuinely two-partition case can kill this; both DistSparseMatrixApply two-partition cases do, at tier 0, with no MPI."
 file = "src/linalg/dist_sparse_matrix.cpp"
 old = """    for (std::size_t k = off_row_ptr_[i]; k < off_row_ptr_[i + 1]; ++k) {
-      acc += off_val_[k] * xd[local_rows_ + off_col_idx_[k]];
+      acc += static_cast<double>(off_val_[k]) * static_cast<double>(xd[local_rows_ + off_col_idx_[k]]);
     }"""
 new = """    for (std::size_t k = off_row_ptr_[i]; k < off_row_ptr_[i]; ++k) {
-      acc += off_val_[k] * xd[local_rows_ + off_col_idx_[k]];
+      acc += static_cast<double>(off_val_[k]) * static_cast<double>(xd[local_rows_ + off_col_idx_[k]]);
     }"""
 target = "fuse_linalg_dist_sparse_matrix_test"
 test = "linalg.dist_sparse_matrix"

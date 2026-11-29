@@ -1,0 +1,25 @@
+[[mutation]]
+id = "dist-sparse-matrix-apply-off-diagonal-ghost-offset-dropped"
+area = "linalg"
+describes = "BasicDistSparseMatrix<T>::apply()'s off-diagonal CSR product reads xd[off_col_idx_[k]] instead of xd[local_rows_ + off_col_idx_[k]] -- dropping the offset that selects the GHOST region of x rather than its owned block (dist_vector.hpp's own 'owned block first, then ghost' layout). On a single rank (no off-process block at all, off_row_ptr_ is all zeros) this mutation is a no-op; it is killed only by a genuinely distributed, non-diagonal operator with off-process columns, which is exactly what test/linalg/dist_sparse_matrix_float_test.cpp's own 2/3 emulated-rank rows (the periodic Laplacian, not a diagonal matrix-free stand-in) exercise and what the X3-era review of this track required pairing with every float row."
+file = "src/linalg/dist_sparse_matrix.cpp"
+old = '''      acc += static_cast<double>(off_val_[k]) * static_cast<double>(xd[local_rows_ + off_col_idx_[k]]);'''
+new = '''      acc += static_cast<double>(off_val_[k]) * static_cast<double>(xd[off_col_idx_[k]]);'''
+target = "fuse_linalg_dist_sparse_matrix_float_test"
+test = "linalg.dist_sparse_matrix_float"
+
+[[mutation]]
+id = "dist-sparse-matrix-apply-accumulate-kept-in-element-type"
+area = "linalg"
+describes = "BasicDistSparseMatrix<T>::apply()'s row accumulator is declared T acc instead of double acc -- the same 'kept in T instead of double' mutation gmres.hpp's own Hessenberg mutation (linalg-krylov-float.toml) names for the dense part of a Krylov solve, applied here to the matrix-vector product's own widen-before-arithmetic rule (dist_sparse_matrix.hpp's own top comment). For T = double this mutation is a no-op (same type either way); for T = float it loses the widen-to-double step for every product before it is summed, degrading the SsorPreconditioner-/JacobiPreconditioner-preconditioned PCG rows in test/linalg/dist_sparse_matrix_float_test.cpp over the many repeated apply() calls an iterative solve makes, enough to be visible in the recomputed residual bound those rows check."
+file = "src/linalg/dist_sparse_matrix.cpp"
+old = '''    double acc = 0.0;
+    for (std::size_t k = diag_row_ptr_[i]; k < diag_row_ptr_[i + 1]; ++k) {
+      acc += static_cast<double>(diag_val_[k]) * static_cast<double>(xd[diag_col_idx_[k]]);
+    }'''
+new = '''    T acc = T{};
+    for (std::size_t k = diag_row_ptr_[i]; k < diag_row_ptr_[i + 1]; ++k) {
+      acc += diag_val_[k] * xd[diag_col_idx_[k]];
+    }'''
+target = "fuse_linalg_dist_sparse_matrix_float_test"
+test = "linalg.dist_sparse_matrix_float"
