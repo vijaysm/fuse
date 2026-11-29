@@ -513,6 +513,12 @@ fuse_add_gtest(num continuous_extension)
 # Clang toolchain need no separate -lpthread for <thread>.
 fuse_add_gtest(num line_search)
 fuse_add_gtest(num newton_krylov LIBS fuse::linalg)
+# fuse::num::solve<T> at T = float (the X5 stage of the S8 linalg track):
+# a diagonal quadratic system, the block-Jacobi preconditioner applied
+# directly, and the default_newton_atol/rtol/stol<T>() derivations
+# (including why rtol/stol use sqrt(u_T), not the same linear rescaling
+# default_newton_atol<T>()/krylov_defaults.hpp's rel_tol use).
+fuse_add_gtest(num newton_krylov_float LIBS fuse::linalg THROWS)
 fuse_add_gtest(num newton_attainable_accuracy LIBS fuse::linalg)
 # Dense Anderson
 # Type-II reference, checked against QuasiNewtonAccel's own IQN_ILS
