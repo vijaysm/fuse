@@ -147,15 +147,28 @@ MOAB-backed meshes stay host-resident; their weights are built on the host and m
   Tests: `MlsWeightsDevice.DeviceMatchesHostStructureAndValuesWithinTolerance` (1e-12 relative,
   identical CSR structure), `MlsRefusalsDevice.AllCoincidentNeighboursIsRankDeficientUnderDeviceToo`,
   and a `backend.mls_weights.device` ctest twin.
-- **Supermesh.** `build_supermesh_weights` (`src/backend/supermesh.cpp`) dispatches its
-  O(target-simplex x source-simplex) broad phase to `fuse::device::candidate_pairs`
-  (`include/fuse/backend/supermesh_candidates_device.hpp`) when the resolved space is Device and the
-  pair is 2D or 3D. 1D stays on the brute force unconditionally: `candidate_pairs`' box test has no
-  analogue of the 1D path's caller-chosen single-axis test, so using it there would silently filter
-  on the wrong axis whenever that axis is not axis 0. For dim >= 2 the box test is identical to the
-  brute force's, so the candidate set and the accumulation order into the triplet map match exactly
+- **Supermesh.** `build_supermesh_weights` (`src/backend/supermesh.cpp`) no longer takes an
+  O(target-simplex x source-simplex) broad phase on either execution space when the pair is 2D or
+  3D. Device dispatches to `fuse::device::candidate_pairs`
+  (`include/fuse/backend/supermesh_candidates_device.hpp`, itself still an O(n_t x n_s) box test,
+  parallelised rather than spatially indexed). Host dispatches to
+  `host_indexed_candidate_pairs` (same file), which builds a `fuse::search::BoxIndex` (ArborX BVH)
+  over the source simplices' boxes and queries it once with the target simplices' boxes
+  (`BoxIndex::query_boxes`, `include/fuse/search/box_index.hpp`) -- an O(n_s log n_s + n_t log n_s +
+  hits) broad phase instead of the nested loop, unlocking a 3D order-of-accuracy study that was
+  previously hours of clip calls
+  (`Supermesh.ThreeDimensionalObservedOrderOnANonMatchingPairIsAtLeastOne`,
+  test/backend/supermesh_test.cpp). `FUSE_SUPERMESH_HOST_BRUTE_FORCE` forces the old nested loop on
+  Host, kept as the reference a spatial index must reproduce exactly
+  (`Supermesh.HostIndexedCandidatesMatchBruteForceIn2DAnd3D`). 1D stays on the brute force
+  unconditionally on both execution spaces: neither `candidate_pairs`' nor `BoxIndex::query_boxes`'
+  box test has an analogue of the 1D path's caller-chosen single-axis test, so using either there
+  would silently filter on the wrong axis whenever that axis is not axis 0. For dim >= 2 every
+  broad phase applies the IDENTICAL per-axis box test the nested loop does, so the candidate set
+  and the accumulation order into the triplet map match exactly regardless of which one ran
   (`SupermeshDevice.ThreeDimensionalDeviceBroadPhaseMatchesHostExactly`,
-  `SupermeshDevice.OneDimensionalStaysOnHostBroadPhaseUnderDeviceToo`). The clip itself (`intersect`,
+  `SupermeshDevice.OneDimensionalStaysOnHostBroadPhaseUnderDeviceToo`,
+  `Supermesh.HostIndexedCandidatesMatchBruteForceIn2DAnd3D`). The clip itself (`intersect`,
   r3d/r2d) stays host-only. The call path (`r3d_init_tet`/`r3d_clip`/`r3d_reduce`,
   `r2d_init_poly`/`r2d_clip`/`r2d_reduce`) has no recursion, no heap allocation and only fixed-size
   stack buffers, so it is algorithmically device-portable, but three build-system obstacles block it:

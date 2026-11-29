@@ -76,6 +76,24 @@ inline std::vector<std::size_t> brute_force_contains(const std::vector<Box>& box
   return hits;
 }
 
+/// `box_index_test.cpp`'s reference for `BoxIndex::query_boxes`: every
+/// index `i` whose `boxes[i]` overlaps `q` by an exact per-axis test (the
+/// same one `geometry.hpp`'s own boxes rely on -- disjoint iff separated on
+/// some axis), computed by linear scan instead of a tree. `axes` lets a
+/// caller restrict the test to fewer than three coordinates (unused here,
+/// since `random_boxes` already zeroes the coordinates above `dim`).
+inline std::vector<std::size_t> brute_force_overlaps(const std::vector<Box>& boxes,
+                                                      const Box& q) {
+  std::vector<std::size_t> hits;
+  for (std::size_t i = 0; i < boxes.size(); ++i) {
+    const Box& b = boxes[i];
+    const bool disjoint = b.hi.x < q.lo.x || q.hi.x < b.lo.x || b.hi.y < q.lo.y ||
+                          q.hi.y < b.lo.y || b.hi.z < q.lo.z || q.hi.z < b.lo.z;
+    if (!disjoint) hits.push_back(i);
+  }
+  return hits;
+}
+
 /// Squared distance from `p` to the closest point of `b` (0 if `p` is
 /// inside): the standard "distance to an AABB" formula, clamping each axis
 /// to the box before taking the norm. Used ONLY by the test's own brute-force
