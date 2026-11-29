@@ -1599,8 +1599,9 @@ if(FUSE_ENABLE_MPI)
 endif()
 fuse_add_gtest(backend supermesh THROWS)
 # Device-resident arcs: build_supermesh_weights' broad phase dispatches to
-# fuse::device::candidate_pairs for dim >= 2 when FUSE_EXECUTION_SPACE=device
-# (read via fuse::search::resolve_execution_space()); the clip stays host-only.
+# fuse::device::candidate_pairs, and (GitHub issue #15) the clip itself to
+# fuse::device::clip_measures, for dim >= 2 when FUSE_EXECUTION_SPACE=device
+# (read via fuse::search::resolve_execution_space()).
 # The SupermeshDevice.* rows (supermesh_test.cpp) set/restore the variable
 # themselves, so this twin additionally re-exercises every PRE-EXISTING row
 # in the file under the device interpreter.
@@ -1625,6 +1626,12 @@ target_include_directories(fuse_backend_supermesh_test PRIVATE ${CMAKE_SOURCE_DI
 # build_supermesh_weights, not wired into it -- see this header's own comment
 # for the r3d/r2d device-feasibility finding.
 fuse_add_gtest(backend supermesh_candidates_device)
+# GitHub issue #15: the hand-ported r3d/r2d clip kernel
+# (supermesh_clip_device.hpp) checked directly on Host and Device spaces
+# against a from-scratch host reference (not against supermesh.cpp's own
+# private intersect(), which is translation-unit-local -- same reasoning as
+# supermesh_candidates_device above).
+fuse_add_gtest(backend supermesh_clip_device)
 
 # Soma-import port (docs/dev/soma-import.md, RemapApply.* rows): fuse::apply_weights()'s
 # own E-REMAP-ARG/E-REMAP-COO contract, exercised directly -- see the file's own header
