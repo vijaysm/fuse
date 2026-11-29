@@ -222,6 +222,63 @@ TEST(DistSparseMatrixFloat, ApplyMatchesTheClosedFormReferenceAcrossPartitions) 
   }
 }
 
+// apply()'s own row accumulator must widen every product to double and
+// cast back to T only once (dist_sparse_matrix.hpp's own top comment) --
+// not accumulate in T directly. The iterative-solve rows above cannot
+// prove this on their own: a row with only two or three terms never
+// accumulates enough rounding to clear the PCG forward-error bound
+// (residual_rounding_bound's own slack absorbs a few ULPs either way).
+// This row is built so the two accumulation orders give EXACTLY
+// different, widely-separated float32 results: one term at 1.0e8 next
+// to 127 terms at 1.0 each. Accumulating in double and casting once
+// gives 1.0e8 + 127 = 100000127, which rounds to the float32
+// 100000128.0f. Accumulating in float32 directly rounds every
+// intermediate sum back down near 1.0e8 (float32's ULP there is 8, so
+// adding 1.0 one at a time is absorbed every single time) and never
+// moves past 100000000.0f -- a 128.0f gap, 16 float32 ULPs apart, well
+// past EXPECT_FLOAT_EQ's own 4-ULP "almost equal" tolerance (the
+// original, narrower version of this test used 31 terms for a 4-ULP
+// gap -- exactly AT that tolerance's own boundary, so EXPECT_FLOAT_EQ
+// called it a pass either way). Compared with EXPECT_EQ, not
+// EXPECT_FLOAT_EQ: both values are deterministic bit patterns, nothing
+// here is "almost".
+TEST(DistSparseMatrixFloat, ApplyAccumulatesEachRowProductInDoubleNotInTheElementType) {
+  constexpr std::int64_t kN = 128;
+  std::vector<Triplet> t;
+  t.push_back({0, 0, 1.0e8});
+  for (std::int64_t c = 1; c < kN; ++c) t.push_back({0, c, 1.0});
+  // Every other row just needs its own structurally-present diagonal;
+  // apply()'s row 0 is the only one this test reads.
+  for (std::int64_t r = 1; r < kN; ++r) t.push_back({r, r, 1.0});
+
+  auto reducer = fuse::linalg::make_serial_reducer();
+  RowOwnership rows;
+  rows.row_lo = {0};
+  auto m = BasicDistSparseMatrix<float>::from_triplets(0, kN, kN, t, reducer, rows);
+  ASSERT_TRUE(m.ok()) << m.error().message;
+
+  // A single, non-distributed rank: paired with make_serial_exchanger()
+  // (not the emulated-ranks factory, which requires an EmulatedReducer),
+  // the same pairing small_float_matrix() below and every other
+  // single-rank fixture in this track uses.
+  auto exchanger = fuse::linalg::make_serial_exchanger();
+  BasicDistVector<float> x(static_cast<std::size_t>(kN), exchanger, reducer);
+  for (std::int64_t c = 0; c < kN; ++c) x.data()[static_cast<std::size_t>(c)] = 1.0f;
+  BasicDistVector<float> y(static_cast<std::size_t>(kN), exchanger, reducer);
+  ASSERT_TRUE(m.value().apply(x, y).ok());
+
+  // Recompute row 0 by hand with apply()'s own documented rule: widen
+  // every product to double, accumulate in double, cast to float once.
+  double expected_double = 0.0;
+  expected_double += 1.0e8 * 1.0;
+  for (std::int64_t c = 1; c < kN; ++c) expected_double += 1.0 * 1.0;
+  const float expected = static_cast<float>(expected_double);
+
+  EXPECT_EQ(y.data()[0], expected)
+      << "row 0 must equal 1.0e8 + 127 cast to float ONCE (100000128.0f), not a running "
+         "float32 sum that absorbs every +1.0 term near that magnitude (100000000.0f)";
+}
+
 // ---------------------------------------------------------------------
 // BasicJacobiPreconditioner<float>/BasicSsorPreconditioner<float> refusals,
 // built from a BasicDistSparseMatrix<float> directly (the X4 "a matrix
