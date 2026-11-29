@@ -12,16 +12,24 @@
 /// `project_elements` (an L2 projection coefficient per element, built but
 /// never assembled into a global system) and `project_cg` (a full Galerkin
 /// L2 projection solved by CG against a target `KARMASystem`). This port
-/// keeps the two properties those four entry points actually serve --
-/// consistent (pointwise) sampling and a conservative projection -- but
-/// re-expresses both as the one thing S5.1 requires of every transfer:
-/// `fuse::LinearOperator`'s pure sparse apply/apply_transpose, with no
-/// implicit solve inside either. `project_cg`'s CG solve of `M_tgt x = b`
-/// is NOT ported (a `LinearOperator` cannot call a solver internally and
-/// still satisfy `apply`'s "no accumulation, single-valued" contract at a
-/// fixed cost); the conservative variant below is the row-LUMPED
-/// (diagonal-mass) Galerkin projection instead -- `M_tgt`'s off-diagonal
-/// terms replaced by their own row sum, a standard simplification in the
+/// provides THREE operators for these: CONSISTENT (pointwise sampling,
+/// below) and TWO conservative variants -- CONSERVATIVE (row-lumped,
+/// below, a pure sparse `WeightsOperator`) and GALERKIN PROJECTION
+/// (`GalerkinProjectionOperator`, further below), the literal port of
+/// `project_cg`: `u_t = M_t^{-1} M_ts u_s`, `M_t` the target's own FULL
+/// consistent mass matrix (not lumped), solved by PCG with Jacobi
+/// preconditioning to a stated relative tolerance, exactly as
+/// `karma_fem_transfer.C`'s own `project_cg` solves `M_t x = rhs` with
+/// PETSc's `KSPCG` (see that function's own `KSPSetTolerances` call,
+/// `1.e-13` relative). A `fuse::LinearOperator` cannot satisfy `apply`'s
+/// "no accumulation, single-valued" contract AT A FIXED COST while also
+/// running an iterative solve inside it -- `GalerkinProjectionOperator`'s
+/// own `apply`/`apply_transpose` therefore run a full PCG solve PER CALL,
+/// a documented, NOT fixed, cost (this file's own "GALERKIN PROJECTION"
+/// section below states exactly what tolerance makes it reproducible).
+/// The CONSERVATIVE (row-lumped) variant stays as an explicitly named,
+/// cheaper alternative with no solve at all: `M_tgt`'s off-diagonal terms
+/// replaced by their own row sum, a standard simplification in the
 /// non-matching-mesh transfer literature (e.g. the "conservative" variant
 /// of de Boer, van Zuijlen & Bijl, "Review of coupling methods for
 /// non-matching meshes", Comput. Methods Appl. Mech. Engrg. 196 (2007)
@@ -34,13 +42,14 @@
 /// values and its own `apply_b`/`validate_distribution` map-level API are
 /// also not ported: the `RemapWeights`/`WeightsOperator` pair already
 /// wired into `fuse::backend` (`weights_operator.hpp`) is this port's own
-/// representation and apply path, used here exactly as
-/// `consistent_interp.hpp`/`general_interp.hpp` already use it for every
-/// other backend. `transfer_map_io.hpp` (fuse's own, not KARMA's) already
-/// persists and reloads any `LinearOperator`'s weights (S5.4); this file
-/// adds no second persistence format.
+/// representation and apply path for the fixed-cost operators, used here
+/// exactly as `consistent_interp.hpp`/`general_interp.hpp` already use it
+/// for every other backend. `transfer_map_io.hpp` (fuse's own, not
+/// KARMA's) already persists and reloads any `LinearOperator`'s WEIGHTS
+/// (S5.4); `GalerkinProjectionOperator` is not weights-shaped (it holds two
+/// matrices and a solver, not one triplet list) and is not persisted by it.
 ///
-/// TWO VARIANTS, ONE PROOF EACH.
+/// THREE OPERATORS, ONE PROOF EACH.
 ///
 ///   * CONSISTENT (`build_fe_consistent_transfer_weights`): row = a target
 ///     evaluation point, col = a source dof. `W_jk = phi_k(xi_j)`, `xi_j`
@@ -75,6 +84,56 @@
 ///     measure-weighted column sum no dof has; `col_defect_is_measure_
 ///     weighted` is false here too, for the same reason it is false for
 ///     `H`).
+///
+///   * GALERKIN PROJECTION (`GalerkinProjectionOperator`, built by
+///     `build_fe_galerkin_projection_operator[_distributed]`): the literal
+///     port of `project_cg`. `y = M_t^{-1} M_ts x`: `M_ts` the SAME raw
+///     (un-normalised) coupling matrix `P` the conservative variant above
+///     computes, `M_t` the target's own FULL consistent mass matrix
+///     (`fe::element_mass_matrix` assembled over every target element,
+///     `fe::AlgebraicSystem::assemble_matrix`), solved by
+///     `fuse::linalg::pcg` with `fuse::linalg::JacobiPreconditioner` to a
+///     caller-set `fuse::linalg::PcgOptions::rel_tol` (KARMA's own
+///     `project_cg` uses PETSc `KSPCG` at relative tolerance `1e-13`; this
+///     port's own tests use the SAME value and additionally check the
+///     scale-aware ACCEPTANCE criterion `karma_transfer_diagnostics.C`'s
+///     own `transfer_residual_within_tolerance` states: `||M_t y - rhs||_inf
+///     <= tolerance * max(||rhs||_inf, ||M_t||_inf * ||y||_inf, eps)`).
+///     REPRODUCIBILITY: `apply`'s own result is bit-identical across calls
+///     only to the extent PCG itself is (a fixed starting guess of zero,
+///     a fixed stopping test on the FRESHLY recomputed residual -- pcg.hpp's
+///     own convention -- and Jacobi's own diagonal are all deterministic
+///     given the same matrices, so in practice it IS reproducible, but the
+///     PROVABLE bound on two runs' agreement is the solve tolerance, not
+///     round-off); `apply_transpose` solves the SAME system with a
+///     different right-hand side (`M_t`'s own symmetry makes `M_t^{-1}`
+///     self-adjoint, so the adjoint of `M_t^{-1} M_ts` is `M_ts^T
+///     M_t^{-1}` -- solve FIRST, scatter SECOND, the mirror image of
+///     `apply`'s multiply-then-solve order). `row_sums`/`col_sums` are
+///     `apply`/`apply_transpose` on a vector of ones (linear_operator.hpp's
+///     own stated derivation), each therefore ALSO a full PCG solve, not a
+///     cheap triplet sum. `claims().rank_local` is false (a multi-rank
+///     solve is collective: ghost updates and reductions inside `pcg`
+///     touch remote data); `claims().monotone` is false (a consistent-mass
+///     L2 projection is not, in general, bound-preserving); `claims().
+///     preserves_constants`/`.conservative` are true only when this
+///     port's own locator achieved full coverage (tracked the same way
+///     the conservative variant's `min_tgt_coverage` is), to the SOLVE
+///     tolerance, not round-off -- this operator is therefore
+///     DELIBERATELY NOT added to `test/backend/operator_conformance_test.
+///     cpp` (same reasoning as the other two: see docs/dev/physics-kit.md's
+///     own "FE transfer" section, "What was deliberately not done"), since
+///     that suite's own adjoint/claims checks assume round-off-exact
+///     agreement; `test/fe_transfer_galerkin_test.cpp` checks the SAME
+///     properties at a tolerance DERIVED from `rel_tol`, stated as such.
+///     Measured against KARMA's own `cg_transfer_accuracy_test.C` (which
+///     this port's own test quotes side by side): KARMA measures constant
+///     and affine reproduction error `< 2.0e-11` on a 1x2-vs-2x1 Quad4
+///     non-matching pair and a global consistent-mass integral relative
+///     error `< 2.0e-11` on a 2x3-vs-3x2 pair; this port's own test
+///     measures the SAME two properties, on the SAME mesh shapes, against
+///     the SAME bound (adjusted only for this port's own solve tolerance
+///     where the two numbers are not expected to coincide bit for bit).
 ///
 /// SCOPE. Scalar (`components == 1`) fields only -- refused
 /// (E-PHYSICS-TRANSFER-COMPONENTS) for a vector variable, a stated
@@ -111,11 +170,18 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <memory>
 #include <span>
 #include <vector>
 
+#include "fuse/backend/linear_operator.hpp"
 #include "fuse/backend/remap_plan.hpp"
+#include "fuse/backend/weights_operator.hpp"
 #include "fuse/base/result.hpp"
+#include "fuse/linalg/dist_sparse_matrix.hpp"
+#include "fuse/linalg/pcg.hpp"
+#include "fuse/linalg/preconditioner.hpp"
+#include "fuse_physics/fe/algebraic_system.hpp"
 #include "fuse_physics/fe/basis.hpp"
 #include "fuse_physics/fe/dof_map.hpp"
 #include "fuse_physics/fe/parallel_environment.hpp"
@@ -252,5 +318,119 @@ struct SourceFieldReplica {
 [[nodiscard]] Result<RemapWeights> build_fe_conservative_transfer_weights_distributed(
     const SourceFieldReplica& source_replica, const FEFieldSource& target, int quadrature_degree,
     const ParallelEnvironment& environment, const PointLocatorOptions& locator_options = {});
+
+// ---------------------------------------------------------------------------
+// Galerkin projection (project_cg): see fe_transfer.hpp's own header,
+// "GALERKIN PROJECTION", for the operator this builds, its non-fixed cost
+// and its reproducibility tolerance.
+// ---------------------------------------------------------------------------
+
+class GalerkinProjectionOperator;
+
+[[nodiscard]] Result<std::unique_ptr<GalerkinProjectionOperator>> build_fe_galerkin_projection_operator_distributed(
+    const SourceFieldReplica& source_replica, const FEFieldSource& target, int quadrature_degree,
+    const ParallelEnvironment& environment, const linalg::PcgOptions& pcg_options = {},
+    const PointLocatorOptions& locator_options = {});
+
+/// `y = M_t^{-1} M_ts x`, the literal port of KARMA's `project_cg` (this
+/// file's own header, "GALERKIN PROJECTION"). NOT COPYABLE, NOT MOVABLE:
+/// `mixed_mass_operator_` is a `WeightsOperator` over this object's OWN
+/// `mixed_mass_` member (`WeightsOperator`'s own contract: the `RemapWeights`
+/// it wraps must outlive it, and a moved-from/moved-to object is a
+/// DIFFERENT address), so this type is always held behind
+/// `std::unique_ptr<GalerkinProjectionOperator>` (what both builders
+/// return) -- `LinearOperator`'s own base already deletes copy and
+/// declares no move, so neither special member is generated here either;
+/// nothing further needs to be written to enforce it.
+///
+/// LIFETIME: like every other builder in this file, the `target.mesh`/
+/// `target.dof_map` a caller built this from must outlive the returned
+/// operator (`AlgebraicSystem`'s own non-owning contract, algebraic_
+/// system.hpp).
+class GalerkinProjectionOperator final : public LinearOperator {
+ public:
+  /// Diagnostics from the MOST RECENT `apply`/`apply_transpose` call's own
+  /// PCG solve -- meaningless before the first call, overwritten by every
+  /// later one (the same "read off a single, un-cached SolverReport"
+  /// convention `linear_layer_test.cpp`'s own `RecordProperty` calls use).
+  struct LastSolve {
+    std::size_t iterations = 0;
+    double residual_norm = 0.0;
+    bool converged = false;
+  };
+
+  [[nodiscard]] std::size_t rows() const noexcept override;
+  [[nodiscard]] std::size_t cols() const noexcept override;
+  [[nodiscard]] std::string_view kind() const noexcept override { return "fe-galerkin-projection-pcg"; }
+
+  /// `preserves_constants`/`conservative` are true only when this port's
+  /// own locator achieved FULL coverage of every owned target dof's own
+  /// mixed-mass row (the Galerkin-orthogonality identity `M_ts * 1_s ==
+  /// M_t * 1_t` holding exactly only then) -- to the SOLVE tolerance, not
+  /// round-off (this file's own header). `monotone` is always false (a
+  /// consistent-mass L2 projection is not, in general, bound preserving).
+  /// `rank_local` is always false: `apply`/`apply_transpose` run a
+  /// collective PCG solve (ghost exchange, reductions) whenever built over
+  /// a real multi-rank communicator.
+  [[nodiscard]] OperatorClaims claims() const noexcept override;
+
+  /// `components != 1` is `E-PHYSICS-TRANSFER-COMPONENTS` (fe_transfer.hpp's
+  /// own "SCOPE"). A PCG solve that exhausts `PcgOptions::max_iterations`
+  /// is `E-PHYSICS-TRANSFER-PCG-NOT-CONVERGED`, wrapping `pcg()`'s own
+  /// `E-LINALG-NO-CONVERGENCE` message.
+  [[nodiscard]] Result<void> apply(std::span<const double> x, std::span<double> y, int components) const override;
+
+  /// Solve FIRST, scatter SECOND -- the mirror image of `apply`'s own
+  /// multiply-then-solve order, because `M_t` is symmetric and the
+  /// adjoint of `M_t^{-1} M_ts` is `M_ts^T M_t^{-1}` (this file's own
+  /// header, "GALERKIN PROJECTION").
+  [[nodiscard]] Result<void> apply_transpose(std::span<const double> y, std::span<double> x,
+                                             int components) const override;
+
+  /// `apply`/`apply_transpose` on a vector of ones (`linear_operator.hpp`'s
+  /// own stated derivation) -- EACH THEREFORE A FULL PCG SOLVE, not a cheap
+  /// triplet sum, unlike every other operator in this file.
+  [[nodiscard]] Result<void> row_sums(std::span<double> out) const override;
+  [[nodiscard]] Result<void> col_sums(std::span<double> out) const override;
+
+  [[nodiscard]] std::uint64_t signature() const override;
+
+  [[nodiscard]] const LastSolve& last_solve() const noexcept { return last_solve_; }
+
+ private:
+  friend Result<std::unique_ptr<GalerkinProjectionOperator>> build_fe_galerkin_projection_operator_distributed(
+      const SourceFieldReplica&, const FEFieldSource&, int, const ParallelEnvironment&, const linalg::PcgOptions&,
+      const PointLocatorOptions&);
+
+  GalerkinProjectionOperator(RemapWeights mixed_mass, linalg::DistSparseMatrix target_mass,
+                             AlgebraicSystem target_system, linalg::JacobiPreconditioner jacobi,
+                             double coverage_fraction, linalg::PcgOptions pcg_options);
+
+  // Declaration order matters: mixed_mass_ must be fully constructed before
+  // mixed_mass_operator_ borrows a pointer to it (member-initialiser-list
+  // order follows DECLARATION order regardless of how the list itself is
+  // written, so this comment is the actual enforcement, not the list below).
+  RemapWeights mixed_mass_;               // raw (un-normalised) M_ts triplets
+  WeightsOperator mixed_mass_operator_;   // non-owning view of mixed_mass_
+  linalg::DistSparseMatrix target_mass_;  // M_t, the target's own full consistent mass matrix
+  linalg::JacobiPreconditioner jacobi_;
+  AlgebraicSystem target_system_;         // for new_vector_for(target_mass_)
+  linalg::PcgOptions pcg_options_;
+  double coverage_fraction_ = 0.0;
+  mutable LastSolve last_solve_;
+};
+
+/// Serial convenience: wraps `source`/`target` through
+/// `make_serial_parallel_environment()` and `gather_source_field_replica`
+/// (a trivial, single-rank replica) and delegates entirely to
+/// `build_fe_galerkin_projection_operator_distributed` -- avoiding a second
+/// copy of the accumulation/assembly logic for the serial case, the same
+/// choice this file already makes for nothing else (the consistent and
+/// conservative builders above keep separate serial/distributed code,
+/// because those are each a few lines; this operator's construction is
+/// not).
+[[nodiscard]] Result<std::unique_ptr<GalerkinProjectionOperator>> build_fe_galerkin_projection_operator(
+    const FEFieldSource& source, const FEFieldSource& target, int quadrature_degree,
+    const linalg::PcgOptions& pcg_options = {}, const PointLocatorOptions& locator_options = {});
 
 }  // namespace fuse::physics::fe
