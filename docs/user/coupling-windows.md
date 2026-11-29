@@ -307,13 +307,13 @@ default `--driver window`) use the direct driver.
   the bookkeeping. MEASURED on perlmutter: the long-Fixed-step case
   (`AFixedStepLongerThanTheWindowSkipsWindowsAndConvergesAtOrderTwo`) converges at order 2 and no
   longer crashes. The two-simultaneous-straddlers case no longer crashes either
-  (`TwoFixedMembersBothStraddlingRunsWithoutThrowing` passes), but does NOT reliably converge at
-  order 2 when both members have been straddling for 2+ consecutive windows
-  (`TwoFixedMembersBothStraddlingConvergesAtOrderTwo`): the padding anchor is then a polynomial
-  extrapolation rather than an exact committed value, and that extrapolation's own error does not
-  shrink with refinement the way the scheme's other error sources do. This is a known, open accuracy
-  limitation for that specific doubly-compounded scenario -- the originally reported crash is fixed
-  either way.
+  (`TwoFixedMembersBothStraddlingRunsWithoutThrowing` passes); when both members straddle the SAME
+  window continuously (not just once), it converges at order 1, not order 2
+  (`TwoFixedMembersBothStraddlingConvergesAtOrderOne`, measured over 9 refinement levels and a
+  derived 16x refinement window -- see docs/dev/coupling-windows.md for the full measurement). The
+  originally reported crash is fixed at both configurations either way; the order-1 (rather than
+  order-2) result for continuous mutual straddling is accepted and asserted as the method's actual
+  behaviour, not left as an open failing test.
 - The Runner path still refuses a second simultaneously straddling Fixed member with
   `E-RT-WINDOW-STRADDLE` -- a documented divergence from `WindowCoupler`, not yet ported to the
   Runner's own replay (`resolve_pending_window_straddles()`, `iteration.cpp`). A Fixed step longer

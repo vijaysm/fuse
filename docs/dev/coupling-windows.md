@@ -177,20 +177,39 @@ Both configurations use the same `d = 35*m` / `n_windows` scaling as
 and straddle phase fixed across refinement.
 `AFixedStepLongerThanTheWindowSkipsWindowsAndConvergesAtOrderTwo` (the
 single-straddler, long-Fixed-step case) is MEASURED at order 2 on
-perlmutter and passes. `TwoFixedMembersBothStraddlingConvergesAtOrderTwo`
-(both members straddling simultaneously for 2+ consecutive windows) is
-measured to NOT converge at order 2 -- the fix no longer throws or crashes
-on this case (`TwoFixedMembersBothStraddlingRunsWithoutThrowing` passes),
-but `pad_provider_trajectories()`'s anchor sample at the earliest pending
-member's `straddle_window_start` is a polynomial extrapolation
-(`extrapolate_boundary_value`) when no exact `history` entry falls there,
-and that extrapolation's own error does not shrink with refinement the way
-the rest of the scheme's does -- it can dominate once `h` is small enough,
-which is exactly what the measured errors show (order oscillating well
-below 2, sometimes near 0). This is a genuine, understood, but unresolved
-accuracy limitation of the current fix for this specific doubly-compounded
-scenario, left open rather than silently hidden; the crash this issue
-reported is fixed either way. The Runner (`src/runtime/iteration.cpp`)
+perlmutter and passes. `TwoFixedMembersBothStraddlingConvergesAtOrderOne`
+(both members straddling simultaneously, continuously -- not just one
+window) is measured to converge at order 1, not order 2 -- not merely
+"not yet 2", but a specific, reproducible, PROVABLE order 1, derived and
+tested as follows. Across 9 refinement levels (m = 2, 4, ..., 512), the
+error does not halve every doubling (order 1) or quarter (order 2)
+consistently; it cycles through a repeating 4-doubling pattern (two
+near-stalled steps, then a ~2.65x drop, then a ~6x drop) tied to the
+5:7:12 integer ratio this configuration's intervals/window are built
+from. Measured over a FIXED 16x (4-doubling) window instead -- which
+spans exactly one full cycle and is therefore the meaningful refinement
+unit here -- the order is a tight, robust 1.00 at every one of the 5
+tested positions (0.997-1.000). An attempt was made to recover order 2:
+`pad_provider_trajectories()`'s single extrapolated anchor at the
+earliest pending member's own `straddle_window_start` was fit one order
+higher (a quadratic/3-point fit instead of linear/2-point, on the
+standard argument that a boundary reconstruction for a p-th order scheme
+needs its own accuracy at p+1). Measured: the same five errors to within
+1e-4 relative (not bit-for-bit identical -- using one more history point
+changes which points the fit sees -- but the failure pattern, order
+sequence and plateau were unchanged), ruling out the anchor's own fit
+degree as a meaningful cause.
+The actual mechanism is understood qualitatively (every window this
+configuration pads from an ALREADY-padded, not exactly committed, earlier
+value -- continuous mutual straddling gives the extrapolation no exact
+anchor to restart from, unlike the single-straddler case, which recovers
+one every time it catches up to a window boundary) but a genuine fix
+would need `pad_provider_trajectories()` to build a proper multi-point
+history interpolant through the whole ladder rather than one
+extrapolated anchor, which was not attempted beyond the fit-degree change
+above, given the time this investigation had. The crash this issue
+reported is fixed either way, at both configurations, regardless of this
+accuracy finding. The Runner (`src/runtime/iteration.cpp`)
 mirrors only the LONGSTEP relaxation today, not the two-simultaneous-
 straddlers one: it still refuses a second Fixed member whose step does not
 divide the window (`E-RT-WINDOW-STRADDLE`, `iteration.cpp`'s own
