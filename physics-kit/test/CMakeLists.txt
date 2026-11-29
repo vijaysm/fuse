@@ -68,6 +68,15 @@ fuse_add_gtest(physics fe_transfer SRC_DIR . NO_LAYER_LIB LIBS fuse::physics_kit
 fuse_add_gtest(physics fe_transfer_convergence SRC_DIR . NO_LAYER_LIB LIBS fuse::physics_kit)
 fuse_add_gtest(physics fe_transfer_galerkin SRC_DIR . NO_LAYER_LIB LIBS fuse::physics_kit)
 fuse_add_gtest(physics fe_transfer_emulated_ranks SRC_DIR . NO_LAYER_LIB LIBS fuse::physics_kit)
+# S8.2: the Component/ImplicitComponent adapter (coupling/
+# diffusion_reaction_participant.hpp) and the Gray-Scott reference
+# participants through the provider ABI (coupling/gray_scott_provider.hpp,
+# coupling/operator_split.hpp). fuse::runtime is needed directly here (the
+# Component/CouplingGraph/FieldRegistry types), on top of fuse::physics_kit.
+fuse_add_gtest(physics diffusion_reaction_participant SRC_DIR . NO_LAYER_LIB LIBS fuse::physics_kit fuse::runtime THROWS)
+fuse_add_gtest(physics diffusion_reaction_participant_emulated_ranks SRC_DIR . NO_LAYER_LIB LIBS fuse::physics_kit fuse::runtime)
+fuse_add_gtest(physics gray_scott_operator_split SRC_DIR . NO_LAYER_LIB LIBS fuse::physics_kit)
+fuse_add_gtest(physics provider_abi_participant SRC_DIR . NO_LAYER_LIB LIBS fuse::physics_kit fuse::runtime)
 
 # The collective mesh contract over a real communicator: owned
 # counts sum to the global total and a ghost vertex's global id agrees with its
