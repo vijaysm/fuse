@@ -90,25 +90,35 @@ TEST(FeTransferConvergenceTest, ConsistentOperatorObservedOrderIsAboutTwo) {
 }
 
 // physics.fe_transfer_convergence.ConservativeOperatorObservedOrderIsAbout
-// Two -- source and target meshes refined TOGETHER at matching resolution
-// but offset (genuinely non-matching at every level), measuring the RMS
-// error of the projected target dof values against the true field at the
-// target's own vertices. Same expected rate: the row-lumped projection
-// inherits the underlying P1 interpolation's own O(h^2) accuracy (the
-// row-lumping is a measure-zero perturbation of the exact L2 projection,
-// which converges at the same rate as interpolation for a P1 space).
+// Two -- source and target meshes refined TOGETHER over the SAME [0,1]^2
+// domain but at a fixed NON-INTEGER resolution ratio (the same
+// "deliberately non-matching" technique operator_conformance_test.cpp's
+// own ConsistentInterp.ObservedOrderIsTwoUnderRefinement uses -- `nf = nb
+// * 11 / 7` there -- generalised to 2-D here), so the two grids are
+// genuinely non-matching at every refinement level by the SAME relative
+// amount (a fixed offset, by contrast, becomes a vanishing or a whole-
+// cell fraction of h as h shrinks, which the first version of this test
+// measured directly: it pulled the coarsest level's own error off the
+// asymptotic line and understated the order). Measures the RMS error of
+// the projected target dof values against the true field at the target's
+// own vertices. Same expected rate: the row-lumped projection inherits
+// the underlying P1 interpolation's own O(h^2) accuracy (the row-lumping
+// is a measure-zero perturbation of the exact L2 projection, which
+// converges at the same rate as interpolation for a P1 space).
 TEST(FeTransferConvergenceTest, ConservativeOperatorObservedOrderIsAboutTwo) {
   std::vector<double> hs, errs;
-  for (const unsigned nx : {4u, 8u, 16u, 32u}) {
+  for (const unsigned nb : {8u, 16u, 32u, 48u}) {
+    const unsigned nf = nb * 11 / 7;  // deliberately non-matching, same ratio at every level
+
     Mesh source_mesh(2);
-    source_mesh.generate_2d_box(nx, nx, Point(0, 0, 0), Point(1, 1, 0));
+    source_mesh.generate_2d_box(nb, nb, Point(0, 0, 0), Point(1, 1, 0));
     BasisRegistry registry;
     DofMap source_dof_map(source_mesh, {scalar_p1("u")}, registry);
     auto source = make_fe_field_source(source_mesh, source_dof_map, 0, registry).value();
     const auto source_values = sample_p1_field(source_mesh, smooth_field);
 
     Mesh target_mesh(2);
-    target_mesh.generate_2d_box(nx, nx, Point(0.015, 0.02, 0), Point(0.985, 0.98, 0));
+    target_mesh.generate_2d_box(nf, nf, Point(0, 0, 0), Point(1, 1, 0));
     DofMap target_dof_map(target_mesh, {scalar_p1("u")}, registry);
     auto target = make_fe_field_source(target_mesh, target_dof_map, 0, registry).value();
 
@@ -125,12 +135,12 @@ TEST(FeTransferConvergenceTest, ConservativeOperatorObservedOrderIsAboutTwo) {
       const double e = y[i] - smooth_field(positions[i]);
       sq += e * e;
     }
-    hs.push_back(1.0 / static_cast<double>(nx));
+    hs.push_back(1.0 / static_cast<double>(nb));
     errs.push_back(std::sqrt(sq / static_cast<double>(positions.size())));
   }
 
   const double order = observed_order(hs, errs);
-  EXPECT_GT(order, 1.4) << "observed order " << order << ", finest RMS error " << errs.back();
+  EXPECT_GT(order, 1.6) << "observed order " << order << ", finest RMS error " << errs.back();
   EXPECT_LT(order, 2.6) << "suspiciously high for a P1 row-lumped projection";
 }
 

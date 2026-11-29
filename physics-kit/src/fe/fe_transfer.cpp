@@ -211,14 +211,12 @@ Result<RemapWeights> build_fe_conservative_transfer_weights(const FEFieldSource&
   double min_weight = 0.0;
   bool any_weight = false;
   std::size_t uncovered_rows = 0;
-  std::size_t covered_rows = 0;
 
   for (const auto& [row, mass] : lumped_mass) {
     if (std::abs(mass) <= kRowCoverageTolerance) {
       ++uncovered_rows;
       continue;
     }
-    ++covered_rows;
     double row_sum = 0.0;
     const auto lo = accumulated.lower_bound({row, std::numeric_limits<std::int64_t>::min()});
     const auto hi = accumulated.upper_bound({row, std::numeric_limits<std::int64_t>::max()});
@@ -292,8 +290,6 @@ Result<SourceFieldReplica> gather_source_field_replica(const FEFieldSource& sour
   for (spatial::EntityHandle element = 1; element <= source.mesh->n_elements(); ++element) {
     if (!source.dof_map->owns_element_for_assembly(element)) continue;
     const std::size_t n_nodes = source.mesh->element_coordinates(element, coord_buffer);
-    const auto local = local_dof_indices(*source.dof_map, element, source.variable);
-    if (!local.ok()) return local.error();
     std::vector<std::int64_t> global_dofs;
     {
       std::vector<std::int64_t> raw;
@@ -508,10 +504,8 @@ Result<RemapWeights> build_fe_conservative_transfer_weights_distributed(const So
   double min_weight = 0.0;
   bool any_weight = false;
   std::size_t uncovered_rows = 0;
-  std::size_t total_owned_rows = 0;
 
   for (std::int64_t row = first_owned; row < end_owned; ++row) {
-    ++total_owned_rows;
     const auto it_mass = lumped_mass.find(row);
     if (it_mass == lumped_mass.end() || std::abs(it_mass->second) <= kRowCoverageTolerance) {
       ++uncovered_rows;
@@ -537,7 +531,6 @@ Result<RemapWeights> build_fe_conservative_transfer_weights_distributed(const So
   w.min_tgt_coverage =
       n_quadrature_total == 0 ? 1.0 : static_cast<double>(n_quadrature_located) / static_cast<double>(n_quadrature_total);
   w.monotone = (min_weight >= -1.0e-12) && (w.max_row_defect <= 1.0e-10);
-  (void)total_owned_rows;
   return w;
 }
 
