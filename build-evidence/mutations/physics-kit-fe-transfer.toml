@@ -40,3 +40,33 @@ old = "  if (static_cast<std::int64_t>(local_owned_values.size()) != dof_map.n_l
 new = "  if (static_cast<std::int64_t>(local_owned_values.size()) == dof_map.n_local_dofs()) {"
 target = "fuse_physics_fe_transfer_emulated_ranks_test"
 test = "physics.fe_transfer_emulated_ranks"
+
+[[mutation]]
+id = "galerkin-apply-components-check-inverted"
+area = "physics-kit"
+describes = "GalerkinProjectionOperator::apply inverts its own components-scope refusal (!= becomes ==), so the one call every Galerkin test makes (components == 1) is refused instead of accepted. FeTransferGalerkinTest.ReproducesAConstantFieldBothDirectionsToKarmaStyleTolerance calls apply(x, y, 1) and asserts it succeeds."
+file = "physics-kit/src/fe/fe_transfer.cpp"
+old = "int components) const {\n  if (components != 1) {\n    return Failure{\"E-PHYSICS-TRANSFER-COMPONENTS\",\n                   \"GalerkinProjectionOperator::apply: this port's own Galerkin projection builders are \""
+new = "int components) const {\n  if (components == 1) {\n    return Failure{\"E-PHYSICS-TRANSFER-COMPONENTS\",\n                   \"GalerkinProjectionOperator::apply: this port's own Galerkin projection builders are \""
+target = "fuse_physics_fe_transfer_galerkin_test"
+test = "physics.fe_transfer_galerkin"
+
+[[mutation]]
+id = "galerkin-claims-conservative-always-false"
+area = "physics-kit"
+describes = "GalerkinProjectionOperator::claims() reports conservative = false unconditionally, dropping the coverage-dependent claim fe_transfer.hpp's own header states (true only under full coverage, via the Galerkin-orthogonality identity). FeTransferGalerkinTest.ConservesGlobalIntegralToSolveTolerance builds a fully-covered same-domain pair and asserts claims().conservative is true."
+file = "physics-kit/src/fe/fe_transfer.cpp"
+old = "  c.preserves_constants = fully_covered;\n  c.conservative = fully_covered;\n  return c;\n}"
+new = "  c.preserves_constants = fully_covered;\n  c.conservative = false;\n  return c;\n}"
+target = "fuse_physics_fe_transfer_galerkin_test"
+test = "physics.fe_transfer_galerkin"
+
+[[mutation]]
+id = "galerkin-distributed-row-ownership-filter-inverted"
+area = "physics-kit"
+describes = "build_fe_galerkin_projection_operator_distributed's own row-ownership filter is inverted (keeps every OTHER rank's own row, drops this rank's own), so the assembled mixed-mass matrix carries the wrong rows on more than one rank. A no-op on the serial path (first_owned == 0, end_owned == n_dofs, so the filter never actually excludes anything there), caught only on a genuinely multi-rank split: FeTransferEmulatedRanksTest.GalerkinProjectionMatchesTheSerialReferenceOn2And3Ranks."
+file = "physics-kit/src/fe/fe_transfer.cpp"
+old = "    if (row < first_owned || row >= end_owned) continue;  // another rank's own owned row"
+new = "    if (!(row < first_owned || row >= end_owned)) continue;  // another rank's own owned row"
+target = "fuse_physics_fe_transfer_emulated_ranks_test"
+test = "physics.fe_transfer_emulated_ranks"
