@@ -33,6 +33,12 @@ add_library(fuse_physics_kit
   src/fe/generic_operators.cpp
   src/fe/boundary_condition.cpp
   src/fe/diffusion_reaction_system.cpp
+  src/coupling/crank_nicolson_step.cpp
+  src/coupling/diffusion_reaction_participant.cpp
+  src/coupling/gray_scott_species.cpp
+  src/coupling/gray_scott_provider.cpp
+  src/coupling/provider_component.cpp
+  src/coupling/operator_split.cpp
 )
 add_library(fuse::physics_kit ALIAS fuse_physics_kit)
 
