@@ -181,24 +181,27 @@ fuse::Result<void> DiffusionReactionParticipant::evaluate_residual(const fuse::S
   // G_i(x): this participant's own steady solve with the Robin reference
   // set to the PARTNER's delivered value `interface_in[0]`, reported as
   // the mean of the dof vector it settles at -- the same quantity
-  // provided_mean_ carries on the live (advance()) path. A SCRATCH
-  // boundary-condition registration; the live Robin condition
-  // (reference = coupled_) is restored, and the live u_/coupled_ are never
-  // touched, before this function returns -- the purity contract
-  // ImplicitComponent::evaluate_residual() states (component.hpp's own
-  // header comment): the same inputs must give the same output every
-  // call, with no mutation of anything save_state() would need.
-  // evaluate_residual() is itself non-const (Component::ImplicitComponent's
-  // own virtual), so *system_ is already a mutable reference here -- no
-  // const_cast needed, just a plain alias for readability below.
-  DiffusionReactionSystem& mutable_system = *system_;
-  BoundaryCondition scratch_robin;
-  scratch_robin.kind = BoundaryConditionKind::Robin;
-  scratch_robin.robin_coefficient = config_.robin_coefficient;
-  const double partner_value = interface_in[0];
-  scratch_robin.value = [partner_value](const Point&, double) { return partner_value; };
-  mutable_system.set_boundary_condition(config_.coupling_boundary, scratch_robin);
-  mutable_system.initialize();
+  // provided_mean_ carries on the live (advance()) path.
+  //
+  // build_system()'s own Robin condition already reads `coupled_` through
+  // a `this`-capturing closure re-evaluated on every assemble_residual()
+  // call (BoundaryConditionManager's Robin reference is a (position, t) ->
+  // value callable, not cached at initialize() time -- "t is fixed at 0.0
+  // for every boundary/forcing evaluation", DiffusionReactionSystem::
+  // assemble_residual's own header comment, but the CALL itself still
+  // happens per assemble), so this function swaps `coupled_` to
+  // `interface_in[0]` for the duration of the solve and restores it
+  // afterward, success or failure alike, rather than registering a SECOND
+  // boundary condition on the same face -- BoundaryConditionManager::set()
+  // refuses a second condition on one boundary id (E-PHYSICS-BC-DUPLICATE),
+  // and DiffusionReactionSystem has no "replace" entry point. The live
+  // u_ is never touched (only read, to seed the scratch solve's initial
+  // guess) -- the purity contract ImplicitComponent::evaluate_residual()
+  // states (component.hpp's own header comment): the same inputs must
+  // give the same output every call, with no mutation of anything
+  // save_state() would need.
+  const double live_coupled = coupled_;
+  coupled_ = interface_in[0];
 
   auto x = system_->new_vector();
   const std::size_t n = u_.size();
@@ -211,7 +214,7 @@ fuse::Result<void> DiffusionReactionParticipant::evaluate_residual(const fuse::S
   options.gmres.max_iterations = 2000;
   const auto solved = fuse::num::solve(
       [&](fuse::linalg::DistVector& xv, fuse::linalg::DistVector& fv) {
-        return mutable_system.assemble_residual(xv, fv);
+        return system_->assemble_residual(xv, fv);
       },
       x, nullptr, nullptr, options);
 
@@ -220,14 +223,7 @@ fuse::Result<void> DiffusionReactionParticipant::evaluate_residual(const fuse::S
     result_mean = mean_of(x);
   }
 
-  // Restore the live Robin condition before returning, success or failure
-  // alike.
-  BoundaryCondition live_robin;
-  live_robin.kind = BoundaryConditionKind::Robin;
-  live_robin.robin_coefficient = config_.robin_coefficient;
-  live_robin.value = [this](const Point&, double) { return coupled_; };
-  mutable_system.set_boundary_condition(config_.coupling_boundary, live_robin);
-  mutable_system.initialize();
+  coupled_ = live_coupled;  // restore before returning, success or failure alike
 
   if (!solved.ok()) return solved.error();
   if (!fuse::num::is_converged(solved.value().status)) {
