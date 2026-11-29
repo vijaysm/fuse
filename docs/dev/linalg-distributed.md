@@ -98,23 +98,57 @@ wants a different value still names `GmresOptions::rel_tol` or
 `GmresOptions::gmres_breakdown_threshold` explicitly, in `double`, for
 every `T`.
 
-## `DistSparseMatrix` stays double; float preconditioners round once
+## `BasicDistSparseMatrix<T>`: assembly and ghost pattern unchanged for double
 
-`DistSparseMatrix` is not templated this stage -- it stays
-`double`-valued throughout (`dist_sparse_matrix.hpp` is untouched). A
-float `JacobiPreconditioner`/`SsorPreconditioner` over a `T = float`
-solve is still built `from_matrix()` a `double` `DistSparseMatrix`: the
-inverse diagonal (Jacobi), or the diagonal-block CSR values and the
-sweep diagonal (SSOR), are computed in `double` first -- the division
-and the zero-diagonal check both happen at full precision -- then cast
-to `T` exactly ONCE, at `from_matrix()`, and every `apply()` call
-afterwards reads the already-`T` values with no further cast. Rounding
-once rather than per application is not separately mutation-tested: a
-`static_cast<T>` of a `double` value that never changes between calls is
-a pure, deterministic function of that value, so the two orderings are
-numerically identical call for call and no test could observe a
-difference (`preconditioner.hpp`'s own header comment carries the full
-argument).
+`DistSparseMatrix` is now `BasicDistSparseMatrix<double>`
+(`dist_sparse_matrix.hpp`, the X4 stage of the S8 linalg track): the
+class is a template on the CSR value type `T`, closed to
+`VectorAlgebraElement`'s own two types (`double` and `float` this pass;
+extending the list is the same `extern template` edit everywhere else in
+this track has made it). `from_triplets` still takes a `Triplet` with a
+`double value` -- global assembly (the COO input a caller builds, and
+summing duplicate `(row, col)` entries) is UNCHANGED FOR DOUBLE
+regardless of the matrix's own `T`, and the summed value is rounded to
+`T` exactly once, at assembly, the same "computed in double first, cast
+once" discipline `BasicJacobiPreconditioner<T>`/`BasicSsorPreconditioner<T>`
+already used before this change (now one step earlier: the matrix itself
+carries the already-rounded `T` values, rather than the preconditioner
+rounding them per build). The `GhostPattern` `from_triplets` derives is
+pure rank/index metadata with no value in it at all, so it is identical
+for every `T` -- there is nothing about it `T` could change.
+
+`apply(x, y)` takes and returns `BasicDistVector<T>`: each CSR product
+widens its `T` matrix value and `T` vector entry to `double` before
+multiplying and accumulating (the SAME widen-before-arithmetic rule
+`BasicDistVector<T>::dot`/`norm2` already apply), and the accumulated row
+sum is cast back to `T` once, at the end. For `T = double` every one of
+those casts is the identity, so `apply()`'s arithmetic over `double` is
+bit for bit unchanged from before this stage.
+
+`BasicJacobiPreconditioner<T>`/`BasicSsorPreconditioner<T>` now build
+`from_matrix()` a `BasicDistSparseMatrix<T>` matching their OWN `T`,
+rather than always a `double` one: the inverse diagonal (Jacobi), or the
+diagonal-block CSR values and the sweep diagonal (SSOR), widen the
+matrix's already-`T` entries to `double` for the division and the
+zero-diagonal check (full precision, no more rounding error than the
+division's own), then cast the result to `T` once and store it that way;
+every `apply()` call afterwards reads the already-`T` values with no
+further cast. Rounding once rather than per application is not
+separately mutation-tested: a `static_cast<T>` of a value that never
+changes between calls is a pure, deterministic function of that value,
+so the two orderings are numerically identical call for call and no test
+could observe a difference (`preconditioner.hpp`'s own header comment
+carries the full argument). `JacobiPreconditioner`/`SsorPreconditioner`
+(the `T = double` aliases) take a plain `DistSparseMatrix` exactly as
+before this stage -- every existing call site is source-unchanged.
+`test/linalg/dist_sparse_matrix_float_test.cpp` and
+`test/parallel/dist_sparse_matrix_float_mpi_test.cpp` exercise a
+genuinely distributed, NON-diagonal SPD `BasicDistSparseMatrix<float>`
+(the periodic 1-D Laplacian, real `GhostPattern`, 1/2/3 ranks) with both
+preconditioners built directly from it -- the diagonal
+matrix-free operator `test/linalg/gmres_pcg_float_test.cpp`'s own rows
+use is deliberately too simple to exercise ghost exchange or a
+non-trivial preconditioner, and this pairing is what does.
 
 ## Data layout: owned, then ghost
 

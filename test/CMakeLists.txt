@@ -1106,6 +1106,10 @@ if(FUSE_ENABLE_MPI)
   # gmres() over BasicDistVector<float>, over a real MPI_COMM_WORLD.
   # RANKS 2 3: built here, run on the host.
   fuse_add_mpi_test(parallel gmres_float_mpi LIBS fuse::linalg RANKS 2 3 LABELS linalg)
+  # BasicDistSparseMatrix<float> (the X4 stage of the S8 linalg track):
+  # the periodic 1-D Laplacian, SSOR-preconditioned PCG, over a real
+  # MPI_COMM_WORLD. RANKS 2 3: built here, run on the host.
+  fuse_add_mpi_test(parallel dist_sparse_matrix_float_mpi LIBS fuse::linalg RANKS 2 3 LABELS linalg)
   # fuse::linalg::make_participant_set_reducer(),
   # over a REAL MPI_COMM_WORLD -- the Reducer window-/ordinary-Newton
   # regions build when RegionRuntime::participants is a proper subset of
@@ -1462,6 +1466,13 @@ fuse_add_gtest(linalg basic_dist_vector)
 # emulated ranks; axpy/scale elementwise in float, exact data).
 fuse_add_gtest(linalg basic_dist_vector_algebra)
 fuse_add_gtest(linalg dist_sparse_matrix THROWS)
+# BasicDistSparseMatrix<T> at T = float (the X4 stage of the S8 linalg
+# track): a genuinely distributed, non-diagonal SPD operator (the
+# periodic 1-D discrete Laplacian), built and applied natively in float
+# with a real GhostPattern, on 1/2/3 emulated ranks -- paired with
+# BasicJacobiPreconditioner<float>/BasicSsorPreconditioner<float> built
+# directly from this matrix, not from a double one.
+fuse_add_gtest(linalg dist_sparse_matrix_float)
 fuse_add_gtest(linalg comm)
 fuse_add_gtest(linalg collective_agreement)
 fuse_add_gtest(linalg emulated_ranks)
