@@ -173,11 +173,20 @@ if [ "$UNAME_S" = "Darwin" ]; then
 else
   LD_DEBUG=libs "$BIN" >"$RUN_LOG" 2>&1
   RUN_STATUS=$?
-  # LD_DEBUG=libs prints lines such as "trying file=/opt/hdf5/lib/libhdf5.so.310".
-  # Not verified on Linux in this environment (Darwin-only host) -- see
-  # docs/user/lowfive.md's "Linux" note.
-  HDF5_PATHS=$(grep -oE 'file=[^[:space:];]*/libhdf5\.so[0-9.]*' "$RUN_LOG" | sed 's/^file=//' | sort -u)
-  HDF5_HL_PATHS=$(grep -oE 'file=[^[:space:];]*/libhdf5_hl\.so[0-9.]*' "$RUN_LOG" | sed 's/^file=//' | sort -u)
+  # LD_DEBUG=libs prints "trying file=..." once per candidate directory ld.so
+  # walks while searching a library's RPATH/LD_LIBRARY_PATH/default path --
+  # but measured on a real host (issue #16's own selftest,
+  # tools/probe-hdf5-images-selftest.sh, on glibc/perlmutter): when an
+  # RPATH has exactly one directory and the library is found there on the
+  # first attempt, glibc logs no "trying file=" line for it at all, only
+  # "calling init:"/"calling fini:" with the full resolved path -- which
+  # DOES appear for every loaded image regardless of how it was found
+  # (every ELF shared object has an init array, even an empty one). Union
+  # both forms so neither search shape is missed.
+  HDF5_PATHS=$(grep -oE '(file=|calling (init|fini): )[^[:space:];]*/libhdf5\.so[0-9.]*' "$RUN_LOG" \
+                 | sed -E 's/^(file=|calling (init|fini): )//' | sort -u)
+  HDF5_HL_PATHS=$(grep -oE '(file=|calling (init|fini): )[^[:space:];]*/libhdf5_hl\.so[0-9.]*' "$RUN_LOG" \
+                    | sed -E 's/^(file=|calling (init|fini): )//' | sort -u)
 fi
 
 N_HDF5=$(printf '%s\n' "$HDF5_PATHS" | grep -c . || true)

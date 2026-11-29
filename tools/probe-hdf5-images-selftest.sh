@@ -94,7 +94,11 @@ get_hdf5_named_images() {
   if [ "$UNAME_S" = "Darwin" ]; then
     grep -oE '/[^[:space:]]*/libhdf5\.[0-9][0-9A-Za-z.]*\.dylib' "$log" | sort -u
   else
-    grep -oE 'file=[^[:space:];]*/libhdf5\.so[0-9.]*' "$log" | sed 's/^file=//' | sort -u
+    # See probe-hdf5-images.sh's own comment on why both forms are needed:
+    # "trying file=" is absent when an RPATH with exactly one directory
+    # resolves on the first attempt (measured with THIS selftest).
+    grep -oE '(file=|calling (init|fini): )[^[:space:];]*/libhdf5\.so[0-9.]*' "$log" \
+      | sed -E 's/^(file=|calling (init|fini): )//' | sort -u
   fi
 }
 
