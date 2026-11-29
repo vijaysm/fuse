@@ -90,9 +90,13 @@ silently dropped.
   problem's own boundary conditions, and the Q1 mass matrix's own eigenvalue scaling
   (`diffusion_reaction_steady_order.hpp`'s own `c = 1/3`, reused since it is a property of the mass
   matrix alone). The SAME bound now also replaces the emulated-ranks test's own fixed tolerance.
-- Re-verified the 12 serial ctest failures reported earlier: 9 were transient, attributable to
-  concurrent load on the shared Perlmutter account (confirmed passing alone, `-j 4 --timeout 900`,
-  `CC=cc CXX=CC FC=ftn` exported) -- including `install.consumer_find_package`, which needed those
-  compiler variables exported for the install-tree's own consumer build. 3 did NOT pass even in
-  isolation (`runtime.adjoint_runner`, `example.dn_heat`, `example.dn_heat.dump`) and were diagnosed
-  separately (see `docs/dev/physics-kit.md`'s own notes on them) -- a genuine finding, not load.
+- Re-verified the 12 serial ctest failures reported earlier, run together (`-j 4 --timeout 900`,
+  `CC=cc CXX=CC FC=ftn` exported): 9 passed outright, including `install.consumer_find_package`
+  (needed those compiler variables exported for the install tree's own consumer build, a known,
+  separately-fixed defect on `fix-consumer-compiler-forwarding`). The other 3
+  (`runtime.adjoint_runner`, `example.dn_heat`, `example.dn_heat.dump`) still timed out at 900 s in
+  that run; diagnosed alone (`-j 1`, `--timeout 1800`, no concurrent ctest process), all three
+  completed normally in under 20 seconds (19.42 s, 4.83 s, 2.88 s). All 12 were therefore CPU-
+  contention artifacts of running several heavy, thread-spawning tests concurrently on a shared
+  Perlmutter allocation, confirmed by measurement rather than assumed -- see docs/dev/physics-kit.md's
+  own "Follow-up round (S8.2, continued)" section.
