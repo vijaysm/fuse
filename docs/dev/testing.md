@@ -567,6 +567,20 @@ compile is inconclusive, one whose test cannot run here is not assessed, and
 one whose behaviour is undefined is neither.
 
 
+## A restored source must be newer than the mutant's objects
+
+`tools/mutate.py` builds one test target per mutation and restores the source
+by copy-back. The build tool rebuilds an object only when a source's
+modification time is greater than the object's. On a file system with
+one-second timestamp resolution (Lustre scratch on Perlmutter) the restored
+source could carry the same time as the object just compiled from the mutant,
+so that object was kept: later rows ran against a mutant, a second run in the
+same build tree reported 20 of 65 physics-kit rows `NO-BASELINE`, and isolated
+rows reported `SURVIVED` or `NO-BASELINE` at random while the same tests passed
+when run by hand. Every write the runner makes (the mutant and the restore) now
+sets the file's time two whole seconds ahead of the clock, which forces the
+rebuild at any timestamp resolution.
+
 ## A counter must not be incremented inside a condition
 
 ```cpp
