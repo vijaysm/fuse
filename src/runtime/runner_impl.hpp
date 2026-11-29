@@ -1166,8 +1166,9 @@ struct RegionRuntime {
   /// runtime/window_coupler.hpp); appended at the end of every period
   /// this region solved (run_region_newton(), iteration.cpp, right after
   /// the committing evaluation succeeds). Each inner vector capped at
-  /// `predictor_extrapolation_order + 1` entries -- the most that
-  /// function's own polynomial fit ever reads -- oldest evicted first.
+  /// `max(predictor_extrapolation_order, 1) + 1` entries (the order is
+  /// clamped up to 1 first) -- the most that function's own polynomial
+  /// fit ever reads -- oldest evicted first.
   std::vector<std::vector<std::pair<Rational, double>>> predictor_history;
 };
 

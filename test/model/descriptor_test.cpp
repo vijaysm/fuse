@@ -493,11 +493,11 @@ TEST(Descriptor, RejectsCorruptedWindowScopeDtPolicy) {
 }
 
 // Same shape, one byte later: the trailing WaveformIteration byte (v8) used
-// to be the actual last byte serialize() writes for this graph; v14's own
-// 164-byte block plus v16's own 5-byte predictor block (see
-// RejectsCorruptedWindowScopeDtPolicy) now follow it unconditionally, so
-// it must be refused 164+5=169 bytes before the new end, not at the new
-// last byte.
+// to be the actual last byte serialize() writes for this graph (base offset
+// 1, not RejectsCorruptedWindowScopeDtPolicy's own base 2); v14's own
+// 164-byte block plus v16's own 5-byte predictor block now follow it
+// unconditionally, so it must be refused 1+164+5=170 bytes before the new
+// end, not at the new last byte.
 TEST(Descriptor, RejectsCorruptedWindowScopeIteration) {
   CouplingGraph g;
   const auto c = g.add_component(

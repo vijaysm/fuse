@@ -2654,8 +2654,10 @@ Result<void> Runner::Impl::run_region_newton(ComponentSet& components,
   // converged value) pair per stacked element -- `x` is the SAME
   // converged iterate the commit above just persisted (the solve above
   // mutates it in place; the commit neither reads nor writes a different
-  // vector). Capped at `predictor_extrapolation_order + 1` entries, the
-  // most `extrapolate_boundary_value()` ever reads; oldest evicted first.
+  // vector). Capped at `max(predictor_extrapolation_order, 1) + 1` entries
+  // (the order is clamped up to 1 first, so order 0 still keeps 2 -- one
+  // more than the order alone would give), the most `extrapolate_
+  // boundary_value()` ever reads; oldest evicted first.
   if (R.predictor == IterationPredictor::Extrapolate) {
     if (R.predictor_history.size() != R.n) R.predictor_history.resize(R.n);
     const Rational period_end = Rational{period_index + 1} * plan.period();
