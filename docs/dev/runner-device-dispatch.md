@@ -190,7 +190,7 @@ The flag-on build was run against the same verification rows as the flag-off one
 | `gray_scott_reference` | 462.9 s | 471.4 s |
 | `fsi_stokes_mms` | 55.1 s | 470.7 s |
 | `fsi_transient` | 57.3 s | 124.0 s (passes only with the refinement step below) |
-| `fsi_energy_diag` | pass | 5 of 6 cases pass; `LongRunEnergyIsBounded` skipped |
+| `fsi_energy_diag` | pass | at measurement time: 5 of 6 cases pass, `LongRunEnergyIsBounded` skipped (GitHub issue #13; the skip is since removed -- see finding 4 below) |
 | `gray_scott_mms` / `multirate`, `fsi_beam` / `coupled`, `example.gray_scott` (+omp) | pass | pass |
 | `example.fsi_channel` (+omp) | pass | disabled |
 
@@ -230,14 +230,25 @@ finite-difference energy budget) and `example.fsi_channel`, all accuracy stalls 
    it, and the flag-off build diverges too under `--accel none` or `aitken` at the same periods. The
    two example rows are `DISABLED` (visible in `ctest -N`, not hidden) when the flag is ON. The
    `fsi_*` verification rows still run under the flag.
-4. `fsi_energy_diag`'s 480-period coupled run under the flag is not reproducible run to run: two
-   runs of one binary agree bitwise through period 71, fork at 1e-12 at period 72, and 11 of 15 runs
-   then fail to converge at period 140 (the flag-off binary is bitwise identical over all 480
+4. `fsi_energy_diag`'s 480-period coupled run under the flag was not reproducible run to run: two
+   runs of one binary agreed bitwise through period 71, forked at 1e-12 at period 72, and 11 of 15
+   runs then failed to converge at period 140 (the flag-off binary was bitwise identical over all 480
    periods, two runs). An uninitialised read and code layout were ruled out directly
    (`-ftrivial-auto-var-init=zero/pattern` and GCC's `-Wmaybe-uninitialized` on the TU; the same
-   source rebuilt fails 2 of 3). What remains is the device triangular solve, which refinement makes
-   accurate but not bitwise. That case is `GTEST_SKIP`ped under the flag. Host triangular solves
-   from the device-refactored factors would close it.
+   source rebuilt failed 2 of 3). What remained was the device triangular solve, which refinement
+   made accurate but not bitwise (GitHub issue #13). **Fix (this entry updated when the fix landed):**
+   `examples/common/sparse_solve_backend.hpp`'s `solve()` now runs BOTH triangular solves (the
+   primary solve and the iterative-refinement correction) on the host, against L/U factors
+   `cusolverRfExtractSplitFactorsHost` pulls back from the device refactorisation -- a
+   single-threaded CSR forward/backward substitution performs the same operations in the same order
+   every call, unlike a GPU solve kernel's own block/warp scheduling. The refactorisation itself
+   stays on the device. The `GTEST_SKIP()` is removed; `LongRunEnergyIsBounded` now also asserts a
+   second independent 480-period run matches the first BITWISE at every step, not merely the
+   aggregate energy-ratio bound. See `docs/dev/device-resident-arcs.md` is not the right cross-
+   reference here (that page covers Runner device residency, not the examples' own LU backend) --
+   the design rationale lives in `sparse_solve_backend.hpp`'s own top-of-file comment. Measured pass
+   counts for this fix are recorded in the perlmutter build notes
+   (`compute_details('ssh:perlmutter')`), not duplicated here to avoid two sources of truth drifting.
 
 A fixed-point coupling iteration converges through a rounding floor, and anything that moves that
 floor by kappa times epsilon (a different solver, a different pivot order, a different FMA
