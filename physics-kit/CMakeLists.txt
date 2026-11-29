@@ -34,6 +34,8 @@ add_library(fuse_physics_kit
   src/fe/generic_operators.cpp
   src/fe/boundary_condition.cpp
   src/fe/diffusion_reaction_system.cpp
+  src/fe/point_locator.cpp
+  src/fe/fe_transfer.cpp
 )
 add_library(fuse::physics_kit ALIAS fuse_physics_kit)
 

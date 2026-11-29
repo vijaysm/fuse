@@ -58,6 +58,14 @@ fuse_add_gtest(physics diffusion_reaction_transient SRC_DIR . NO_LAYER_LIB LIBS 
 fuse_add_gtest(physics diffusion_reaction_steady_order SRC_DIR . NO_LAYER_LIB LIBS fuse::physics_kit)
 fuse_add_gtest(physics diffusion_reaction_steady_order_fine SRC_DIR . NO_LAYER_LIB LIBS fuse::physics_kit)
 
+# S8.1/S8.2 FE transfer: the point locator, the consistent/conservative
+# transfer builders (fe_transfer.hpp), their convergence under mesh
+# refinement, and partition independence on 2 and 3 EMULATED ranks.
+fuse_add_gtest(physics fe_point_locator SRC_DIR . NO_LAYER_LIB LIBS fuse::physics_kit)
+fuse_add_gtest(physics fe_transfer SRC_DIR . NO_LAYER_LIB LIBS fuse::physics_kit)
+fuse_add_gtest(physics fe_transfer_convergence SRC_DIR . NO_LAYER_LIB LIBS fuse::physics_kit)
+fuse_add_gtest(physics fe_transfer_emulated_ranks SRC_DIR . NO_LAYER_LIB LIBS fuse::physics_kit)
+
 # The collective mesh contract over a real communicator: owned
 # counts sum to the global total and a ghost vertex's global id agrees with its
 # owner's; refusals through fuse::agree_outcome. Registered HERE, where
@@ -84,6 +92,15 @@ endif()
 fuse_tests_gated_by(FUSE_ENABLE_MPI physics_dof_map_mpi_test.cpp)
 if(FUSE_ENABLE_MPI)
   fuse_add_mpi_test(parallel physics_dof_map_mpi SRC_DIR . RANKS 2 3 LIBS fuse::physics_kit fuse::field)
+endif()
+
+# fe_transfer's own partition independence over a real communicator -- the
+# same body (fe_transfer_shared_bodies.hpp) fe_transfer_emulated_ranks_
+# test.cpp runs on emulated ranks at tier 0. Same gating convention as
+# physics_mesh_mpi_test.cpp above; never run in this environment.
+fuse_tests_gated_by(FUSE_ENABLE_MPI physics_fe_transfer_mpi_test.cpp)
+if(FUSE_ENABLE_MPI)
+  fuse_add_mpi_test(parallel physics_fe_transfer_mpi SRC_DIR . RANKS 2 3 LIBS fuse::physics_kit fuse::field)
 endif()
 
 # The same audit test/CMakeLists.txt runs over test/<layer>/: a *_test.cpp in
