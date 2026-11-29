@@ -1,5 +1,13 @@
 # Soma import: per-file and per-case evidence table
 
+**Status (2026-11-29, retire-upstream, commit 188d1d04):** every file this table classifies
+`superseded`, `ported`, `history` or `infrastructure-superseded` (157 of the 181 rows below) has
+been physically removed from `upstream/soma/`. `UPSTREAMS.lock`'s `[soma].superseded` list now
+carries all 157 paths (the 95 it already recorded plus the 62 this port added once each of the
+`ported`/`history`/`infrastructure-superseded` groups below was confirmed). The remaining 24 files
+(`partially ported`, `missing`, `likely_covered_partial`) are still on disk; the tables below are
+unchanged and remain the evidence for why each group was disposed of the way it was.
+
 Every row below is backed by a grepped, diffed, or
 directly-read piece of evidence computed from the working tree; none is asserted from memory.
 
