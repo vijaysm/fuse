@@ -57,12 +57,15 @@ fuse_add_gtest(physics diffusion_reaction_transient SRC_DIR . NO_LAYER_LIB LIBS 
 fuse_add_gtest(physics diffusion_reaction_steady_order SRC_DIR . NO_LAYER_LIB LIBS fuse::physics_kit)
 fuse_add_gtest(physics diffusion_reaction_steady_order_fine SRC_DIR . NO_LAYER_LIB LIBS fuse::physics_kit)
 
-# S8.1/S8.2 FE transfer: the point locator, the consistent/conservative
-# transfer builders (fe_transfer.hpp), their convergence under mesh
-# refinement, and partition independence on 2 and 3 EMULATED ranks.
+# S8.1/S8.2 FE transfer: the point locator, the consistent/conservative/
+# Galerkin-projection transfer builders (fe_transfer.hpp), their
+# convergence under mesh refinement, and partition independence on 2 and
+# 3 EMULATED ranks (all three variants, round-2: the conservative and
+# Galerkin rows previously had none).
 fuse_add_gtest(physics fe_point_locator SRC_DIR . NO_LAYER_LIB LIBS fuse::physics_kit)
 fuse_add_gtest(physics fe_transfer SRC_DIR . NO_LAYER_LIB LIBS fuse::physics_kit)
 fuse_add_gtest(physics fe_transfer_convergence SRC_DIR . NO_LAYER_LIB LIBS fuse::physics_kit)
+fuse_add_gtest(physics fe_transfer_galerkin SRC_DIR . NO_LAYER_LIB LIBS fuse::physics_kit)
 fuse_add_gtest(physics fe_transfer_emulated_ranks SRC_DIR . NO_LAYER_LIB LIBS fuse::physics_kit)
 
 # The collective mesh contract over a real communicator: owned
