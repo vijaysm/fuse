@@ -170,15 +170,29 @@ MOAB-backed meshes stay host-resident; their weights are built on the host and m
   would silently filter on the wrong axis whenever that axis is not axis 0. For dim >= 2 every
   broad phase applies the IDENTICAL per-axis box test the nested loop does, so the candidate set
   and the accumulation order into the triplet map match exactly regardless of which one ran
-  (`SupermeshDevice.ThreeDimensionalDeviceBroadPhaseMatchesHostExactly`,
-  `SupermeshDevice.OneDimensionalStaysOnHostBroadPhaseUnderDeviceToo`,
-  `Supermesh.HostIndexedCandidatesMatchBruteForceIn2DAnd3D`). The clip itself (`intersect`,
-  r3d/r2d) stays host-only. The call path (`r3d_init_tet`/`r3d_clip`/`r3d_reduce`,
-  `r2d_init_poly`/`r2d_clip`/`r2d_reduce`) has no recursion, no heap allocation and only fixed-size
-  stack buffers, so it is algorithmically device-portable, but three build-system obstacles block it:
-  the vendored TUs are plain C with no `KOKKOS_FUNCTION` annotation, `r3d_clip`'s debug path calls
-  `fprintf(stderr, ...)` under `#if !defined(NDEBUG)`, and the TUs are compiled as C, not C++ (nvcc
-  identifies device code by language).
+  (`SupermeshDevice.OneDimensionalStaysOnHostBroadPhaseUnderDeviceToo`,
+  `Supermesh.HostIndexedCandidatesMatchBruteForceIn2DAnd3D`).
+  **The clip itself also runs on the device** (GitHub issue #15, `fuse::device::clip_measures`,
+  `include/fuse/backend/supermesh_clip_device.hpp`): the vendored r3d/r2d call path
+  (`r3d_init_tet`/`r3d_clip`/`r3d_reduce`, `r2d_init_poly`/`r2d_clip`/`r2d_reduce`) has no recursion,
+  no heap allocation and only fixed-size stack buffers, so it was already algorithmically
+  device-portable, but three build-system obstacles blocked it directly: the vendored TUs are plain C
+  with no `KOKKOS_FUNCTION` annotation, `r3d_clip`'s debug path calls `fprintf(stderr, ...)` under
+  `#if !defined(NDEBUG)`, and the TUs are compiled as C, not C++ (nvcc identifies device code by
+  language). Rather than patch the vendored copy (fragile across an `UPSTREAMS.lock` bump) or widen
+  `cmake/FuseDependencies.cmake`'s r3d/r2d fetch to a C++ compile, `supermesh_clip_device.hpp` is a
+  clean-room, FUSE-owned, header-only port of exactly the subset `intersect()` calls, restricted to
+  `polyorder == 0` (volume/area only -- the only order this builder ever asks for), included from
+  `supermesh.cpp` itself (a translation unit nvcc_wrapper already compiles as CUDA C++ on a
+  Kokkos-CUDA build). Every operation is the same operation, in the same order, as the corresponding
+  vendored line, so Host mode is bitwise unaffected (the host branch never includes this header) and
+  Device mode agrees with Host to `1e-12` relative -- the gap is nvcc's default FMA contraction
+  folding a multiply-add the host compiler leaves as two roundings, a codegen difference, not an
+  algorithmic one. Tests: `supermesh_clip_device_test.cpp` (the kernel itself, against closed-form
+  references independent of `supermesh.cpp`'s own private `intersect()`),
+  `SupermeshDevice.ThreeDimensionalDeviceClipMatchesHostWithinTolerance` and
+  `SupermeshDevice.TwoDimensionalDeviceClipMatchesHostWithinTolerance` (the full builder, against the
+  real host path), and a `backend.supermesh_clip_device` ctest row.
 - **Halo and migration.** Pack (`fuse::native::device::pack_to`/`pack_fanout`), exchange
   (`exchange_migration_buffers<Space>`) and the receive-side merge (`dedup_by_gid`, the renumbering
   pass, face-CSR gather) run on the device end to end with a self-describing wire format; a full halo

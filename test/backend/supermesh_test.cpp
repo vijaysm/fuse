@@ -1642,13 +1642,41 @@ class SupermeshExecutionSpaceEnvGuard {
 
 }  // namespace
 
-TEST(SupermeshDevice, ThreeDimensionalDeviceBroadPhaseMatchesHostExactly) {
+// GitHub issue #15's own acceptance criterion ("device results match host
+// within a stated tolerance") replaces what used to be an EXACT comparison
+// here: before supermesh_clip_device.hpp existed, Device mode only moved the
+// broad phase to the device and still called the HOST `intersect()` for
+// every candidate pair, so bitwise equality with the host path was exact by
+// construction (same host code, same inputs, same order). Now the clip
+// itself also runs as a device kernel (fuse::device::clip_measures), and
+// while every arithmetic operation is ported line for line from the host
+// code (supermesh_clip_device.hpp's own top comment), nvcc's default
+// fused-multiply-add (FMA) contraction can fold an `a*b+c` sequence the host
+// compiler leaves as two roundings into one on the device -- a genuine
+// codegen difference, not an algorithmic one. `kDeviceClipRelTol` is the
+// FUSE convention already used for an analogous device/host numerical
+// comparison (`MlsWeightsDevice.DeviceMatchesHostStructureAndValuesWithinTolerance`,
+// docs/dev/device-resident-arcs.md: "1e-12 relative"); the STRUCTURAL
+// fields (which triplets exist at all, and the bound-preservation verdict,
+// which is a direct consequence of those same triplets) stay an EXACT
+// comparison, because the candidate set and the accumulation order are
+// still identical to the host path -- only the triplet VALUES carry the
+// device-codegen tolerance.
+constexpr double kDeviceClipRelTol = 1e-12;
+
+void expect_near_relative(double host, double device, double rel_tol, const char* what) {
+  const double scale = std::max(1.0, std::abs(host));
+  EXPECT_NEAR(host, device, rel_tol * scale) << what;
+}
+
+TEST(SupermeshDevice, ThreeDimensionalDeviceClipMatchesHostWithinTolerance) {
   // Same 3x3x3 -> 4x4x4 pair as ThreeDimensionalNonMatchingIsExactlyConservative
   // (above): no interior face plane shared, every weight from a genuine
   // clip. dim == 3 is exactly device_candidate_pairs's own box test, so the
-  // candidate set -- and therefore every accumulated triplet, in the same
-  // accumulation order -- is identical to the host brute force's, not
-  // merely close.
+  // candidate set -- and therefore which triplets exist, in the same
+  // accumulation order -- is identical to the host brute force's; only the
+  // triplet VALUES (now computed by a device clip kernel) carry
+  // kDeviceClipRelTol.
   auto p = pair_of("generated:box:3x3x3", "generated:box:4x4x4");
   ASSERT_TRUE(p != nullptr);
 
@@ -1672,12 +1700,48 @@ TEST(SupermeshDevice, ThreeDimensionalDeviceBroadPhaseMatchesHostExactly) {
   EXPECT_EQ(host_w.col, device_w.col);
   ASSERT_EQ(host_w.val.size(), device_w.val.size());
   for (std::size_t k = 0; k < host_w.val.size(); ++k) {
-    EXPECT_DOUBLE_EQ(host_w.val[k], device_w.val[k]) << "triplet " << k;
+    expect_near_relative(host_w.val[k], device_w.val[k], kDeviceClipRelTol, "triplet value");
   }
-  EXPECT_DOUBLE_EQ(host_w.max_row_defect, device_w.max_row_defect);
-  EXPECT_DOUBLE_EQ(host_w.max_col_defect, device_w.max_col_defect);
-  EXPECT_DOUBLE_EQ(host_w.min_src_coverage, device_w.min_src_coverage);
-  EXPECT_DOUBLE_EQ(host_w.min_tgt_coverage, device_w.min_tgt_coverage);
+  expect_near_relative(host_w.max_row_defect, device_w.max_row_defect, kDeviceClipRelTol, "max_row_defect");
+  expect_near_relative(host_w.max_col_defect, device_w.max_col_defect, kDeviceClipRelTol, "max_col_defect");
+  expect_near_relative(host_w.min_src_coverage, device_w.min_src_coverage, kDeviceClipRelTol, "min_src_coverage");
+  expect_near_relative(host_w.min_tgt_coverage, device_w.min_tgt_coverage, kDeviceClipRelTol, "min_tgt_coverage");
+  EXPECT_EQ(host_w.monotone, device_w.monotone);
+}
+
+TEST(SupermeshDevice, TwoDimensionalDeviceClipMatchesHostWithinTolerance) {
+  // The planar triangulation pair TwoDimensionalNonMatchingIsExactlyConservative
+  // (above) uses on the host: 3x3 quads (two triangles each) against 4x4
+  // quads, no shared interior planes, every weight from a genuine clip.
+  // dim == 2 exercises clip_2d/init_poly_2d/reduce_area_2d, the 2D half of
+  // supermesh_clip_device.hpp that the 3D test above does not reach.
+  const PlanarTriangulation src(3, false);
+  const PlanarTriangulation tgt(4, false);
+
+  fuse::RemapWeights host_w;
+  {
+    SupermeshExecutionSpaceEnvGuard guard("host");
+    const auto r = fuse::build_supermesh_weights(src, tgt, 2);
+    ASSERT_TRUE(r.ok()) << r.error().code << ": " << r.error().message;
+    host_w = r.value();
+  }
+  fuse::RemapWeights device_w;
+  {
+    SupermeshExecutionSpaceEnvGuard guard("device");
+    const auto r = fuse::build_supermesh_weights(src, tgt, 2);
+    ASSERT_TRUE(r.ok()) << r.error().code << ": " << r.error().message;
+    device_w = r.value();
+  }
+
+  ASSERT_EQ(host_w.row.size(), device_w.row.size());
+  EXPECT_EQ(host_w.row, device_w.row);
+  EXPECT_EQ(host_w.col, device_w.col);
+  ASSERT_EQ(host_w.val.size(), device_w.val.size());
+  for (std::size_t k = 0; k < host_w.val.size(); ++k) {
+    expect_near_relative(host_w.val[k], device_w.val[k], kDeviceClipRelTol, "triplet value");
+  }
+  expect_near_relative(host_w.max_row_defect, device_w.max_row_defect, kDeviceClipRelTol, "max_row_defect");
+  expect_near_relative(host_w.max_col_defect, device_w.max_col_defect, kDeviceClipRelTol, "max_col_defect");
   EXPECT_EQ(host_w.monotone, device_w.monotone);
 }
 
