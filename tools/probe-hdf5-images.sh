@@ -175,14 +175,17 @@ else
   RUN_STATUS=$?
   # LD_DEBUG=libs prints "trying file=..." once per candidate directory ld.so
   # walks while searching a library's RPATH/LD_LIBRARY_PATH/default path --
-  # but measured on a real host (issue #16's own selftest,
-  # tools/probe-hdf5-images-selftest.sh, on glibc/perlmutter): when an
-  # RPATH has exactly one directory and the library is found there on the
-  # first attempt, glibc logs no "trying file=" line for it at all, only
+  # but measured on a real host (glibc/perlmutter, with the same stub
+  # libhdf5.so.900 tools/hdf5-image-selftest/fake_hdf5.c builds, run
+  # directly under LD_DEBUG=libs before this fix existed): when an RPATH
+  # has exactly one directory and the library is found there on the first
+  # attempt, glibc logs no "trying file=" line for it at all, only
   # "calling init:"/"calling fini:" with the full resolved path -- which
   # DOES appear for every loaded image regardless of how it was found
   # (every ELF shared object has an init array, even an empty one). Union
-  # both forms so neither search shape is missed.
+  # both forms so neither search shape is missed; this fix together with
+  # the embedded-HDF5 detection above is what
+  # tools/probe-hdf5-images-selftest.sh now exercises end to end.
   HDF5_PATHS=$(grep -oE '(file=|calling (init|fini): )[^[:space:];]*/libhdf5\.so[0-9.]*' "$RUN_LOG" \
                  | sed -E 's/^(file=|calling (init|fini): )//' | sort -u)
   HDF5_HL_PATHS=$(grep -oE '(file=|calling (init|fini): )[^[:space:];]*/libhdf5_hl\.so[0-9.]*' "$RUN_LOG" \
