@@ -252,6 +252,8 @@ area 2  perimeter 6  boundary sides 16  stiffness row sum -2.2e-16
 | `fe/parallel_environment.hpp` | `ParallelEnvironment`: a `fuse::linalg::Reducer` plus a `fuse::linalg::GhostExchanger` factory, carrying nothing MPI-typed. `make_serial_parallel_environment()`/`make_mpi_parallel_environment(comm_f)` build one; `DofMap` and `AlgebraicSystem` each take one directly, as an alternative to their own Fortran-communicator constructor. |
 | `fe/algebraic_system.hpp` | `AlgebraicSystem`: `assemble_matrix()` and `assemble_vector()` take a callback per element and return a `fuse::linalg::DistSparseMatrix` or fill a `DistVector`; `eliminate_dirichlet_rows()` applies symmetric Dirichlet elimination to a triplet list. |
 | `fe/generic_operators.hpp` | Element kernels: `element_mass_matrix()`, `element_stiffness_matrix()`, `element_load_vector()` for a source function, and `element_transient_reaction_diffusion()`, the Crank-Nicolson residual and analytic Jacobian of `u_t = laplace(u) + R(u)` for a quadratic reaction `R(u) = alpha u^2 + beta coupled + source`. |
+| `fe/point_locator.hpp` | `PointLocator`: given a physical point, finds which element contains it and that point's own reference coordinates. `make_mesh_point_locator(mesh)` builds one over a `Mesh`'s own elements. |
+| `fe/fe_transfer.hpp` | `build_fe_consistent_transfer_weights()`/`build_fe_conservative_transfer_weights()`: a `fuse::RemapWeights` (wrap in `fuse::WeightsOperator` for the `fuse::LinearOperator` interface) that samples or conservatively projects a scalar field between two independently-built, non-matching meshes. The `_distributed` variants and `gather_source_field_replica()`/`gather_global_dof_values()` do the same thing across ranks. See "Transferring a field between non-matching meshes" below. |
 
 ## Conventions to know
 
@@ -335,6 +337,54 @@ mass operator. `physics.diffusion_reaction_transient` measures second order for 
 ROS22, and `physics.diffusion_reaction_steady_order` measures the spatial order of a nonlinear steady
 solve for bilinear and biquadratic quadrilaterals and trilinear hexahedra.
 
+## Transferring a field between non-matching meshes
+
+Two independently-built `Mesh`/`DofMap`/`Basis` triples -- a structural mesh and a fluid mesh, say,
+neither one derived from the other -- need a field sampled or conservatively projected from one to the
+other. `fe/fe_transfer.hpp` builds that as a `fuse::RemapWeights`, which `fuse::WeightsOperator` turns
+into a `fuse::LinearOperator` (so `apply`/`apply_transpose`/`row_sums`/`col_sums`/`signature` all work).
+Persisting one through `fuse::backend`'s own `write_transfer_map`/`read_transfer_map`
+(`transfer_map_io.hpp`) needs a `fuse::MeshView` adapter over the DofMap's own local index space, not
+provided here.
+
+```cpp
+#include "fuse/backend/weights_operator.hpp"
+#include "fuse_physics/fe/fe_transfer.hpp"
+
+using namespace fuse::physics::fe;
+
+BasisRegistry registry;
+DofMap source_dof_map(source_mesh, {Variable{"u", FieldBasisFamily::LagrangeNodal, 1, BasisContinuity::cG, 1}},
+                      registry);
+auto source = make_fe_field_source(source_mesh, source_dof_map, /*variable=*/0, registry).value();
+
+// Consistent: sample the source field AT a set of physical points.
+auto h = build_fe_consistent_transfer_weights(source, target_points);
+fuse::WeightsOperator op(h.value());
+std::vector<double> y(op.rows());
+op.apply(source_dof_values, y, /*components=*/1);
+
+// Conservative: project the source field onto a TARGET mesh's own dofs,
+// conserving the total over whatever the target mesh covers.
+auto target = make_fe_field_source(target_mesh, target_dof_map, 0, registry).value();
+auto p = build_fe_conservative_transfer_weights(source, target, /*quadrature_degree=*/4);
+```
+
+`make_fe_field_source()` reads the mesh's own element 1 as every element's `GeometryVariant` (a
+mixed-topology mesh is not supported) and resolves the matching `Basis` from `registry`; both builders
+are scoped to a scalar (`components == 1`) variable. A target point/quadrature point the locator cannot
+place inside the source mesh is refused by default (`E-PHYSICS-TRANSFER-UNCOVERED`); pass
+`TransferCoveragePolicy::Zero` to leave that row all-zero instead and keep going.
+
+**Across ranks.** `gather_source_field_replica(source, environment)` replicates the whole source field
+(geometry and global dof ids) across a `ParallelEnvironment`'s ranks; `gather_global_dof_values()` does
+the same for the field's own values, once per period if they change.
+`build_fe_consistent_transfer_weights_distributed()`/`build_fe_conservative_transfer_weights_distributed()`
+then build the SAME two kinds of operator against that replica, each rank producing its own OWNED
+rows -- point for point identical to what a single-rank run of the same global problem would produce
+(measured on 2 and 3 ranks, both emulated and over a real communicator; see
+[](../dev/physics-kit.md)'s own "FE transfer" section).
+
 ## Limitations
 
 - **A Rosenbrock integrator needs a Jacobian action for tight stage tolerances.** Without one it
@@ -372,6 +422,14 @@ solve for bilinear and biquadratic quadrilaterals and trilinear hexahedra.
   definite) preconditioner from the single-rank SSOR it reduces to at one rank, not an approximation
   of it.
 - **Domain shapes.** `Domain` refuses `Shape::Hexagon` and `Shape::Unstructured`.
+- **FE transfer is scalar and single-topology.** `build_fe_consistent_transfer_weights()`/
+  `build_fe_conservative_transfer_weights()` and their `_distributed` variants are scoped to a
+  `components == 1` variable and to a mesh whose every element shares `make_fe_field_source()`'s own
+  element-1 `GeometryVariant`. Point location is a per-element bounding-box scan, not a tree, so it
+  costs O(n_elements) per query. The conservative variant's measured convergence order (about 1.58 on
+  the project's own test problem) is below the idealized P1 rate of 2; see
+  [](../dev/physics-kit.md)'s own "FE transfer" section for the derivation that is and is not
+  available.
 
 ## Error codes
 
@@ -394,14 +452,23 @@ solve for bilinear and biquadratic quadrilaterals and trilinear hexahedra.
 | `E-PHYSICS-DRS-NOT-SCALAR` | `DiffusionReactionSystem` was constructed against a `DofMap` with more than one variable |
 | `E-PHYSICS-DRS-NOT-INITIALIZED` | `assemble_residual`, `rhs`, `mass`, `explicit_rhs`, `assemble_approximate_jacobian` or `project_initial_condition` was called before `initialize()` |
 | `E-PHYSICS-DRS-DIRICHLET-RATE-MISSING` | a transient evaluation met a Dirichlet condition without `value_time_derivative` |
+| `E-PHYSICS-TRANSFER-COMPONENTS` | an FE transfer builder was pointed at a variable with more than one component |
+| `E-PHYSICS-TRANSFER-EMPTY-MESH` | `make_fe_field_source()` was given a mesh with no elements |
+| `E-PHYSICS-TRANSFER-BASIS` | the `BasisRegistry` has no factory for the variable's own (cell, family, order, continuity) key |
+| `E-PHYSICS-TRANSFER-UNCOVERED` | a target point or quadrature point was not inside any source element, under the default `TransferCoveragePolicy::Refuse` |
+| `E-PHYSICS-TRANSFER-GID-RANGE` | a global dof id exceeded a `double`'s exact-integer range during a distributed gather |
+| `E-PHYSICS-TRANSFER-SHAPE`, `E-PHYSICS-TRANSFER-GATHER` | `gather_global_dof_values()` was given the wrong number of owned values, or ranks disagreed on their own owned count or ordering |
 
 ## Tests
 
 The tests are the `physics.*` entries of `ctest` (reference topology, quadrature, basis, geometry
 map, `FEBase`, faces, mesh, domain, DOF map, algebraic system, mass, diffusion and transient
 reaction-diffusion assembly, the linear solve, a manufactured-solution convergence study of a
-steady reaction-diffusion problem solved with Newton-Krylov, boundary conditions, and the
-diffusion-reaction physics module) and, in an MPI build, the `parallel.physics_*` entries.
+steady reaction-diffusion problem solved with Newton-Krylov, boundary conditions, the
+diffusion-reaction physics module, the FE transfer point locator and its consistent/conservative
+builders, their measured convergence order under mesh refinement, and partition independence on 2 and
+3 emulated ranks) and, in an MPI build, the `parallel.physics_*` entries (including
+`parallel.physics_fe_transfer_mpi`, the same partition-independence check over a real communicator).
 
 ## See also
 
