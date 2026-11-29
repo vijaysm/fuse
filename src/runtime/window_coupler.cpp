@@ -440,26 +440,52 @@ Result<std::unique_ptr<WindowCoupler>> WindowCoupler::create(
 
 std::vector<std::vector<std::unique_ptr<Waveform>>>
 WindowCoupler::pad_provider_trajectories(Rational t0) const {
+  // How far back a provider's trajectory may need to be read from: NOT
+  // always `t0`. When a CONSUMER has itself been straddling for more than
+  // one consecutive window (its own clock drifting further ahead of each
+  // window's own T0 every time, the same "7:13 case" `sweep_window()`'s
+  // commit comment describes), its replay's own chunks start at its own
+  // `straddle_window_start`, which can be EARLIER than `t0` -- earlier,
+  // even, than the CURRENT window's provider trajectory's own
+  // `window_begin()` (the provider may equally have been straddling,
+  // so ITS real trajectory for the window that just ended also starts
+  // past that window's own T0). One flat point at `t0` is not always
+  // enough; the true floor is the EARLIEST `straddle_window_start` among
+  // every member with a straddle still pending.
+  Rational earliest = t0;
+  for (const MemberState& s : state_) {
+    if (s.straddle_pending && s.straddle_window_start < earliest) {
+      earliest = s.straddle_window_start;
+    }
+  }
+
   std::vector<std::vector<std::unique_ptr<Waveform>>> out(members_.size());
   for (std::size_t p = 0; p < members_.size(); ++p) {
     const MemberState& pst = state_[p];
     out[p].resize(members_[p].length);
     for (std::size_t e = 0; e < members_[p].length; ++e) {
       const Waveform& src = *pst.last_window_waveform[e];
-      const bool needs_pad = src.window_begin() > t0;
+      const Rational lo = std::min(src.window_begin(), earliest);
+      // Every one of `history[e]`'s own entries in `[lo, window_begin())`
+      // is an EXACT committed window-end value (`sweep_window()`'s commit
+      // loop pushes one every window, straddling or not) -- not an
+      // approximation invented here. Pushed in ascending time order onto a
+      // Linear-basis waveform, consecutive history points are read as a
+      // piecewise-linear bridge across the gap the provider's own
+      // trajectory does not cover; `build_delivered_member()`'s own single-
+      // point version of this (its `start_clock[i] > T0` branch) is the
+      // special case where exactly one such point exists.
+      std::size_t n_history_pad = 0;
+      for (const auto& [t, v] : pst.history[e]) {
+        if (t >= lo && t < src.window_begin()) ++n_history_pad;
+      }
       auto wf = std::make_unique<Waveform>(
-          1, src.capacity() + (needs_pad ? 1 : 0), src.basis(), src.degree());
-      wf->reset(std::min(src.window_begin(), t0), src.window_end());
-      if (needs_pad) {
-        // `history[e]`'s last entry sits exactly at `t0`: `sweep_window()`'s
-        // commit loop pushes `{T1, last_val}` for EVERY member every window
-        // (straddling or not), and `t0` here is always that PREVIOUS
-        // window's own `T1` (resolve_pending_straddles() is called with
-        // exactly that boundary) -- the same value build_delivered_member()
-        // reads via this identical `.back().second` to pad the live
-        // sweep's own published waveform for the same gap.
-        double v_t0 = pst.history[e].back().second;
-        (void)wf->push(t0, &v_t0);
+          1, src.capacity() + n_history_pad, src.basis(), src.degree());
+      wf->reset(lo, src.window_end());
+      for (const auto& [t, v] : pst.history[e]) {
+        if (t < lo || t >= src.window_begin()) continue;
+        double vv = v;
+        (void)wf->push(t, &vv);
       }
       for (std::size_t k = 0; k < src.sample_count(); ++k) {
         double v = src.sample_values(k)[0];
