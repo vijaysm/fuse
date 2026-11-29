@@ -60,9 +60,10 @@ struct CrankNicolsonOptions {
   double rtol = 1e-9;         ///< ||residual||_inf relative to the initial residual
   int max_newton_iterations = 50;
   /// Forward-difference step as a fraction of max(1, |u_k|); independent of
-  /// the Newton tolerances above, picked once at sqrt(unit roundoff) (the
-  /// standard balance point for a first-difference derivative, Dennis &
-  /// Schnabel 1996, section 5.4).
+  /// the Newton tolerances above, picked once at sqrt(unit roundoff): with a
+  /// forward difference (f(u+h)-f(u))/h, truncation error scales with h while
+  /// cancellation error in the subtraction scales with (unit roundoff)/h, and
+  /// sqrt(unit roundoff) is the step size that balances the two.
   double relative_difference_step = 1.4901161193847656e-08;  // sqrt(2^-52)
 };
 

@@ -9,10 +9,13 @@ namespace fuse::physics::fe {
 namespace {
 
 /// Solves `a x = b` in place (`a` row-major n x n, destroyed; `b` becomes
-/// `x`) by Gaussian elimination with partial pivoting. Returns false on a
-/// numerically singular pivot (|pivot| below `tiny` after scaling), leaving
-/// `a`/`b` partially reduced -- the caller treats that as a Newton step
-/// failure, never as a solution.
+/// `x`) by Gaussian elimination with partial pivoting (the largest-magnitude
+/// candidate in column k, at or below row k, is swapped into the pivot
+/// position). Returns false on a numerically singular pivot (the pivot
+/// magnitude, AFTER partial pivoting but with no further row/column scaling,
+/// is below the fixed absolute threshold `tiny`), leaving `a`/`b` partially
+/// reduced -- the caller treats that as a Newton step failure, never as a
+/// solution.
 [[nodiscard]] bool solve_dense_linear_system(std::vector<double>& a, std::vector<double>& b,
                                              std::size_t n) {
   const double tiny = 1e-300;
