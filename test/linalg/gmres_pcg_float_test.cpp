@@ -75,12 +75,17 @@ BasicMatrixFreeOperator<T> diagonal_operator(std::shared_ptr<const std::vector<T
       });
 }
 
-// Same diagonal, as a DistSparseMatrix (double, local to one rank, no
-// off-diagonal block) -- the ONLY way to build a Jacobi/SSOR
-// preconditioner (preconditioner.hpp's own top comment: DistSparseMatrix
-// is not templated; a float preconditioner rounds this double matrix's
-// entries to T once, at construction).
-DistSparseMatrix diagonal_dist_sparse_matrix(int n) {
+// Same diagonal, as a BasicDistSparseMatrix<T> (local to one rank, no
+// off-diagonal block). T = double here is the SAME DistSparseMatrix
+// every earlier caller already built; T = float is the X4 stage's own
+// capability -- a float Jacobi/SSOR preconditioner now builds directly
+// from a BasicDistSparseMatrix<float> matching its own T
+// (preconditioner.hpp's own top comment), rather than rounding a double
+// matrix's entries at from_matrix() the way X3 first landed this (the
+// rounding to T still happens exactly once, just one step earlier, at
+// from_triplets() -- dist_sparse_matrix.hpp's own top comment).
+template <class T>
+fuse::linalg::BasicDistSparseMatrix<T> diagonal_dist_sparse_matrix(int n) {
   std::vector<Triplet> t;
   t.reserve(static_cast<std::size_t>(n));
   for (int i = 0; i < n; ++i) {
@@ -88,7 +93,7 @@ DistSparseMatrix diagonal_dist_sparse_matrix(int n) {
   }
   fuse::linalg::RowOwnership rows;
   rows.row_lo = {0};
-  auto built = DistSparseMatrix::from_triplets(0, n, n, t, make_serial_reducer(), rows);
+  auto built = fuse::linalg::BasicDistSparseMatrix<T>::from_triplets(0, n, n, t, make_serial_reducer(), rows);
   return std::move(built.value());
 }
 
@@ -316,23 +321,23 @@ TEST(KrylovFloatSolve, GmresAndPcgIdentityWithinDerivedBounds) {
   run_float_solve_and_check(BasicIdentityPreconditioner<float>{}, "identity");
 }
 
-// Jacobi and SSOR, built from the double DistSparseMatrix (the SAME
-// power-of-two diagonal, assembled as a matrix once, in double),
-// rounded to float once at from_matrix() (preconditioner.hpp's own top
-// comment). M == A exactly for this diagonal problem (both
-// preconditioners reduce to the exact inverse), so both solvers are
-// expected to converge in a small, fixed number of iterations -- the
-// same sanity check SsorPreconditioner's own header comment calls out
-// (SSOR at omega=1 on a diagonal A reduces exactly to Jacobi).
+// Jacobi and SSOR, built from a BasicDistSparseMatrix<float> (the SAME
+// power-of-two diagonal, assembled directly in float -- the X4 stage's
+// own capability; preconditioner.hpp's own top comment). M == A exactly
+// for this diagonal problem (both preconditioners reduce to the exact
+// inverse), so both solvers are expected to converge in a small, fixed
+// number of iterations -- the same sanity check SsorPreconditioner's own
+// header comment calls out (SSOR at omega=1 on a diagonal A reduces
+// exactly to Jacobi).
 TEST(KrylovFloatSolve, GmresAndPcgJacobiWithinDerivedBounds) {
-  const auto a = diagonal_dist_sparse_matrix(kN);
+  const auto a = diagonal_dist_sparse_matrix<float>(kN);
   const auto precond = BasicJacobiPreconditioner<float>::from_matrix(a);
   ASSERT_TRUE(precond.ok()) << precond.error().message;
   run_float_solve_and_check(precond.value(), "jacobi");
 }
 
 TEST(KrylovFloatSolve, GmresAndPcgSsorWithinDerivedBounds) {
-  const auto a = diagonal_dist_sparse_matrix(kN);
+  const auto a = diagonal_dist_sparse_matrix<float>(kN);
   const auto precond = BasicSsorPreconditioner<float>::from_matrix(a, 1.0);
   ASSERT_TRUE(precond.ok()) << precond.error().message;
   run_float_solve_and_check(precond.value(), "ssor");

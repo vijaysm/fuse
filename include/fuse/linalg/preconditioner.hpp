@@ -11,26 +11,32 @@
 /// `BasicIdentityPreconditioner<T>` and `BasicJacobiPreconditioner<T>`
 /// below, or a caller's own, with no base class and no virtual dispatch.
 ///
-/// `DistSparseMatrix` IS NOT TEMPLATED (dist_sparse_matrix.hpp: that is a
-/// later stage); its own `diagonal()`/`local_diagonal_block()` always
-/// return `double`-valued entries. `BasicJacobiPreconditioner<T>` and
-/// `BasicSsorPreconditioner<T>` build from that `double` matrix and ROUND
-/// ITS ENTRIES TO `T` EXACTLY ONCE, at `from_matrix()` -- the reciprocal
-/// diagonal (Jacobi) or the diagonal-block CSR values and diagonal (SSOR)
-/// are computed in `double` first (the division and the zero-check both
-/// happen at full precision, the natural choice since it costs nothing
-/// extra and avoids compounding a double-to-T rounding error with the
-/// division's own), then cast to `T` once and stored that way; every
-/// `apply()` call afterwards reads the already-`T` values directly, with
-/// no further cast. "Once, not per application" is not separately tested
-/// by a mutation here: `static_cast<T>` of a `double` value that never
-/// changes between calls is a pure, deterministic function of that value
-/// (IEEE-754 round-to-nearest has exactly one answer for a given input),
-/// so computing it once and reading it back is numerically IDENTICAL,
-/// call for call, to recomputing it on every `apply()` -- the two can only
-/// differ in how much redundant work the second does, not in any value
-/// either one produces, so no test could observe a difference and none is
-/// written to claim one.
+/// `BasicDistSparseMatrix<T>` IS NOW TEMPLATED (dist_sparse_matrix.hpp):
+/// its own `diagonal()`/`local_diagonal_block()` return `T`-valued
+/// entries, already rounded from the assembled `double` sum exactly once,
+/// at `from_triplets()` (that file's own top comment). `BasicJacobiPreconditioner<T>`
+/// and `BasicSsorPreconditioner<T>` build from a `BasicDistSparseMatrix<T>`
+/// matching their OWN `T` -- no further per-entry rounding happens here,
+/// because the matrix already carries `T`-valued entries by the time
+/// `from_matrix()` reads them. The reciprocal diagonal (Jacobi) and the
+/// zero-diagonal / omega-range checks (SSOR) still widen each entry to
+/// `double` before dividing or comparing (the division and the zero-check
+/// both happen at full precision, the natural choice since it costs
+/// nothing extra and avoids compounding a double rounding error with the
+/// division's own), then cast the result to `T` once and store it that
+/// way; every `apply()` call afterwards reads the already-`T` values
+/// directly, with no further cast. "Once, not per application" is not
+/// separately tested by a mutation here: `static_cast<T>` of a value that
+/// never changes between calls is a pure, deterministic function of that
+/// value (IEEE-754 round-to-nearest has exactly one answer for a given
+/// input), so computing it once and reading it back is numerically
+/// IDENTICAL, call for call, to recomputing it on every `apply()` -- the
+/// two can only differ in how much redundant work the second does, not in
+/// any value either one produces, so no test could observe a difference
+/// and none is written to claim one. `JacobiPreconditioner`/`SsorPreconditioner`
+/// (the `T = double` aliases) take a plain `DistSparseMatrix` exactly as
+/// before this change -- `DistSparseMatrix` is `BasicDistSparseMatrix<double>`,
+/// so every existing call site is source-unchanged.
 ///
 /// `BasicIdentityPreconditioner<T>`'s own `apply` (`y.copy_from(x)`) needs
 /// no such construction: `BasicDistVector<T>::copy_from` already moves
@@ -91,32 +97,34 @@ using IdentityPreconditioner = BasicIdentityPreconditioner<double>;
 template <class T>
 class BasicJacobiPreconditioner {
  public:
-  /// Builds from `a`'s diagonal (`a` is always the `double` DistSparseMatrix --
-  /// this header's own top comment says why, and that the rounding to `T`
-  /// happens once, here). Refuses rather than dividing by zero:
+  /// Builds from `a`'s diagonal, `a` a `BasicDistSparseMatrix<T>` matching
+  /// this preconditioner's own `T` (this header's own top comment). Each
+  /// entry is widened to `double` for the zero-check and the reciprocal,
+  /// then cast back to `T` once. Refuses rather than dividing by zero:
   ///
   ///   * `E-LINALG-ZERO-DIAGONAL` -- some owned row's diagonal entry is
   ///     exactly zero, so no reciprocal exists for it. A structurally
-  ///     absent diagonal entry (`DistSparseMatrix::diagonal()` reports
-  ///     `0.0` for one, per that method's own documentation) is
+  ///     absent diagonal entry (`BasicDistSparseMatrix<T>::diagonal()`
+  ///     reports `T{}` for one, per that method's own documentation) is
   ///     indistinguishable here from an explicit zero and refused the same
   ///     way: either way `1/0` is not a number a solver can use. Checked
-  ///     in `double`, before the cast to `T`: a value that rounds to a
-  ///     nonzero `T` from a double-zero diagonal cannot occur (0.0 casts
-  ///     to `T{}` exactly, for any `T` this concept admits), so there is
-  ///     no case this check would miss by running before the cast.
-  [[nodiscard]] static Result<BasicJacobiPreconditioner> from_matrix(const DistSparseMatrix& a) {
-    // The scratch DistVector below exists only to receive `diagonal()`'s
+  ///     in `double`, after widening from `T`: a value that widens to a
+  ///     nonzero `double` from a `T`-zero diagonal cannot occur (`T{}`
+  ///     widens to `0.0` exactly, for any `T` this concept admits), so
+  ///     there is no case this check would miss by running on the widened
+  ///     value.
+  [[nodiscard]] static Result<BasicJacobiPreconditioner> from_matrix(const BasicDistSparseMatrix<T>& a) {
+    // The scratch vector below exists only to receive `diagonal()`'s
     // output; `diagonal()` issues no communication at all (the comment
     // above says why), so which exchanger/reducer it is built with is
     // immaterial -- the no-ghost, one-rank pair is the cheapest choice
-    // that satisfies DistVector's constructor.
-    DistVector d(a.local_rows(), make_serial_exchanger(), make_serial_reducer());
+    // that satisfies BasicDistVector's constructor.
+    BasicDistVector<T> d(a.local_rows(), make_serial_exchanger(), make_serial_reducer());
     a.diagonal(d);
 
     std::vector<T> inv_diag(a.local_rows());
     for (std::size_t i = 0; i < a.local_rows(); ++i) {
-      const double diag_i = d.data()[i];
+      const double diag_i = static_cast<double>(d.data()[i]);
       if (diag_i == 0.0) {
         return Failure{"E-LINALG-ZERO-DIAGONAL",
                       fmt::format("JacobiPreconditioner::from_matrix: local row {} has a zero "
@@ -184,7 +192,9 @@ using JacobiPreconditioner = BasicJacobiPreconditioner<double>;
 template <class T>
 class BasicSsorPreconditioner {
  public:
-  /// Builds from `a`'s own local diagonal block and `omega`. Refuses:
+  /// Builds from `a`'s own local diagonal block and `omega`, `a` a
+  /// `BasicDistSparseMatrix<T>` matching this preconditioner's own `T`
+  /// (this header's own top comment). Refuses:
   ///
   ///   * `E-LINALG-SSOR-OMEGA-RANGE` -- `omega` is not in the OPEN
   ///     interval `(0, 2)`, the classical SOR convergence requirement
@@ -196,7 +206,8 @@ class BasicSsorPreconditioner {
   ///   * `E-LINALG-ZERO-DIAGONAL` -- the SAME refusal `JacobiPreconditioner`
   ///     makes (a zero or structurally absent diagonal entry has no
   ///     reciprocal), named identically since it is the identical problem.
-  [[nodiscard]] static Result<BasicSsorPreconditioner> from_matrix(const DistSparseMatrix& a, double omega = 1.0) {
+  [[nodiscard]] static Result<BasicSsorPreconditioner> from_matrix(const BasicDistSparseMatrix<T>& a,
+                                                                   double omega = 1.0) {
     if (!(omega > 0.0 && omega < 2.0)) {
       return Failure{"E-LINALG-SSOR-OMEGA-RANGE",
                     fmt::format("SsorPreconditioner::from_matrix: omega {} is not in the open "
@@ -205,10 +216,10 @@ class BasicSsorPreconditioner {
     }
     const auto block = a.local_diagonal_block();
     const std::size_t n = a.local_rows();
-    std::vector<double> diag(n, 0.0);
+    std::vector<double> diag(n, 0.0);  // widened from T, for the zero-check at full precision
     for (std::size_t i = 0; i < n; ++i) {
       for (std::size_t p = block.row_ptr[i]; p < block.row_ptr[i + 1]; ++p) {
-        if (block.col_idx[p] == i) diag[i] = block.val[p];
+        if (block.col_idx[p] == i) diag[i] = static_cast<double>(block.val[p]);
       }
       if (diag[i] == 0.0) {
         return Failure{"E-LINALG-ZERO-DIAGONAL",
@@ -217,7 +228,7 @@ class BasicSsorPreconditioner {
                                  i)};
       }
     }
-    std::vector<T> val_t(block.val.begin(), block.val.end());
+    std::vector<T> val_t(block.val.begin(), block.val.end());  // already T, plain copy
     std::vector<T> diag_t(diag.begin(), diag.end());
     return BasicSsorPreconditioner(std::vector<std::size_t>(block.row_ptr.begin(), block.row_ptr.end()),
                                    std::vector<std::size_t>(block.col_idx.begin(), block.col_idx.end()),

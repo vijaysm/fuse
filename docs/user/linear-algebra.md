@@ -129,9 +129,13 @@ concept LinearOperator = requires(const Op& op, BasicDistVector<T>& x, BasicDist
 | `BasicSsorPreconditioner<T>::from_matrix(a, omega)`, alias `SsorPreconditioner` | symmetric Gauss-Seidel sweep with relaxation `omega` |
 | `fuse::num::BlockJacobiPreconditioner::from_blocks(blocks, n)` | block-diagonal from `PreconditionerBlock{offset, length, apply}` entries that must tile `[0, n)` exactly (`E-NEWTON-PRECOND-COVERAGE`) |
 
-`a` above is always the one `DistSparseMatrix` (`double`-valued, unchanged); a float Jacobi or SSOR
-preconditioner rounds `a`'s entries to `T` once, at `from_matrix()`, not on every `apply()` (both are
-numerically identical; see `docs/dev/linalg-distributed.md`). Every solver returns a
+`DistSparseMatrix` is itself `BasicDistSparseMatrix<double>`: the matrix is a template on the CSR
+value type `T` too (`double` or `float`), with assembly (`Triplet::value`, always `double`) and the
+ghost pattern unchanged for either `T` (`docs/dev/linalg-distributed.md`). `a` above is a
+`BasicDistSparseMatrix<T>` matching the preconditioner's own `T`; a float Jacobi or SSOR
+preconditioner widens `a`'s already-`T` entries to `double` for the division/zero-check and casts the
+result to `T` once, at `from_matrix()`, not on every `apply()` (both are numerically identical; see
+`docs/dev/linalg-distributed.md`). Every solver returns a
 `SolverReport{iterations, residual_norm, converged}`; `residual_norm` is always `double`, for either
 `T`.
 
