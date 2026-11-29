@@ -14,6 +14,7 @@
 
 namespace {
 
+using fuse::abi::explicit_device_id_override;
 using fuse::abi::resolve_device_id;
 
 TEST(DeviceBinding, ExplicitOverrideWinsRegardlessOfRankOrCount) {
@@ -56,6 +57,41 @@ TEST(DeviceBinding, NegativeLocalRankIsTreatedAsZero) {
   // MPI_Comm_split_type is never negative), but the function's own
   // contract should not propagate a negative index into a modulo.
   EXPECT_EQ(resolve_device_id(-1, 4, std::nullopt), 0);
+}
+
+// Pins the KOKKOS_DEVICE_ID-vs-"--kokkos-device-id=" precedence documented
+// in docs/user/environment.md, docs/user/power-users.md and
+// docs/user/c-abi.md: the environment variable wins when both are given
+// (issue #27 -- src/abi/participant.cpp and test/support/fuse_test_main.cpp
+// used to carry separate copies of this decision that disagreed with each
+// other and with the docs).
+TEST(ExplicitDeviceIdOverride, EnvironmentVariableWinsOverCommandLineFlag) {
+  char arg[] = "--kokkos-device-id=3";
+  char* argv[] = {arg};
+  EXPECT_EQ(explicit_device_id_override(1, argv, "7"), std::optional<int>{7});
+}
+
+TEST(ExplicitDeviceIdOverride, CommandLineFlagUsedWhenEnvironmentUnset) {
+  char arg[] = "--kokkos-device-id=3";
+  char* argv[] = {arg};
+  EXPECT_EQ(explicit_device_id_override(1, argv, nullptr),
+            std::optional<int>{3});
+}
+
+TEST(ExplicitDeviceIdOverride, CommandLineFlagUsedWhenEnvironmentEmpty) {
+  char arg[] = "--kokkos-device-id=3";
+  char* argv[] = {arg};
+  EXPECT_EQ(explicit_device_id_override(1, argv, ""), std::optional<int>{3});
+}
+
+TEST(ExplicitDeviceIdOverride, NeitherSourceGivesNullopt) {
+  EXPECT_EQ(explicit_device_id_override(0, nullptr, nullptr), std::nullopt);
+}
+
+TEST(ExplicitDeviceIdOverride, NoArgvStillHonoursTheEnvironmentVariable) {
+  // The ABI call site (fuse_create(), not a main()) has argc==0, argv==
+  // nullptr -- the only override path available there is the variable.
+  EXPECT_EQ(explicit_device_id_override(0, nullptr, "5"), std::optional<int>{5});
 }
 
 }  // namespace

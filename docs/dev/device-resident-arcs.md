@@ -108,8 +108,12 @@ exercises correctness and the GPU-aware path, not scaling; true multi-GPU scalin
 
 Ranks bind to a device by local rank within the node modulo the visible device count
 (`fuse::abi::resolve_device_id()`, header-only and unit-tested with a mocked device count), honouring
-an explicit `--kokkos-device-id`/`KOKKOS_DEVICE_ID`. It is wired into `ensure_kokkos_initialized()`
-and the test main.
+an explicit override. `fuse::abi::explicit_device_id_override()` (same header) decides which of the
+two spellings wins when both are given: `KOKKOS_DEVICE_ID` is consulted first, and
+`--kokkos-device-id=N` is used only when the variable is unset or empty
+([](../user/environment.md#kokkos_device_id)). Both `ensure_kokkos_initialized()`
+(`src/abi/participant.cpp`) and the test main (`test/support/fuse_test_main.cpp`) call this one
+function rather than keeping their own copy of the precedence decision.
 
 ## Mesh and topology
 
