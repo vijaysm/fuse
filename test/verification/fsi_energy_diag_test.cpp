@@ -922,24 +922,13 @@ TEST(FsiEnergyDiag, EnergyIdentityResidualRevealsWhichHypothesisHolds) {
          "stencils and the reported numbers below are not trustworthy";
 }
 
-// Direct, non-linearised cross-check of the affine-map finding: reproduces the
-// long-run measurement (mass_ratio 2.5, dt=T1/40, 480 steps = 12 beam
-// periods) and reports the per-step total-energy ratio, averaged over
-// periods 3-12, with the outflow mass-conservation correction applied
-// (StokesSolver::step, see its own comment). Total energy = beam KE + beam
-// strain energy + fluid KE (StokesSolver::kinetic_energy()). The bound
-// below pins the energy as non-growing; a wall traction that carried the
-// force on the fluid instead of on the wall measured a ratio of 1.22796
-// here.
-TEST(FsiEnergyDiag, LongRunEnergyIsBounded) {
-#if FUSE_HAVE_CUSPARSE
-  // With the cusolverRf fluid solve this 480-period run
-  // is not reproducible run to run (traces fork at ~1e-12 after ~70 periods)
-  // and 11 of 15 measured runs failed to converge at period 140. Flag off,
-  // the same binary is bitwise reproducible and passes. Skipped, not
-  // loosened; the other five cases in this binary still run under the flag.
-  GTEST_SKIP() << "nondeterministic under FUSE_ENABLE_CUSPARSE (cusolverRf solve)";
-#endif
+// The long-run measurement itself (mass_ratio 2.5, dt=T1/40, 480 steps = 12
+// beam periods), factored out of the TEST body so `LongRunEnergyIsBounded`
+// below can run it TWICE in one process -- GitHub issue #13's own
+// acceptance criterion ("two runs of one flag-on binary are bitwise
+// identical") is checked directly on the returned per-step energy
+// trajectory, not merely inferred from the aggregate ratio bound.
+std::vector<double> run_long_fsi_energy_trace() {
   constexpr double L = 1.0, H = 0.2, mu = 0.01, rho_f = 1.0;
   constexpr double EI = 2.0, rho_s = 1.0, h_s = 0.5;
   constexpr std::size_t nx_beam = 8, nx_fluid = 10, ny_fluid = 6;
@@ -966,13 +955,13 @@ TEST(FsiEnergyDiag, LongRunEnergyIsBounded) {
   fuse::CouplingGraph graph = build_fsi_graph(c);
   fuse::SerialMeshBackend backend;
   for (std::uint32_t i = 0; i < graph.mesh_count(); ++i) {
-    ASSERT_TRUE(backend.load(graph.mesh(fuse::MeshId{i})).ok());
+    if (!backend.load(graph.mesh(fuse::MeshId{i})).ok()) return {};
   }
   const auto lowered = lower(graph);
-  ASSERT_TRUE(lowered.ok());
+  if (!lowered.ok()) return {};
   const fuse::ClockSet clocks{graph};
   auto sched = fuse::schedule(graph, lowered.dag, clocks, fuse::make_region_sizes(graph, lowered.dag, backend));
-  ASSERT_TRUE(sched.ok());
+  if (!sched.ok()) return {};
 
   const auto inflow = [H](double y) { return 4.0 * 1.0 * y * (H - y) / (H * H); };
   fuse::ComponentSet components;
@@ -991,12 +980,12 @@ TEST(FsiEnergyDiag, LongRunEnergyIsBounded) {
 
   fuse::FieldRegistry registry;
   for (auto& comp : components) {
-    ASSERT_TRUE(comp.register_fields(registry, graph).ok());
+    if (!comp.register_fields(registry, graph).ok()) return {};
   }
   fuse::RunnerConfig cfg;
   cfg.abort_on_nonconvergence = true;
   fuse::Runner runner{graph, lowered.dag, sched.plan, backend};
-  ASSERT_TRUE(runner.initialize(components, registry, cfg).ok());
+  if (!runner.initialize(components, registry, cfg).ok()) return {};
 
   const auto total_energy = [&]() {
     return beam_ptr->solver().kinetic_energy() + beam_ptr->solver().strain_energy() +
@@ -1007,9 +996,35 @@ TEST(FsiEnergyDiag, LongRunEnergyIsBounded) {
   energy[0] = total_energy();
   for (std::size_t s = 0; s < n_steps; ++s) {
     const auto r = runner.run_period(components);
-    ASSERT_TRUE(r.ok()) << "step " << s << ": " << r.error().message;
+    if (!r.ok()) return {};  // caller's ASSERT reports the real failure
     energy[s + 1] = total_energy();
   }
+  return energy;
+}
+
+// Direct, non-linearised cross-check of the affine-map finding: reproduces the
+// long-run measurement and reports the per-step total-energy ratio, averaged
+// over periods 3-12, with the outflow mass-conservation correction applied
+// (StokesSolver::step, see its own comment). Total energy = beam KE + beam
+// strain energy + fluid KE (StokesSolver::kinetic_energy()). The bound below
+// pins the energy as non-growing; a wall traction that carried the force on
+// the fluid instead of on the wall measured a ratio of 1.22796 here.
+//
+// GitHub issue #13: this row used to GTEST_SKIP() under
+// FUSE_ENABLE_CUSPARSE=ON because the cusolverRf fluid solve was not
+// run-to-run reproducible (traces forked at ~1e-12 after ~70 periods, and 11
+// of 15 measured runs failed to converge at period 140). With the sparse
+// solve's two triangular solves moved to a deterministic host loop
+// (examples/common/sparse_solve_backend.hpp's own "Why the solve moved to
+// the host"), the skip is removed and this row now also asserts the
+// acceptance criterion directly: a SECOND independent 480-period run (fresh
+// graph, fresh Runner, same inputs) must match the first BITWISE at every
+// step, not merely to a tolerance.
+TEST(FsiEnergyDiag, LongRunEnergyIsBounded) {
+  const std::vector<double> energy = run_long_fsi_energy_trace();
+  ASSERT_FALSE(energy.empty()) << "the long FSI run failed before completing";
+  constexpr std::size_t n_steps = 480;
+  ASSERT_EQ(energy.size(), n_steps + 1);
 
   // Same window as the original measurement: periods 3-12 (steps 120-480
   // at 40 steps/period), geometric-mean per-step ratio over that window.
@@ -1030,6 +1045,18 @@ TEST(FsiEnergyDiag, LongRunEnergyIsBounded) {
              mean_ratio);
   EXPECT_LE(mean_ratio, 1.01)
       << "energy still grows by " << mean_ratio << " per step";
+
+  // GitHub issue #13's own acceptance criterion: a second, independent run
+  // of the SAME 480-period case must be bitwise identical to the first.
+  const std::vector<double> energy2 = run_long_fsi_energy_trace();
+  ASSERT_EQ(energy2.size(), energy.size());
+  std::size_t first_divergent_step = energy.size();
+  for (std::size_t s = 0; s < energy.size(); ++s) {
+    if (energy[s] != energy2[s]) { first_divergent_step = s; break; }
+  }
+  EXPECT_EQ(first_divergent_step, energy.size())
+      << "the two runs diverged at step " << first_divergent_step << ": "
+      << energy[first_divergent_step] << " vs " << energy2[first_divergent_step];
 }
 
 TEST(FsiEnergyDiag, CoupledStepMapRevealsTheGrowthMechanism) {
