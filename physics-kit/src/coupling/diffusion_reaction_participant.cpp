@@ -221,6 +221,7 @@ fuse::Result<void> DiffusionReactionParticipant::evaluate_residual(const fuse::S
   double result_mean = 0.0;
   if (solved.ok() && fuse::num::is_converged(solved.value().status)) {
     result_mean = mean_of(x);
+    last_residual_norm_ = solved.value().final_residual_norm;
   }
 
   coupled_ = live_coupled;  // restore before returning, success or failure alike

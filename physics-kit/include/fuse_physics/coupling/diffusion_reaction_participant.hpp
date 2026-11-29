@@ -120,6 +120,13 @@ class DiffusionReactionParticipant final : public fuse::Component, public fuse::
   [[nodiscard]] const std::vector<double>& state() const { return u_; }
   [[nodiscard]] const DiffusionReactionSystem& system() const { return *system_; }
   [[nodiscard]] const DofMap& dof_map() const { return dof_map_; }
+  /// The 2-norm of `assemble_residual()`'s own output at the state the
+  /// most recent `evaluate_residual()` call's Newton-Krylov solve
+  /// converged to (`fuse::num::NewtonResult::final_residual_norm`); 0.0
+  /// before the first call. The algebraic-error bound a caller comparing
+  /// two independently-converged solves of the SAME discrete problem
+  /// needs (diffusion_reaction_participant_mpi_test.cpp's own use).
+  [[nodiscard]] double last_residual_norm() const { return last_residual_norm_; }
 
  private:
   void build_system();
@@ -129,6 +136,7 @@ class DiffusionReactionParticipant final : public fuse::Component, public fuse::
   DiffusionReactionParticipantConfig config_;
   double coupled_ = 0.0;
   double provided_mean_ = 0.0;  ///< this participant's own Provides storage
+  double last_residual_norm_ = 0.0;  ///< last evaluate_residual()'s own converged Newton residual 2-norm
 
   BasisRegistry basis_registry_;
   spatial::Mesh mesh_;

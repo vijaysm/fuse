@@ -11,12 +11,14 @@
 
 #include <gtest/gtest.h>
 
+#include <cmath>
 #include <mutex>
 #include <span>
 #include <stdexcept>
 #include <vector>
 
 #include "box_partition.hpp"
+#include "diffusion_reaction_participant_shared_body.hpp"
 #include "emulated_ranks.hpp"
 #include "fuse/base/rational.hpp"
 #include "fuse_physics/coupling/diffusion_reaction_participant.hpp"
@@ -31,6 +33,8 @@ using fuse::physics::fe::DiffusionReactionParticipantConfig;
 using fuse::physics::fe::ParallelEnvironment;
 using fuse::test::BoxPartitionSpec;
 using fuse::test::build_box_slab;
+using fuse::test::participant_shared_config;
+using fuse::test::ParticipantResidualResult;
 
 ParallelEnvironment environment_of(const std::shared_ptr<const fuse::linalg::Reducer>& reducer) {
   ParallelEnvironment environment;
@@ -39,15 +43,7 @@ ParallelEnvironment environment_of(const std::shared_ptr<const fuse::linalg::Red
   return environment;
 }
 
-DiffusionReactionParticipantConfig test_config() {
-  DiffusionReactionParticipantConfig cfg;
-  cfg.diffusion = 1.0;
-  cfg.reaction_rate = 0.0;
-  cfg.coupling_boundary = BoundaryId::XMax;
-  cfg.robin_coefficient = 1.0;
-  cfg.dirichlet_value = 0.0;
-  return cfg;
-}
+DiffusionReactionParticipantConfig test_config() { return participant_shared_config(); }
 
 StepContext steady_ctx() {
   StepContext ctx;
@@ -56,55 +52,42 @@ StepContext steady_ctx() {
   return ctx;
 }
 
-double residual_on(int rank, int size, unsigned global_split,
-                   const std::shared_ptr<const fuse::linalg::Reducer>& reducer) {
-  BoxPartitionSpec spec;
-  spec.dimension = 2;
-  spec.elements_per_axis_per_rank = global_split / static_cast<unsigned>(size);
-  spec.elements_per_axis_lateral = global_split;
-  const auto mesh = build_box_slab(rank, size, spec);
-  const auto environment = environment_of(reducer);
-
-  DiffusionReactionParticipant participant("p", test_config(), mesh, environment);
-  double residual = 0.0;
-  const double interface_in = 2.0;
-  const auto r = participant.evaluate_residual(steady_ctx(), std::span<const double>(&interface_in, 1),
-                                               std::span<double>(&residual, 1));
-  if (!r.ok()) throw std::runtime_error("evaluate_residual failed on rank " + std::to_string(rank) +
-                                        " of " + std::to_string(size) + ": " + r.error().message);
-  return residual;
-}
-
 // The discrete steady problem is the SAME for every partition (one global
 // mesh, split differently), so evaluate_residual()'s own steady solve must
-// settle at the SAME mean on 1, 2 and 3 ranks -- the identical "L2 error
-// agrees across partitions" argument
-// diffusion_reaction_system_emulated_ranks_test.cpp's own header comment
-// makes for calling DiffusionReactionSystem directly, carried over
-// unchanged for the adapter.
+// settle at the SAME mean on 1, 2 and 3 ranks, within the SUM of each
+// rank count's own algebraic error bound (diffusion_reaction_participant_
+// shared_body.hpp's own header comment derives it) -- the identical
+// additive-bound argument diffusion_reaction_system_emulated_ranks_test.
+// cpp's own header comment makes for calling DiffusionReactionSystem
+// directly (|value_p - value_1| <= bound_p + bound_1), carried over for
+// the adapter instead of an assumed fixed tolerance.
 TEST(DiffusionReactionParticipantEmulatedRanksTest, SteadyResidualAgreesAcross1And2And3Ranks) {
   constexpr unsigned kGlobalSplit = 6;
   std::mutex mutex;
-  std::vector<double> results_by_size;
+  std::vector<ParticipantResidualResult> results_by_size;
 
   for (const int size : {1, 2, 3}) {
-    std::vector<double> per_rank(static_cast<std::size_t>(size), 0.0);
+    std::vector<ParticipantResidualResult> per_rank(static_cast<std::size_t>(size));
     const auto outcome = fuse::test::run_emulated_ranks(
         size, [&](int rank, const std::shared_ptr<const fuse::linalg::Reducer>& reducer) {
-          const double value = residual_on(rank, size, kGlobalSplit, reducer);
+          const auto environment = environment_of(reducer);
+          const auto value = fuse::test::participant_residual_body(rank, size, kGlobalSplit, environment);
           std::lock_guard<std::mutex> lock(mutex);
           per_rank[static_cast<std::size_t>(rank)] = value;
         });
     ASSERT_TRUE(outcome.ok()) << outcome.describe();
     for (int rank = 1; rank < size; ++rank) {
-      EXPECT_NEAR(per_rank[static_cast<std::size_t>(rank)], per_rank[0], 1e-9)
-          << "size " << size << ": rank " << rank << " disagrees with rank 0";
+      const double bound = per_rank[static_cast<std::size_t>(rank)].bound + per_rank[0].bound;
+      EXPECT_LE(std::abs(per_rank[static_cast<std::size_t>(rank)].mean - per_rank[0].mean), bound)
+          << "size " << size << ": rank " << rank << " disagrees with rank 0 by more than bound " << bound;
     }
     results_by_size.push_back(per_rank[0]);
   }
   for (std::size_t i = 1; i < results_by_size.size(); ++i) {
-    EXPECT_NEAR(results_by_size[i], results_by_size[0], 1e-8)
-        << "the steady residual mean must agree across rank counts (same global discretisation)";
+    const double bound = results_by_size[i].bound + results_by_size[0].bound;
+    EXPECT_LE(std::abs(results_by_size[i].mean - results_by_size[0].mean), bound)
+        << "the steady residual mean must agree across rank counts (same global discretisation) within bound "
+        << bound;
   }
 }
 

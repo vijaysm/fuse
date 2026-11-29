@@ -15,6 +15,53 @@ the fuse-side ctest entry named passed in this session's Perlmutter run; see
 | Steady reaction-diffusion manufactured-solution convergence | (KARMA's own nonlinear MMS case) | `physics.steady_reaction_diffusion_mms` (pre-existing, unaffected) | PASS | second-order Newton-Krylov convergence, measured on a 2-D Quad4 N = 4, 8, 16 ladder |
 | KARMA's own full ctest set (`upstream/karma`, sha `136f520`) | 418 tests registered in a Release build | not executed live in this session | NOT CROSS-CHECKED | a PETSc 3.26 + MOAB 5.6.0 build was completed on Perlmutter from scratch, and KARMA's own CMake configure found both, but `upstream/karma`'s own CMake PETSc include-path resolution does not match this PETSc's pkg-config metadata (an `-isystem` flag missing its own `/include` suffix) and the build did not complete; this is a pre-existing upstream KARMA/CMake defect, not introduced by this track. physics-kit's own measured Gray-Scott rates above match KARMA's documented qualitative baseline and clear the identical numeric thresholds its own test asserts, which stands in for a live bit-for-bit cross-check |
 
+## The Gray-Scott reaction sign: evidence
+
+`gray_scott_species.cpp`'s own first build plugged `upstream/karma`'s literal reaction formula
+into `DiffusionReactionSystem`'s coefficients unchanged; the Lie/Strang error stopped decreasing
+with the macro step at all (an order-independent floor), which `physics.gray_scott_operator_split`'s
+own strictly-decreasing-error assertion caught before the rate threshold was even checked. Fixed in
+commit `6eadaa98`. The evidence for the fix:
+
+**KARMA's own source** (`upstream/karma/src/physics/diffusion-reaction/gray_scott_model.C`,
+`GrayScottModel::reaction`):
+
+```cpp
+GrayScottReaction GrayScottModel::reaction( Real u, Real v ) const noexcept
+{
+    const Real uvv = u * v * v;
+    return { -uvv + _parameters.feed_rate * ( 1 - u ),
+             uvv - ( _parameters.feed_rate + _parameters.kill_rate ) * v };
+}
+```
+
+i.e. `reaction_u(u, v) = -u*v^2 + F*(1-u)`, `reaction_v(u, v) = u*v^2 - (F+k)*v` -- the standard
+two-species Gray-Scott reaction-diffusion kinetics (`u` the substrate consumed as `u*v^2`, fed back
+at rate `F` toward the unit state; `v` the autocatalyst produced as `u*v^2`, removed at rate
+`F + k`). `upstream/karma/src/coupling/karma_transient_reaction_diffusion_adapter.C`'s own
+`TransientReactionDiffusionNativeAdapter::make_model` wires `model.reaction(...)` straight into
+`result.reaction`, and `transient_reaction_diffusion_assembly.C`'s own element residual assembles
+`... + diffusion * grad(phi_i).grad(u) - phi_i * reaction(...)` (weak form of
+`du/dt - diffusion*Laplacian(u) = reaction(u, v)`, i.e. `du/dt = diffusion*Laplacian(u) +
+reaction(u, v)`) -- KARMA's own convention ADDS the reaction term.
+
+**physics-kit's own convention** (`diffusion_reaction_system.hpp`'s own header comment, line 7):
+`du/dt = div(k(x,u) grad(u)) - R(x,u) + f(x, t)` -- R(x, u) is SUBTRACTED.
+
+**What each sign makes the test measure.** Reproducing KARMA's equation `du/dt =
+diffusion*Laplacian(u) + reaction_karma(u, v)` through physics-kit's own `"- R"` form needs
+`R(x, u) = -reaction_karma(u, v)`, i.e. `R_u(u) = (coupled^2 + F)*u - F` and
+`R_v(v) = -coupled*v^2 + (F+k)*v` (`gray_scott_species.cpp`'s own derivation, `coupled_` holding the
+operator-split partner frozen). With this NEGATED form (the current, fixed code),
+`physics.gray_scott_operator_split` measures textbook temporal order: Lie rates 0.9977/0.9989/0.9994
+(>= 0.85), Strang rates 2.0001/1.9991/1.9986 (>= 1.8). With KARMA's LITERAL (un-negated) formula
+plugged into the SAME `"- R"` system -- i.e. actually solving `du/dt = diffusion*Laplacian(u) -
+reaction_karma(u, v)`, the SIGN-FLIPPED equation, not KARMA's own -- the measured error stops
+decreasing with the macro step (`build-evidence/physics-kit-mutations.md`'s own
+`gray-scott-species-u-reaction-sign-reverted-to-karma-literal` row: KILLED, "test fails"), because
+the discretised problem the solver converges to is no longer even approximately the Gray-Scott
+system at any step size, not merely a lower-order approximation of it.
+
 ## What this track retired
 
 `UPSTREAMS.lock`'s own `[karma]` entry now lists the two-component operator-split graph
@@ -27,7 +74,25 @@ silently dropped.
 
 - A spatially resolved boundary-dof trace between coupled participants (today: a single domain-mean
   scalar, documented as a reduction in both docs/dev and docs/user).
-- A real-MPI (`parallel.*`) row for `DiffusionReactionParticipant`; today only the emulated-rank row
-  (`physics.diffusion_reaction_participant_emulated_ranks`) exercises more than one rank's worth of
-  partitioning.
 - A live, numeric cross-check against a running KARMA binary (see the ctest-set row above).
+
+## Follow-up round (this track, continued)
+
+- Added a real-MPI row, `parallel.diffusion_reaction_participant_mpi` (RANKS 2 3,
+  `diffusion_reaction_participant_mpi_test.cpp`): `EvaluateResidualAgreesWithSerialReference`
+  (the SAME shared body, `diffusion_reaction_participant_shared_body.hpp`, the emulated-ranks test
+  now also calls) and `SaveRestoreRoundTripsOnARealCommunicator` (save/restore under an actual
+  communicator, exercising `restore_state()`'s own real collective `mean_state()` call -- a path a
+  single-process emulated-rank harness cannot genuinely exercise). The comparison rule is a derived
+  algebraic error bound, not a fixed tolerance: `diffusion_reaction_participant_shared_body.hpp`'s
+  own header comment derives `|mean_p - mean_1| <= bound_p + bound_1` from the converged Newton
+  residual norm, a numerically bisected Dirichlet/Robin coercivity constant specific to this
+  problem's own boundary conditions, and the Q1 mass matrix's own eigenvalue scaling
+  (`diffusion_reaction_steady_order.hpp`'s own `c = 1/3`, reused since it is a property of the mass
+  matrix alone). The SAME bound now also replaces the emulated-ranks test's own fixed tolerance.
+- Re-verified the 12 serial ctest failures reported earlier: 9 were transient, attributable to
+  concurrent load on the shared Perlmutter account (confirmed passing alone, `-j 4 --timeout 900`,
+  `CC=cc CXX=CC FC=ftn` exported) -- including `install.consumer_find_package`, which needed those
+  compiler variables exported for the install-tree's own consumer build. 3 did NOT pass even in
+  isolation (`runtime.adjoint_runner`, `example.dn_heat`, `example.dn_heat.dump`) and were diagnosed
+  separately (see `docs/dev/physics-kit.md`'s own notes on them) -- a genuine finding, not load.
