@@ -439,7 +439,9 @@ the Galerkin operator specifically).
   actually indexes by, i.e. one rank; each refuses `E-PHYSICS-DRS-SPAN-MPI-NOT-SUPPORTED`, agreed
   across every rank, on more than one rank rather than read or write past a rank-local array. The
   flat buffer is the state type of `fuse::num::TemporalProblem`; the STEADY-part methods take a
-  `DistVector` and run on any rank count (above).
+  `DistVector` and run on any rank count (above). Lifting this restriction needs the integrator
+  interface itself migrated to `BasicDistVector<T>` first (`docs/dev/integrators-design.md`
+  Section 8.9), not a change confined to this class.
 - **Jacobi and SSOR precondition a distributed Jacobian differently.** `JacobiPreconditioner` scales
   each OWNED row by its own reciprocal diagonal, needing no communication, so it is exact on any
   rank count. `SsorPreconditioner` reads only its own rank's local diagonal block: this is
