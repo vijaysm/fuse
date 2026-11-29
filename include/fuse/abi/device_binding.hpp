@@ -45,12 +45,15 @@ namespace fuse::abi {
 /// Decides which of the two spellings of an explicit device-id request
 /// wins: the `KOKKOS_DEVICE_ID` environment variable is consulted first,
 /// and a `--kokkos-device-id=N` command-line argument is used only when
-/// the variable is unset or empty (docs/user/environment.md,
-/// docs/user/power-users.md, docs/user/c-abi.md all document this
-/// precedence; this function is the single place that implements it, so
-/// the participant ABI's `ensure_kokkos_initialized()` and the test
-/// harness's `fuse_test_main.cpp` cannot drift apart again as two
-/// separately maintained copies once did).
+/// the variable is unset or empty (docs/user/environment.md and
+/// docs/user/power-users.md both state this precedence explicitly;
+/// docs/user/c-abi.md documents only the ABI call site, which has no
+/// `argv` at all and so never states an ordering between the two
+/// spellings, just that the environment variable is what it reads). This
+/// function is the single place that implements the precedence, so the
+/// participant ABI's `ensure_kokkos_initialized()` and the test harness's
+/// `fuse_test_main.cpp` cannot drift apart again as two separately
+/// maintained copies once did.
 ///
 /// `env_value` is the raw result of `std::getenv("KOKKOS_DEVICE_ID")`,
 /// passed in rather than read here so this function stays testable
