@@ -3,7 +3,14 @@
 # Every row below was applied by hand against the named file, rebuilt, run,
 # and confirmed to fail EXACTLY the named test before being restored
 # byte-for-byte (`cmp` against the pre-mutation file showed no difference).
-# The result is recorded in each row's own `result` key.
+# The result is recorded in each row's own `result` key -- with one
+# exception: a later kGraphVersion bump (by a DIFFERENT track) can require
+# mechanically updating an `old`/`new` pair's version literals just to keep
+# `--check-anchors` passing (the anchor text itself must track the CURRENT
+# version number), without that track re-running the mutation end to end.
+# A row in that state says so explicitly in its own `result` text, naming
+# the run it is instead carrying forward; it is not re-asserting a fresh
+# CONFIRMED.
 
 [[mutation]]
 id = "descriptor-version-bump-reverted"
