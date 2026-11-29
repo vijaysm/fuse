@@ -101,6 +101,8 @@ TEST(DiffusionReactionParticipantTest, EvaluateResidualDoesNotMutateLiveState) {
 
   const std::vector<double> before = participant.state();
   const double before_coupled_proxy = participant.mean_state();
+  const double before_coupled_reference = participant.coupled();
+  ASSERT_EQ(before_coupled_reference, 1.2);
 
   double residual = 0.0;
   const double interface_in = 3.7;
@@ -112,6 +114,12 @@ TEST(DiffusionReactionParticipantTest, EvaluateResidualDoesNotMutateLiveState) {
   EXPECT_EQ(participant.state(), before);
   EXPECT_EQ(participant.mean_state(), before_coupled_proxy);
 
+  // The temporary swap of coupled_ to interface_in, used only for this
+  // call's own steady solve, must be undone: a caller that never touched
+  // set_coupled() again must see its OWN reference value, not the last
+  // evaluate_residual()'s interface_in, bit for bit.
+  EXPECT_EQ(participant.coupled(), before_coupled_reference);
+
   // Calling it again with the SAME interface_in must give the SAME
   // residual, bit for bit -- the purity contract's other half.
   double residual_again = 0.0;
@@ -119,6 +127,17 @@ TEST(DiffusionReactionParticipantTest, EvaluateResidualDoesNotMutateLiveState) {
                                                 std::span<double>(&residual_again, 1));
   ASSERT_TRUE(r2.ok()) << r2.error().message;
   EXPECT_EQ(residual, residual_again);
+
+  // And a SUBSEQUENT advance() -- which reads coupled_ live -- must behave
+  // exactly as if evaluate_residual() had never been called: a fresh
+  // participant taken through the SAME two steps (same dt, same coupled_
+  // reference throughout) must land on the same state.
+  DiffusionReactionParticipant reference("left-reference", default_config());
+  reference.set_coupled(1.2);
+  ASSERT_TRUE(reference.advance(ctx_over(0.0, 0.05)).ok());
+  ASSERT_TRUE(reference.advance(ctx_over(0.05, 0.1)).ok());
+  ASSERT_TRUE(participant.advance(ctx_over(0.05, 0.1)).ok());
+  EXPECT_EQ(participant.state(), reference.state());
 }
 
 TEST(DiffusionReactionParticipantTest, EvaluateResidualRefusesWrongShape) {

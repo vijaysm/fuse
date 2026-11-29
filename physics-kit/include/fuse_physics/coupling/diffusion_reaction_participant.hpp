@@ -115,6 +115,7 @@ class DiffusionReactionParticipant final : public fuse::Component, public fuse::
                                        std::span<double> residual_out) override;
 
   void set_coupled(double value) { coupled_ = value; }
+  [[nodiscard]] double coupled() const { return coupled_; }
   [[nodiscard]] double mean_state() const;
   [[nodiscard]] const std::vector<double>& state() const { return u_; }
   [[nodiscard]] const DiffusionReactionSystem& system() const { return *system_; }
