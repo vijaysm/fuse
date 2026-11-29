@@ -22,6 +22,7 @@ import re
 import shutil
 import subprocess
 import sys
+import time
 import tomllib
 from datetime import date
 from pathlib import Path
@@ -31,6 +32,22 @@ ROOT = Path(__file__).resolve().parent.parent
 
 def sh(cmd: list[str], cwd: Path | None = None) -> int:
     return subprocess.run(cmd, cwd=cwd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).returncode
+
+
+def write_source(path: Path, text: str) -> None:
+    """Write `text` to `path` and stamp it strictly newer than any build output.
+
+    The build tool rebuilds a target only when an input's modification time
+    is greater than the output's. File systems with one-second timestamp
+    resolution (Lustre scratch, for example) can give the restored source the
+    same time as the object compiled from the mutant a moment earlier, so the
+    mutant object is kept and later rows and later runs test a mutant. The
+    same can happen to a mutant written in the second of the previous build.
+    Setting the time two whole seconds ahead removes both cases.
+    """
+    path.write_text(text)
+    t = (int(time.time()) + 2) * 1_000_000_000
+    os.utime(path, ns=(t, t))
 
 
 def build(build_dir: Path, target: str, jobs: int) -> tuple[int, str]:
@@ -280,7 +297,7 @@ def main() -> int:
             print(f"INVALID   {m['id']:<36} {note}")
             continue
         try:
-            path.write_text(original.replace(m["old"], m["new"], 1))
+            write_source(path, original.replace(m["old"], m["new"], 1))
             rc, log = build(args.build_dir, m["target"], args.jobs)
             if rc != 0:
                 # Two very different reasons a mutant fails to build. A
@@ -324,7 +341,7 @@ def main() -> int:
                                          "a test distinguishes it, so it is not equivalent: "
                                          + m["equivalent"])
         finally:
-            path.write_text(original)
+            write_source(path, original)
         # Confirm the restore put back the exact pre-mutation bytes. In one
         # restricted-environment full sweep (363 rows, Linux overlay file
         # system) ten files were left mutated with no exception and an
@@ -333,7 +350,7 @@ def main() -> int:
         # check it rather than trust the write. A failure here is loud.
         restored = path.read_text()
         if restored != original:
-            path.write_text(original)
+            write_source(path, original)
             restored2 = path.read_text()
             if restored2 != original:
                 verdict, note = ("RESTORE-FAILED",
