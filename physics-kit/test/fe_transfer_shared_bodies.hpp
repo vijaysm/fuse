@@ -16,6 +16,7 @@
 #include <vector>
 
 #include "fuse/linalg/comm.hpp"
+#include "fuse/linalg/pcg.hpp"
 #include "fuse_physics/fe/basis.hpp"
 #include "fuse_physics/fe/dof_map.hpp"
 #include "fuse_physics/fe/fe_transfer.hpp"
@@ -98,6 +99,112 @@ inline void consistent_partition_independence_body(
   if (!applied.ok()) throw std::runtime_error("apply: " + applied.error().message);
 
   for (std::size_t k = 0; k < owned_indices.size(); ++k) out_values[owned_indices[k]] = y[k];
+}
+
+/// Partitions TWO INDEPENDENT global [0,1]^2 boxes -- `source_spec` and
+/// `target_spec` -- as this rank's own local source and target meshes
+/// (deliberately DIFFERENT specs, so the two partitions do not line up
+/// any more than KARMA's own non-matching mesh pairs do), replicates the
+/// source the same way `consistent_partition_independence_body` does, and
+/// builds the CONSERVATIVE (row-lumped) transfer against this rank's own
+/// owned target dofs. `out_values[global_dof] = y[...]` for every dof
+/// this rank owns -- the test body compares the UNION of every rank's own
+/// `out_values` against a single-rank serial reference built with
+/// `build_fe_conservative_transfer_weights` over the two UNPARTITIONED
+/// global meshes.
+inline void conservative_partition_independence_body(
+    int rank, int world_size, const BoxPartitionSpec& source_spec, const BoxPartitionSpec& target_spec,
+    const fuse::physics::fe::ParallelEnvironment& environment, int quadrature_degree,
+    std::map<std::int64_t, double>& out_values) {
+  using fuse::physics::fe::BasisRegistry;
+  using fuse::physics::fe::build_fe_conservative_transfer_weights_distributed;
+  using fuse::physics::fe::DofMap;
+  using fuse::physics::fe::gather_global_dof_values;
+  using fuse::physics::fe::gather_source_field_replica;
+  using fuse::physics::fe::make_fe_field_source;
+  using fuse::physics::spatial::Mesh;
+  using fuse::test::fe_transfer_support::sample_p1_owned_values;
+  using fuse::test::fe_transfer_support::scalar_p1;
+  using fuse::test::fe_transfer_support::smooth_field;
+
+  const Mesh source_mesh = build_box_slab(rank, world_size, source_spec);
+  BasisRegistry registry;
+  const DofMap source_dof_map(source_mesh, {scalar_p1("u")}, registry, environment);
+  auto source = make_fe_field_source(source_mesh, source_dof_map, 0, registry).value();
+
+  auto replica = gather_source_field_replica(source, environment);
+  if (!replica.ok()) throw std::runtime_error("gather_source_field_replica: " + replica.error().message);
+
+  const auto owned_values = sample_p1_owned_values(source_mesh, source_dof_map, 0, smooth_field);
+  auto global_values = gather_global_dof_values(source_dof_map, owned_values, environment);
+  if (!global_values.ok()) throw std::runtime_error("gather_global_dof_values: " + global_values.error().message);
+
+  const Mesh target_mesh = build_box_slab(rank, world_size, target_spec);
+  const DofMap target_dof_map(target_mesh, {scalar_p1("u")}, registry, environment);
+  auto target = make_fe_field_source(target_mesh, target_dof_map, 0, registry).value();
+
+  auto built =
+      build_fe_conservative_transfer_weights_distributed(replica.value(), target, quadrature_degree, environment);
+  if (!built.ok())
+    throw std::runtime_error("build_fe_conservative_transfer_weights_distributed: " + built.error().message);
+  fuse::WeightsOperator op(built.value());
+  std::vector<double> y(op.rows(), 0.0);
+  const auto applied = op.apply(global_values.value(), y, 1);
+  if (!applied.ok()) throw std::runtime_error("apply: " + applied.error().message);
+
+  const std::int64_t first_owned = target_dof_map.first_owned_dof();
+  for (std::size_t i = 0; i < y.size(); ++i) out_values[first_owned + static_cast<std::int64_t>(i)] = y[i];
+}
+
+/// Same TWO-INDEPENDENT-PARTITIONS setup as the conservative body above,
+/// but builds the GALERKIN PROJECTION operator
+/// (build_fe_galerkin_projection_operator_distributed) instead -- the
+/// DISTRIBUTED companion to fe_transfer_galerkin_test.cpp's own serial
+/// cases. Throws if the PCG solve does not converge (a caller mistake in
+/// THIS test's own tolerance, not a property this body is checking), the
+/// same convention the other two bodies use for a builder failure.
+inline void galerkin_partition_independence_body(
+    int rank, int world_size, const BoxPartitionSpec& source_spec, const BoxPartitionSpec& target_spec,
+    const fuse::physics::fe::ParallelEnvironment& environment, int quadrature_degree,
+    const fuse::linalg::PcgOptions& pcg_options, std::map<std::int64_t, double>& out_values) {
+  using fuse::physics::fe::BasisRegistry;
+  using fuse::physics::fe::build_fe_galerkin_projection_operator_distributed;
+  using fuse::physics::fe::DofMap;
+  using fuse::physics::fe::gather_global_dof_values;
+  using fuse::physics::fe::gather_source_field_replica;
+  using fuse::physics::fe::make_fe_field_source;
+  using fuse::physics::spatial::Mesh;
+  using fuse::test::fe_transfer_support::sample_p1_owned_values;
+  using fuse::test::fe_transfer_support::scalar_p1;
+  using fuse::test::fe_transfer_support::smooth_field;
+
+  const Mesh source_mesh = build_box_slab(rank, world_size, source_spec);
+  BasisRegistry registry;
+  const DofMap source_dof_map(source_mesh, {scalar_p1("u")}, registry, environment);
+  auto source = make_fe_field_source(source_mesh, source_dof_map, 0, registry).value();
+
+  auto replica = gather_source_field_replica(source, environment);
+  if (!replica.ok()) throw std::runtime_error("gather_source_field_replica: " + replica.error().message);
+
+  const auto owned_values = sample_p1_owned_values(source_mesh, source_dof_map, 0, smooth_field);
+  auto global_values = gather_global_dof_values(source_dof_map, owned_values, environment);
+  if (!global_values.ok()) throw std::runtime_error("gather_global_dof_values: " + global_values.error().message);
+
+  const Mesh target_mesh = build_box_slab(rank, world_size, target_spec);
+  const DofMap target_dof_map(target_mesh, {scalar_p1("u")}, registry, environment);
+  auto target = make_fe_field_source(target_mesh, target_dof_map, 0, registry).value();
+
+  auto built = build_fe_galerkin_projection_operator_distributed(replica.value(), target, quadrature_degree,
+                                                                  environment, pcg_options);
+  if (!built.ok())
+    throw std::runtime_error("build_fe_galerkin_projection_operator_distributed: " + built.error().message);
+  std::vector<double> y(built.value()->rows(), 0.0);
+  const auto applied = built.value()->apply(global_values.value(), y, 1);
+  if (!applied.ok()) throw std::runtime_error("apply: " + applied.error().message);
+  if (!built.value()->last_solve().converged) throw std::runtime_error("galerkin PCG solve did not converge");
+
+  const std::int64_t first_owned = target_dof_map.first_owned_dof();
+  for (std::size_t i = 0; i < y.size(); ++i) out_values[first_owned + static_cast<std::int64_t>(i)] = y[i];
 }
 
 }  // namespace fuse::test
