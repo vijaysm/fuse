@@ -286,7 +286,7 @@ struct HostCandidateCsr {
 /// because it is now the faster AND the exact-same-answer path
 /// (`HostIndexedCandidatesMatchBruteForceIn2DAnd3D`, supermesh_test.cpp).
 [[nodiscard]] bool host_brute_force_forced() {
-  static const bool forced = std::getenv("FUSE_SUPERMESH_HOST_BRUTE_FORCE") != nullptr;
+  const bool forced = std::getenv("FUSE_SUPERMESH_HOST_BRUTE_FORCE") != nullptr;  // not cached: gtest runs many TEST()s per process
   return forced;
 }
 
