@@ -170,8 +170,10 @@ std::uint64_t ProviderComponent::capabilities() const {
   // through this bridge's FieldRegistry, so FUSE's byte-for-byte rollback
   // verification cannot see it regardless of whether rollback itself works.
   // Bitwise determinism: both reference participants behind this bridge
-  // are a deterministic dense Newton iteration with no RNG and no
-  // unordered reduction (crank_nicolson_step.hpp's own header comment).
+  // are a deterministic dense Newton iteration (crank_nicolson_step.cpp's
+  // own solve_dense_linear_system(), sequential Gaussian elimination with
+  // partial pivoting) -- no RNG, and no reduction whose summation order
+  // could vary from run to run.
   return fuse::make_capabilities(rollback, fuse::DeterminismLevel::Bitwise, /*hidden_state=*/true);
 }
 
