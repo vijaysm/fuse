@@ -52,6 +52,14 @@
 // against the same `libhdf5`/`libhdf5_hl` paths it already counts, and
 // fails the probe if they disagree -- the mismatch is exactly what an
 // embedded, un-counted HDF5 looks like.
+//
+// dladdr()/Dl_info are a glibc (GNU) extension on Linux, not declared by
+// <dlfcn.h> under glibc's default feature-test macros (macOS's libc
+// declares them unconditionally); _GNU_SOURCE must be defined before the
+// first system header is included to have any effect, hence ahead of
+// hdf5.h/moab/lowfive below despite being needed only for the dlfcn.h
+// include further down.
+#define _GNU_SOURCE
 
 #include <hdf5.h>
 #include <moab/Core.hpp>

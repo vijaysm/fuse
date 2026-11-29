@@ -4,6 +4,13 @@
  * exercise it with nothing but a C compiler. Prints the exact same
  * "probe: h5open_image=..." line the real probe prints, so the selftest
  * script's parsing is identical to probe-hdf5-images.sh's own. */
+/* dladdr()/Dl_info are a glibc (GNU) extension on Linux, not declared by
+ * <dlfcn.h> under glibc's default feature-test macros -- measured on
+ * perlmutter (glibc): "unknown type name 'Dl_info'" without this. macOS's
+ * libc declares them unconditionally, so this was never seen building the
+ * same file there; _GNU_SOURCE must be defined before the first system
+ * header is included to have any effect. */
+#define _GNU_SOURCE
 #include <dlfcn.h>
 #include <stdio.h>
 
