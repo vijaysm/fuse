@@ -31,25 +31,38 @@ GrayScottSpeciesSystem::GrayScottSpeciesSystem(GrayScottSpecies species, GraySco
                                      BasisContinuity::cG})) {
   system_.emplace(mesh_, domain_, dof_map_, basis_, GeometryVariant::Quad4, /*quadrature_degree=*/4);
 
+  // DiffusionReactionSystem's own governing equation is
+  //   du/dt = diffusion * Laplacian(u) - R(x, u) + forcing
+  // (diffusion_reaction_system.hpp's own header comment: "du/dt =
+  // div(k(x,u) grad(u)) - R(x,u) + f(x, t)" -- R is SUBTRACTED), while
+  // upstream/karma's own GrayScottModel::reaction is ADDED:
+  //   du/dt = diffusion_u * Laplacian(u) + reaction_u(u, v)
+  // (gray_scott_model.C: GrayScottReaction{ -u v^2 + F(1-u), u v^2 -
+  // (F+k) v }). Reproducing KARMA's own equation through this class's own
+  // "- R" convention therefore needs R(x, u) = -reaction_karma(u, v):
+  //   R_u(u)  =  u v^2 + F(1-u) ... negated ...  = (v^2 + F) u - F
+  //   R_v(v)  = -(u v^2 - (F+k) v)                = -u v^2 + (F+k) v
+  // (v, u respectively frozen at `coupled_` -- the operator-splitting
+  // premise, this file's own header comment).
   DiffusionReactionCoefficients coefficients;
   const double diffusion = (species_ == GrayScottSpecies::U) ? parameters_.diffusion_u : parameters_.diffusion_v;
   coefficients.diffusion = [diffusion](const Point&, double) { return diffusion; };
   if (species_ == GrayScottSpecies::U) {
     const double feed = parameters_.feed_rate;
     coefficients.reaction = [this, feed](const Point&, double u) {
-      return -u * coupled_ * coupled_ + feed * (1.0 - u);
+      return (coupled_ * coupled_ + feed) * u - feed;
     };
     coefficients.reaction_derivative = [this, feed](const Point&, double) {
-      return -(coupled_ * coupled_) - feed;
+      return coupled_ * coupled_ + feed;
     };
   } else {
     const double feed = parameters_.feed_rate;
     const double kill = parameters_.kill_rate;
     coefficients.reaction = [this, feed, kill](const Point&, double v) {
-      return coupled_ * v * v - (feed + kill) * v;
+      return -coupled_ * v * v + (feed + kill) * v;
     };
     coefficients.reaction_derivative = [this, feed, kill](const Point&, double v) {
-      return 2.0 * coupled_ * v - (feed + kill);
+      return -2.0 * coupled_ * v + (feed + kill);
     };
   }
   system_->set_coefficients(coefficients);
