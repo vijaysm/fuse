@@ -344,20 +344,38 @@ quadratic phase takes over and `eta` drops to its floor.
 ### The call
 
 ```cpp
-Result<NewtonResult> solve(const ResidualFn& f, DistVector& x,
+template <class T>
+Result<NewtonResult> solve(const ResidualFn& f, BasicDistVector<T>& x,
                            const PreconditionerApplyFn& precond_apply,
                            const RefreshPreconditionerFn& refresh_precond,
                            const NewtonKrylovOptions& opt = {});
 ```
 
-- `ResidualFn` is `std::function<Result<void>(DistVector& x, DistVector& Fx)>`. An error from it
-  ends the solve with `NewtonStatus::DivergedFunctionError`.
-- `precond_apply` (`Result<void>(DistVector& r, DistVector& z)`) and `refresh_precond`
-  (`Result<void>(const DistVector& x, const DistVector& fx)`) may both be `nullptr` for
+- `solve` is templated on the element type `T` (`double` or `float`), deduced from `x` alone --
+  `BasicResidualFn<T>`, `BasicPreconditionerApplyFn<T>` and `BasicRefreshPreconditionerFn<T>` are the
+  `T`-templated callable aliases; `ResidualFn`, `PreconditionerApplyFn` and `RefreshPreconditionerFn`
+  are their `T = double` instantiations, so an existing `double` call site needs no change (a raw
+  lambda or `nullptr` for `precond_apply`/`refresh_precond` still works at either `T`). The MFFD
+  Jacobian action and the block-Jacobi preconditioner run in `T`; every reduction, norm, forcing term
+  and tolerance test (`atol`/`rtol`/`stol`/`divergence_tolerance`) stays `double`, since
+  `BasicDistVector<T>::norm2()`/`dot()` already return `double` for either `T`.
+- `BasicResidualFn<T>` is `std::function<Result<void>(BasicDistVector<T>& x, BasicDistVector<T>& Fx)>`.
+  An error from it ends the solve with `NewtonStatus::DivergedFunctionError`.
+- `precond_apply` (`Result<void>(BasicDistVector<T>& r, BasicDistVector<T>& z)`) and `refresh_precond`
+  (`Result<void>(const BasicDistVector<T>& x, const BasicDistVector<T>& fx)`) may both be `nullptr` for
   unpreconditioned JFNK. The refresh runs before the first step and every
   `preconditioner_lag` steps after.
 - On return `x` is always a point at which F was evaluated. Divergence is reported in `status`,
   not as an error.
+- When a caller omits `opt`, `atol`/`rtol`/`stol` and `gmres.rel_tol` come from
+  `default_newton_atol<T>()`/`default_newton_rtol<T>()`/`default_newton_stol<T>()`/
+  `fuse::linalg::default_rel_tol<T>()`: `double` keeps the historical literals below unchanged;
+  `float`'s `atol` is that same literal rescaled by the ratio of unit roundoffs
+  (`docs/dev/linalg-distributed.md`'s own derivation), while `rtol`/`stol` use `sqrt(u_float)`
+  instead -- the historical `1e-8` is already a "sqrt(eps)"-scale heuristic, not an
+  epsilon-anchored one, so the same linear rescaling would put a `float` default ABOVE 1 (see
+  `docs/dev/newton-krylov.md` for the full argument). A caller that names `opt` explicitly always
+  gets exactly the values written there, for either `T`.
 
 ### `NewtonKrylovOptions`
 
