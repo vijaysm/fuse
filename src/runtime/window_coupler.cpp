@@ -500,6 +500,22 @@ Result<void> WindowCoupler::resolve_pending_straddles(Rational T0) {
   // is what makes the two replays below order-independent: whichever
   // straddler's turn comes first in the loop reads the IDENTICAL padded
   // data the other one does, not a partially-replayed one.
+  // Built only when SOME member actually has a pending straddle to
+  // replay: at window_index_ == 0 (and any other window where nothing
+  // straddled) every member's `straddle_pending` is false -- the loop
+  // below is then a no-op -- and `last_window_waveform` has not been
+  // populated yet (it is only ever set by `sweep_window()`'s own commit,
+  // which runs AFTER this function, every window). Calling
+  // `pad_provider_trajectories()` unconditionally would dereference that
+  // not-yet-populated (empty) vector on window 0 and crash; building it
+  // only on the branch that actually reads it is the fix, not merely an
+  // optimisation.
+  bool any_pending = false;
+  for (const MemberState& st : state_) {
+    if (st.straddle_pending) { any_pending = true; break; }
+  }
+  if (!any_pending) return Result<void>::success();
+
   const std::vector<std::vector<std::unique_ptr<Waveform>>> padded_providers =
       pad_provider_trajectories(T0);
 
