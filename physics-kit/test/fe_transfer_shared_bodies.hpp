@@ -25,6 +25,7 @@
 #include "fuse_physics/spatial/mesh.hpp"
 
 #include "box_partition.hpp"
+#include "emulated_ranks.hpp"
 #include "fe_transfer_support.hpp"
 
 #include "fuse/backend/weights_operator.hpp"
@@ -32,17 +33,22 @@
 namespace fuse::test {
 
 /// Wraps a bare Reducer (the emulated-rank harness's own product) into a
-/// ParallelEnvironment with a `make_exchanger` that is never actually
-/// invoked by anything this body calls (DofMap's own ghost resolution and
-/// fe_transfer.hpp's own gather functions both use `environment.reducer`
-/// only) -- a safe stub, not a functioning one.
+/// ParallelEnvironment with a REAL `make_exchanger`
+/// (`emulated_ranks.hpp`'s own `emulated_exchanger_factory`), not a null
+/// stub: the consistent/conservative bodies below never call it (DofMap's
+/// own ghost resolution and fe_transfer.hpp's own gather functions both
+/// use `environment.reducer` only), but `galerkin_partition_independence_
+/// body`'s own `fe::AlgebraicSystem`/`new_vector_for` DOES -- a null
+/// exchanger there fails `FUSE_ASSERT(exchanger_ != nullptr)` inside
+/// `BasicDistVector`'s own constructor (dist_vector.hpp), caught by this
+/// file's own first round of emulated-rank testing. `reducer` must be an
+/// `EmulatedReducer` (`emulated_exchanger_factory`'s own precondition) --
+/// true of every reducer `run_emulated_ranks` hands a body.
 inline fuse::physics::fe::ParallelEnvironment environment_from_reducer(
     const std::shared_ptr<const fuse::linalg::Reducer>& reducer) {
   fuse::physics::fe::ParallelEnvironment environment;
   environment.reducer = reducer;
-  environment.make_exchanger = [](const fuse::linalg::GhostPattern&, std::size_t) {
-    return std::shared_ptr<const fuse::linalg::GhostExchanger>();
-  };
+  environment.make_exchanger = emulated_exchanger_factory(reducer);
   return environment;
 }
 
