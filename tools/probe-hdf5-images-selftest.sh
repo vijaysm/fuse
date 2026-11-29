@@ -26,8 +26,8 @@
 # "wins" dlsym(RTLD_DEFAULT, ...) is a property of the platform's dynamic
 # linker and load order. This selftest controls load order via link order
 # (the EMBEDDED case links the non-hdf5-named stub first); measured PASS on
-# macOS (dyld, flat-namespace dlsym resolution) -- confirm it also passes
-# with the glibc ld.so on a Linux host before trusting it there.
+# both macOS (dyld, flat-namespace dlsym resolution) and Linux (glibc
+# ld.so, perlmutter).
 
 set -u -o pipefail
 
