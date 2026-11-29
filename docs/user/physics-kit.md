@@ -343,9 +343,9 @@ Two independently-built `Mesh`/`DofMap`/`Basis` triples -- a structural mesh and
 neither one derived from the other -- need a field sampled or conservatively projected from one to the
 other. `fe/fe_transfer.hpp` builds that as a `fuse::RemapWeights`, which `fuse::WeightsOperator` turns
 into a `fuse::LinearOperator` (so `apply`/`apply_transpose`/`row_sums`/`col_sums`/`signature` all work).
-Persisting one through `fuse::backend`'s own `write_transfer_map`/`read_transfer_map`
-(`transfer_map_io.hpp`) needs a `fuse::MeshView` adapter over the DofMap's own local index space, not
-provided here.
+Persisting one through the `fuse::backend` library's own `fuse::write_transfer_map`/
+`fuse::read_transfer_map` (plain `fuse::` namespace, `fuse/backend/transfer_map_io.hpp`) needs a
+`fuse::MeshView` adapter over the DofMap's own local index space, not provided here.
 
 ```cpp
 #include "fuse/backend/weights_operator.hpp"

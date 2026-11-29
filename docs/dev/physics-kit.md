@@ -756,7 +756,7 @@ locator.h`, `include/coupling/karma_moab_point_locator.h` + `src/coupling/karma_
 `include/coupling/karma_fem_transfer.h` + `src/coupling/karma_fem_transfer.C`, and `include/coupling/
 karma_transfer_map.h` + `src/coupling/karma_transfer_map.C` (its `TransferMapRepresentation`/`apply_b`/
 `validate_distribution` API is NOT ported -- "What was deliberately not done" above -- but
-`RemapWeights`/`WeightsOperator` plus `transfer_map_io.hpp`'s own persistence, both already in
-`fuse::backend`, cover the same ground this file's own API served). `karma_transfer_map_io.h`/`.C` is
-NOT in this list: `fuse::backend::transfer_map_io.hpp` already supersedes it, from S5.4, before this
-track started.
+`RemapWeights`/`WeightsOperator` plus `fuse::write_transfer_map`/`fuse::read_transfer_map`'s own
+persistence (plain `fuse::` namespace, both already part of the `fuse::backend` library), cover the
+same ground this file's own API served). `karma_transfer_map_io.h`/`.C` is NOT in this list:
+`fuse/backend/transfer_map_io.hpp` already supersedes it, from S5.4, before this track started.
