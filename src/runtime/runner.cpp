@@ -7316,6 +7316,14 @@ const std::vector<std::string>& Runner::checkpoint_explanations()
   return impl_->region_explain;
 }
 
+bool Runner::has_suspended_period() const noexcept {
+  return impl_->period_task.has_value() && !impl_->period_task->done();
+}
+
+std::optional<int> Runner::base_communicator() const noexcept {
+  return impl_->config.base_communicator;
+}
+
 std::optional<bool> Runner::test_only_window_block_hosted(
     const std::string& channel_name) const {
   for (const detail::RegionRuntime& region : impl_->regions) {

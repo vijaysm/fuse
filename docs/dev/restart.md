@@ -880,6 +880,23 @@ from `fuse::restore_restart_point()` (`src/runtime/restart.cpp`) right after the
 Without it, restored fields are correct immediately after restore but wrong after the next
 `run_period()`.
 
+**Mid-period refusal (issue #17).** `fuse::write_restart_point()`/`restore_restart_point()`
+(`src/runtime/restart.cpp`) refuse, by name, while a period coroutine is outstanding --
+`Runner::has_suspended_period()` (`include/fuse/runtime/runner.hpp`) is true when
+`resume_period()` returned with an externally driven participant suspended mid-period and has
+not yet been resumed to completion. The check runs FIRST, before either function's other calls,
+and is collective: with `RunnerConfig::base_communicator` set, `Runner::base_communicator()`'s
+value is read and the per-rank predicate is reduced with one `MPI_Allreduce`
+(`MPI_MAX` over 0/1) before any rank decides, so a suspended peer refuses every rank by the same
+code even though only its own rank observed the suspension -- the "a collective path must never
+return on a locally computed condition" rule, satisfied the same way
+`collective_duplicate_and_coverage_check()` already satisfies it for the batched id check. With
+no base communicator (tier 0, or a build without MPI), the local answer is the whole answer. The
+refusal code is `E-RESTART-MID-PERIOD`; `test/runtime/restart_suspended_test.cpp` drives an
+externally driven participant through `resume_period()`, attempts both a write and a restore
+while it is suspended and checks the refusal, then finishes the period and checks that both
+succeed.
+
 **Typed fields.** Field and scalar I/O is templated on element type.
 
 - `fuse::ElementType` (`include/fuse/model/element_type.hpp`) is a closed enum: `Int8`..`Int64`,
