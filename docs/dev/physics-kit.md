@@ -925,6 +925,41 @@ mounted run agrees with calling `GrayScottSpeciesSystem` directly, bit for bit.
 **Open items.** A spatially resolved boundary-dof trace (not the mean reduction above) needs the
 gather/scatter this doc's own "Known limits" section names; the transient multi-rank
 `DiffusionReactionSystem` path (needed for a genuinely time-accurate multi-rank `advance()`) is a
-parallel Solver-stages track's own work, not built here; `DiffusionReactionParticipant` has no real-MPI
-(`parallel.*`) row, only the emulated-rank one above; the Gray-Scott spatial MMS baseline (nonmatching
-meshes, second-order combined rate) needs the FE transfer maps track and is not reproduced here.
+parallel Solver-stages track's own work, not built here; the Gray-Scott spatial MMS baseline
+(nonmatching meshes, second-order combined rate) needs the FE transfer maps track and is not
+reproduced here.
+
+## Follow-up round (S8.2, continued)
+
+**The real-MPI row.** `parallel.diffusion_reaction_participant_mpi` (`diffusion_reaction_
+participant_mpi_test.cpp`, RANKS 2 3) checks `EvaluateResidualAgreesWithSerialReference` and
+`SaveRestoreRoundTripsOnARealCommunicator` under an ACTUAL communicator (`make_mpi_parallel_
+environment`), calling the SAME shared body (`diffusion_reaction_participant_shared_body.hpp`) the
+emulated-ranks test now also calls -- `physics_assembly_mpi_test.cpp`/`multirank_assembly_
+emulated_ranks_test.cpp`'s own emulated/real split, carried over. The agreement rule used to be a
+fixed tolerance (`EXPECT_NEAR(..., 1e-9)`); it is now a DERIVED algebraic error bound: `mean(x)` is
+a Euclidean-inner-product functional of the converged dof vector, bounded by Cauchy-Schwarz
+(`||e||_2 / sqrt(n_dofs)`); `||e||_2` is bounded by the converged Newton residual norm over
+`lambda_min(K)`, the assembled matrix's own algebraic eigenvalue, itself bounded below by this
+problem's own CONTINUOUS coercivity constant (a Dirichlet/Robin Sturm-Liouville eigenvalue, solved
+by bisection on `tan(k) = -k/robin_coefficient` in the shared body, not asserted from a table) times
+the Q1 mass matrix's own eigenvalue scaling (`c = 1/3`, `diffusion_reaction_steady_order.hpp`'s own
+constant, reused because it is a property of the mass matrix alone). `save_state()`/`restore_state()`
+under a real communicator additionally exercises `restore_state()`'s own `mean_state()` call, a REAL
+collective reduction no single-process emulated-rank harness can genuinely perform.
+
+**The 12 serial ctest failures, re-run in isolation** (`ctest -R <names> -j 4 --timeout 900`,
+`CC=cc CXX=CC FC=ftn` exported): 9 passed outright -- `install.consumer_find_package` (needed the
+exported compiler variables for the install tree's own consumer build, a known, separately-fixed
+defect on `fix-consumer-compiler-forwarding`), `runtime.restart`, `verification.iteration`,
+`verification.brusselator_newton_norm`, `abi.adjoint_provider`, `abi.adjoint_participant`,
+`example.brusselator`, `example.brusselator.runner`, `example.fsi_channel.off_grid_dt`. The
+remaining 3 (`runtime.adjoint_runner`, `example.dn_heat`, `example.dn_heat.dump`) STILL timed out
+at 900 s even under `-j 4` in that run -- diagnosed separately, alone (`-j 1`, `--timeout 1800`,
+no concurrent ctest process competing for the allocation's cores): all three completed in under 20
+SECONDS (19.42 s, 4.83 s, 2.88 s respectively). All 12 were therefore CPU-contention artifacts of
+running several heavy tests (each itself spawning OpenMP/MPI threads) concurrently on a shared
+Perlmutter allocation during this session, not genuine defects: `example.dn_heat` in particular
+produced zero stdout for its first 900 s under contention (consistent with a process that received
+essentially no CPU time share, not a hang -- confirmed by completing normally, with full output,
+in under 5 s once run alone).

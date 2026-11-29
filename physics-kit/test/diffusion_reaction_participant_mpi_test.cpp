@@ -28,7 +28,6 @@
 #include "diffusion_reaction_participant_shared_body.hpp"
 #include "fuse/base/rational.hpp"
 #include "fuse/field/collective_agreement.hpp"
-#include "fuse/linalg/comm.hpp"
 #include "fuse_physics/coupling/diffusion_reaction_participant.hpp"
 #include "fuse_physics/fe/parallel_environment.hpp"
 
@@ -57,8 +56,12 @@ TEST(DiffusionReactionParticipantMpi, EvaluateResidualAgreesWithSerialReference)
       // 1, rank 0), its own algebraic bound summed with this rank's own --
       // the identical additive-bound rule the emulated-ranks test applies
       // across 1/2/3 EMULATED ranks, now checked against a REAL partition.
-      fuse::physics::fe::ParallelEnvironment serial_environment;
-      serial_environment.reducer = fuse::linalg::make_serial_reducer();
+      // make_serial_parallel_environment() (parallel_environment.hpp's own
+      // factory), not a hand-built ParallelEnvironment: a value missing
+      // make_exchanger throws std::bad_function_call the first time
+      // anything needs to build an exchanger, exactly the failure this
+      // fix replaces.
+      const auto serial_environment = fuse::physics::fe::make_serial_parallel_environment();
       const auto reference = fuse::test::participant_residual_body(0, 1, kGlobalSplit, serial_environment);
 
       const double bound = mine.bound + reference.bound;
