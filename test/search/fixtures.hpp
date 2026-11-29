@@ -79,9 +79,10 @@ inline std::vector<std::size_t> brute_force_contains(const std::vector<Box>& box
 /// `box_index_test.cpp`'s reference for `BoxIndex::query_boxes`: every
 /// index `i` whose `boxes[i]` overlaps `q` by an exact per-axis test (the
 /// same one `geometry.hpp`'s own boxes rely on -- disjoint iff separated on
-/// some axis), computed by linear scan instead of a tree. `axes` lets a
-/// caller restrict the test to fewer than three coordinates (unused here,
-/// since `random_boxes` already zeroes the coordinates above `dim`).
+/// some axis), computed by linear scan instead of a tree. All three axes
+/// are always compared; a dimension below 3 still passes this test because
+/// `random_boxes` zeroes the coordinates above `dim` on both sides, so a
+/// zeroed axis can never be the one that disjoins two boxes.
 inline std::vector<std::size_t> brute_force_overlaps(const std::vector<Box>& boxes,
                                                       const Box& q) {
   std::vector<std::size_t> hits;
