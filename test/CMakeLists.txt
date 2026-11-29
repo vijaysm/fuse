@@ -1082,7 +1082,7 @@ fuse_tests_gated_by(FUSE_ENABLE_MPI
   parallel/window_newton_mpi_test.cpp
   parallel/linalg_mpi_test.cpp parallel/brusselator_grid_mpi_test.cpp
   parallel/basic_dist_vector_mpi_test.cpp parallel/basic_dist_vector_algebra_mpi_test.cpp
-  parallel/gmres_float_mpi_test.cpp
+  parallel/gmres_float_mpi_test.cpp parallel/dist_sparse_matrix_float_mpi_test.cpp
   parallel/schur_slab_mpi_test.cpp parallel/krylov_mpi_test.cpp
   parallel/derivative_gate_mpi_test.cpp parallel/participant_reducer_mpi_test.cpp
   parallel/restart_collective_mpi_test.cpp parallel/device_ghost_exchange_test.cpp
