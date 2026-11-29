@@ -599,11 +599,13 @@ lowest rank that has an element on it, and global ids are those of the single-ra
 - KARMA's `diffusion_lifecycle_test.C` assertions on material-id property dispatch and on rejecting
   discontinuous or spectral bases have no counterpart: the class has one coefficient set and takes
   the continuity of the `DofMap` it is given.
-- No `Component`/`ImplicitComponent` adapter couples two `DiffusionReactionSystem` instances. The
-  boundary dofs of a system are a subset of its dof vector in element-traversal order, neither
-  contiguous nor evenly strided, and `Layout` (`include/fuse/field/field_ref.hpp`) describes a dense,
-  evenly strided run; an adapter needs a gather into a contiguous interface buffer before
-  `register_fields()` and a scatter back after `advance()`.
+- The S8.2 `Component`/`ImplicitComponent` adapter (`DiffusionReactionParticipant`, "Coupling" section
+  below) exchanges a single domain-representative scalar (the dof-vector MEAN), not a spatially
+  resolved boundary-dof trace: the boundary dofs of a system are a subset of its dof vector in
+  element-traversal order, neither contiguous nor evenly strided, and `Layout`
+  (`include/fuse/field/field_ref.hpp`) describes a dense, evenly strided run, so a RESOLVED trace still
+  needs the gather-before-`register_fields()`/scatter-after-`advance()` this note originally named --
+  not built here, and tracked as an open item.
 - `DiffusionReactionCoefficients` holds `diffusion`/`reaction` (with analytic derivatives); the load
   term is `set_forcing`'s own `(position, time)` callable, with no second, unread mechanism for the
   same concept (`diffusion_reaction_properties.hpp`'s own header comment).
@@ -622,3 +624,76 @@ lowest rank that has an element on it, and global ids are those of the single-ra
 - `eliminate_dirichlet_rows` is single-rank. The mass matrices `DiffusionReactionSystem::initialize()`
   caches follow the rule of one identity row per Dirichlet dof, written by the owning rank, but only
   the single-rank transient entry points read them.
+
+## Coupling (S8.2)
+
+Three pieces, all under `physics-kit/include/fuse_physics/coupling/` and `physics-kit/src/coupling/`,
+answering S8.2's own exit bar: a physics-kit system run as a FUSE participant, and Gray-Scott through
+the provider ABI reproducing KARMA `master`'s Lie/Strang baseline.
+
+**`crank_nicolson_step()`** (`crank_nicolson_step.hpp`) is one trapezoidal-rule step of the
+semi-discrete system `DiffusionReactionSystem::rhs()`/`mass()` expose, solved by a small dense Newton
+iteration with a forward-differenced Jacobian (the problem sizes this is built for -- one
+participant's own interior dofs -- make an O(n^3) dense factorization negligible). This is the SAME
+discretisation `upstream/karma`'s own `assemble_transient_reaction_diffusion` applies element by
+element (`transient_reaction_diffusion_assembly.C`), so a caller replicating KARMA's own problem data
+reproduces KARMA's own one-step update to round-off, not merely to the same order. Single-rank only,
+inherited unchanged from `rhs()`/`mass()` themselves.
+
+**`DiffusionReactionParticipant`** (`diffusion_reaction_participant.hpp`) is `fuse::Component` +
+`fuse::ImplicitComponent` around one `DiffusionReactionSystem`: Dirichlet on every outer face but one,
+Robin (reference = the partner's own last delivered mean) on the remaining `coupling_boundary` face --
+a Robin-Robin (optimised Schwarz) substructuring coupling, so neither side needs to compute a flux. The
+exchanged quantity is a SINGLE scalar, the dof-vector mean (the reduction this doc's own "Known limits"
+names, the same one `examples/petsc_reaction_diffusion`'s own adapter and `GrayScottSpeciesSystem`
+below both use), not a resolved boundary-dof trace. `Component::advance()` is one
+`crank_nicolson_step()` (single-rank, refuses `E-PHYSICS-DRS-SPAN-MPI-NOT-SUPPORTED` otherwise, the
+SAME refusal `DiffusionReactionSystem` itself gives); `ImplicitComponent::evaluate_residual()` is one
+STEADY `fuse::num::solve` of `assemble_residual()` with the Robin reference swapped to the caller's
+`interface_in` for the call's own duration (any rank count -- `physics.
+diffusion_reaction_participant_emulated_ranks` measures agreement on 1, 2 and 3 emulated ranks, the
+same cross-partition argument `physics.diffusion_reaction_system_emulated_ranks` already makes for the
+system directly). No `kCapabilityLinearization`: `linearization()` returns `nullptr`, the honest answer
+(`Component::implicit()`'s own header comment: a matrix-free directional derivative is always a legal
+fallback).
+
+**`GrayScottSpeciesSystem` and `advance_operator_split()`** (`gray_scott_species.hpp`,
+`operator_split.hpp`) are Gray-Scott U and V, each its own single-field `DiffusionReactionSystem` (the
+SAME split `diffusion_reaction_system.hpp`'s own header comment states is needed: "a vector-valued or
+multi-field `DiffusionReactionSystem` is out of scope... a SEPARATE CLASS with this one's same shape"),
+coupled through one frozen scalar (`set_coupled()`) exactly as `upstream/karma`'s own
+`TransientReactionDiffusionNativeAdapter` pair are. `advance_operator_split(SplitScheme::Lie/Strang,
+...)` is a dedicated two-participant driver -- full/full for Lie, half/full/half for Strang -- that
+REPLACES `upstream/karma`'s own two-component operator-split graph (`karma_operator_split_graph.h`,
+`OperatorSplitGraphSpec`/`compile_operator_split_graph`/`KARMACouplingScheduler`) and its fixed-point
+precursor (`KARMACouplingScheduler::advance_fixed_point`), at the SAME scope KARMA's own user guide
+states for them ("the native fixed-point path is limited to the scheduler's two reciprocal
+components... does not claim general graph fixed-point support" --
+`docs/user-guide/gray-scott-coupler.md`): not a general N-participant scheduler, deliberately, for the
+identical reason upstream's own was not one. `physics.gray_scott_operator_split` reproduces
+`upstream/karma`'s own `gray_scott_operator_split_test.C` `temporal()` measurement (feed_rate =
+kill_rate = diffusion = 0, u0 = 1, v0 = 0.2, the same RK4 reference at the same four macro steps) and
+the SAME pass bar (rate >= 0.85 Lie, >= 1.8 Strang); measured on this build: Lie rates 0.9977, 0.9989,
+0.9994, Strang rates 2.0001, 1.9991, 1.9986 -- both schemes at their textbook order, comfortably clear
+of the threshold. `UPSTREAMS.lock`'s own `[karma]` entry now lists the operator-split graph, its fixed-
+point path and the Gray-Scott coupling/model files as superseded.
+
+**Reference participants through the provider ABI.** `gray_scott_provider.hpp` wraps a
+`GrayScottSpeciesSystem` (one fixed to KARMA's own zero-feed/zero-kill/zero-diffusion baseline problem
+per species, U and V) behind two `fuse_provider_abi_v1` tables (`include/fuse/abi/provider.h`),
+reporting `state`/`coupled`; `ProviderComponent` (`provider_component.hpp`) is a SEPARATE, independent
+`fuse::Component` that drives any such table -- not fuse's own internal `ProviderAdapter`
+(`src/abi/provider_adapter.cpp`), which is built into `fuse-abi-objects`, an object library
+`fuse-abi-shared`/`fuse-abi-static` (`fuse::abi`/`fuse::abi-static`) link `PRIVATE` via
+`$<BUILD_LOCAL_INTERFACE:...>` (`src/CMakeLists.txt`); physics-kit links `fuse::runtime`, never
+`fuse::abi`, so that class's symbols are simply not part of what physics-kit builds against. Driving a
+provider table from outside fuse's own Registry is exactly what a stable, versioned C ABI is for.
+`physics.provider_abi_participant` mounts both tables through `ProviderComponent` and checks the
+mounted run agrees with calling `GrayScottSpeciesSystem` directly, bit for bit.
+
+**Open items.** A spatially resolved boundary-dof trace (not the mean reduction above) needs the
+gather/scatter this doc's own "Known limits" section names; the transient multi-rank
+`DiffusionReactionSystem` path (needed for a genuinely time-accurate multi-rank `advance()`) is a
+parallel Solver-stages track's own work, not built here; `DiffusionReactionParticipant` has no real-MPI
+(`parallel.*`) row, only the emulated-rank one above; the Gray-Scott spatial MMS baseline (nonmatching
+meshes, second-order combined rate) needs the FE transfer maps track and is not reproduced here.

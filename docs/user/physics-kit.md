@@ -394,14 +394,39 @@ solve for bilinear and biquadratic quadrilaterals and trilinear hexahedra.
 | `E-PHYSICS-DRS-NOT-SCALAR` | `DiffusionReactionSystem` was constructed against a `DofMap` with more than one variable |
 | `E-PHYSICS-DRS-NOT-INITIALIZED` | `assemble_residual`, `rhs`, `mass`, `explicit_rhs`, `assemble_approximate_jacobian` or `project_initial_condition` was called before `initialize()` |
 | `E-PHYSICS-DRS-DIRICHLET-RATE-MISSING` | a transient evaluation met a Dirichlet condition without `value_time_derivative` |
+| `E-PHYSICS-CN-SIZE`, `E-PHYSICS-CN-INTERVAL`, `E-PHYSICS-CN-SINGULAR`, `E-PHYSICS-CN-DIVERGED` | `crank_nicolson_step()`'s own argument-size, interval, singular-Jacobian and non-convergence refusals |
+| `E-PHYSICS-PARTICIPANT-COMPONENT`, `E-PHYSICS-PARTICIPANT-NO-CHECKPOINT`, `E-PHYSICS-PARTICIPANT-RESIDUAL-SHAPE`, `E-PHYSICS-PARTICIPANT-RESIDUAL-DIVERGED` | `DiffusionReactionParticipant`'s own refusals (`coupling/diffusion_reaction_participant.hpp`) |
+| `E-PHYSICS-PROVIDER-DESCRIBE`, `E-PHYSICS-PROVIDER-COMPONENT`, `E-PHYSICS-PROVIDER-FIELD`, `E-PHYSICS-PROVIDER-MEMSPACE`, `E-PHYSICS-PROVIDER-BIND`, `E-PHYSICS-PROVIDER-ADVANCE`, `E-PHYSICS-PROVIDER-SAVE`, `E-PHYSICS-PROVIDER-RESTORE` | `ProviderComponent`'s own refusals (`coupling/provider_component.hpp`) |
+
+## Coupling: physics-kit as a FUSE participant
+
+`coupling/diffusion_reaction_participant.hpp` wraps one `DiffusionReactionSystem` as a real
+`fuse::Component` + `fuse::ImplicitComponent`: `Component::advance()` steps it in time (Crank-Nicolson,
+single rank); `ImplicitComponent::evaluate_residual()` solves it to steady state given a partner's
+delivered interface value (any rank count). Two participants coupled this way exchange one Robin
+boundary's own reference value against the partner's own domain mean -- a Robin-Robin substructuring
+coupling that needs no flux computation on either side.
+
+`coupling/gray_scott_species.hpp` and `coupling/operator_split.hpp` give Gray-Scott U and V as a
+reciprocal pair, advanced by `advance_operator_split(SplitScheme::Lie` or `Strang, ...)` -- first- and
+second-order operator splitting respectively, reproducing KARMA `master`'s own measured Gray-Scott
+temporal-order baseline (`physics.gray_scott_operator_split`). `coupling/gray_scott_provider.hpp`
+exposes the same two species through `include/fuse/abi/provider.h`'s plain-C provider ABI; mount either
+table into a real `fuse::Component` with `coupling/provider_component.hpp`'s `ProviderComponent`, which
+drives ANY `fuse_provider_abi_v1` table, not only these two.
+
+See docs/dev/physics-kit.md's own "Coupling (S8.2)" section for the full design and what remains open
+(a spatially resolved boundary trace, a real-MPI row, the Gray-Scott spatial MMS baseline).
 
 ## Tests
 
 The tests are the `physics.*` entries of `ctest` (reference topology, quadrature, basis, geometry
 map, `FEBase`, faces, mesh, domain, DOF map, algebraic system, mass, diffusion and transient
 reaction-diffusion assembly, the linear solve, a manufactured-solution convergence study of a
-steady reaction-diffusion problem solved with Newton-Krylov, boundary conditions, and the
-diffusion-reaction physics module) and, in an MPI build, the `parallel.physics_*` entries.
+steady reaction-diffusion problem solved with Newton-Krylov, boundary conditions, the
+diffusion-reaction physics module, the Component/ImplicitComponent coupling adapter (single-rank and
+emulated-rank/1-2-3-rank rows), the Gray-Scott operator-split temporal order, and the provider-ABI
+participant) and, in an MPI build, the `parallel.physics_*` entries.
 
 ## See also
 
