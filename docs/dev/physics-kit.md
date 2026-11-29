@@ -415,7 +415,13 @@ system's `AlgebraicSystem` on it, and `new_vector()` returns a vector with that 
   `project_initial_condition` take a flat buffer indexed by global dof number, the interface of
   `fuse::num::TemporalProblem`. On a `DofMap` over more than one rank each refuses with
   `E-PHYSICS-DRS-SPAN-MPI-NOT-SUPPORTED`, agreed over the ranks
-  (`TransientEntryPointsRefuseByCodeOnEveryRankWhenTheDofMapSpansMoreThanOne`).
+  (`TransientEntryPointsRefuseByCodeOnEveryRankWhenTheDofMapSpansMoreThanOne`). Removing this
+  refusal needs `fuse::num::Integrator`/`TemporalProblem` migrated from a `std::span`-addressed
+  state to a `BasicDistVector<T>`-addressed one FIRST (`docs/dev/integrators-design.md` Section
+  8.9 measures the gap: `DirkIntegrator`'s own internal Newton solve already calls
+  `fuse::num::solve()`, but builds every stage's vectors against a hardcoded serial
+  exchanger/reducer regardless of the caller's own rank count) -- not a change local to this
+  file alone.
 
 `physics.diffusion_reaction_system_emulated_ranks` solves the steady manufactured problem of
 `physics.diffusion_reaction_steady_order` (`-Laplacian(u) + u^2/2 = f`, `u = prod sin(pi x_k)`) on
