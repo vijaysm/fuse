@@ -257,10 +257,12 @@ TEST(DistSparseMatrixFloat, ApplyAccumulatesEachRowProductInDoubleNotInTheElemen
   auto m = BasicDistSparseMatrix<float>::from_triplets(0, kN, kN, t, reducer, rows);
   ASSERT_TRUE(m.ok()) << m.error().message;
 
-  // A single, non-distributed rank: paired with make_serial_exchanger()
-  // (not the emulated-ranks factory, which requires an EmulatedReducer),
-  // the same pairing small_float_matrix() below and every other
-  // single-rank fixture in this track uses.
+  // A single, non-distributed rank: make_serial_reducer() is the SAME
+  // reducer small_float_matrix() below uses to build its own matrices,
+  // but this row also calls apply(), so it additionally needs a real
+  // exchanger -- make_serial_exchanger() (not the emulated-ranks
+  // factory, which requires an EmulatedReducer), which small_float_matrix()
+  // itself never needs (its own refusal checks never call apply()).
   auto exchanger = fuse::linalg::make_serial_exchanger();
   BasicDistVector<float> x(static_cast<std::size_t>(kN), exchanger, reducer);
   for (std::int64_t c = 0; c < kN; ++c) x.data()[static_cast<std::size_t>(c)] = 1.0f;
