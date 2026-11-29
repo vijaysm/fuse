@@ -2062,6 +2062,45 @@ Direct-specific half of this (the mutation check that replaces rollback
 verification when it is not required) and docs/user/convergence.md for
 the user-facing account.
 
+**A latent bug the mutation check exposed, fixed alongside it.**
+`NewtonDirect.EvaluateResidualMutatingItsOwnProvidesStorageIsRefused`
+(added with §12.3's own `E-NEWTON-DIRECT-MUTATION` check) first failed
+even though the check itself was firing correctly: `evaluate_region_
+residual_direct()` DID detect the mismatch and return the Failure, but
+`fuse::num::solve()`'s own, pre-existing, separately-tested contract
+(`test/num/newton_krylov_test.cpp`) is to report a residual-function
+failure as a SUCCESSFULLY-returned `NewtonResult` with `status ==
+DivergedFunctionError`, not as the `Result<NewtonResult>` itself failing
+-- and `run_region_newton()`/`run_region_newton_window()` (src/runtime/
+iteration.cpp) treated THAT status exactly like ordinary non-convergence:
+counted it, and -- since neither test sets `config.abort_on_nonconvergence`
+-- proceeded to the committing verification sweep anyway, which (§12.3's
+own note on that sweep) always advances real state through the REAL
+`evaluate_region_residual()` regardless of residual path, silently
+overwriting the mutated value with a genuine one and reporting the whole
+period `ok()`. A function-evaluation error is not an ordinary
+non-convergence: unlike `DivergedMaxIterations`/`DivergedLineSearch`/etc.,
+where `x` is a real point `f` was actually evaluated at, just not to the
+requested tolerance, `DivergedFunctionError` means `f` itself refused to
+answer, so there is no well-defined "last iterate" to commit. Fixed in
+two places: (1) `NewtonResult` gained `function_error`
+(`std::optional<Failure>`, include/fuse/num/newton_krylov.hpp), populated
+with `f`'s own original `Failure`, unchanged, at every site `fuse::num::
+solve()` sets `DivergedFunctionError` (the initial evaluation, an
+MFFD-perturbed evaluation surfaced through `gmres()`'s own propagated
+Failure, a line-search trial), and symmetrically by the PETSc substrate
+(`src/petsc/solve.cpp`, `SnesFnContext::error`); (2) both Runner-side
+callers now check `nr.status == DivergedFunctionError` BEFORE the
+non-convergence branch, unconditionally (`config.abort_on_nonconvergence`
+does not gate this -- that flag is about delivering a genuinely-evaluated
+but unconverged iterate, not a broken evaluation), returning
+`*nr.function_error` when populated -- `E-NEWTON-DIRECT-MUTATION`,
+preserved exactly, for this test -- or a new `E-RT-NEWTON-FUNCTION-ERROR`
+otherwise. Pre-existing, not introduced by this track: nothing before
+this change ever made a component's `evaluate_residual()`/`advance()`
+actually fail inside a Newton region's own solve, so the gap was latent
+until this track's own new check became the first thing to exercise it.
+
 ## 13. Two Newton regions, two substrates, in one graph
 
 Section 11 describes the per-region selector itself (the registry, the eager

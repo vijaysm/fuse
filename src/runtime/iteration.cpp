@@ -2588,6 +2588,29 @@ Result<void> Runner::Impl::run_region_newton(ComponentSet& components,
   }
   st.residual_history.push_back(nr.final_residual_norm);
 
+  // A function-evaluation error is not an ordinary non-convergence: `x`
+  // was never actually evaluated at the point `nr` reports (the SAME
+  // Direct-residual-path member check this track adds,
+  // E-NEWTON-DIRECT-MUTATION, is exactly what exercises this -- see
+  // docs/dev/newton-krylov.md Sec. 12.5), so there is no well-defined
+  // "last iterate" to deliver and no commit below may run regardless of
+  // `config.abort_on_nonconvergence` (that flag governs whether a
+  // genuinely-evaluated, merely-unconverged iterate is still delivered,
+  // not whether a broken evaluation is). `nr.function_error`, when the
+  // substrate populated it (every one this file calls through
+  // resolve_newton_substrate() does), is `f`'s own original Failure,
+  // propagated unchanged; the fallback code covers only a substrate that
+  // does not.
+  if (nr.status == num::NewtonStatus::DivergedFunctionError) {
+    ++stats.windows_not_converged;
+    if (nr.function_error) return *nr.function_error;
+    return Failure{"E-RT-NEWTON-FUNCTION-ERROR",
+                 "iteration region '" + R.name + "' aborted in period " +
+                     std::to_string(period_index) + ": Newton's own "
+                     "residual evaluation failed, and the substrate did "
+                     "not report which error"};
+  }
+
   if (!num::is_converged(nr.status)) {
     ++stats.windows_not_converged;
     if (config.abort_on_nonconvergence) {
@@ -3170,6 +3193,19 @@ Result<void> Runner::Impl::run_region_newton_window(
     R.newton_gmres_iterations.push_back(rec.gmres_iterations);
   }
   st.residual_history.push_back(nr.final_residual_norm);
+
+  // run_region_newton()'s own identical check, this file's own sibling,
+  // for why a function-evaluation error is never treated as an ordinary
+  // non-convergence, regardless of `config.abort_on_nonconvergence`.
+  if (nr.status == num::NewtonStatus::DivergedFunctionError) {
+    ++stats.windows_not_converged;
+    if (nr.function_error) return *nr.function_error;
+    return Failure{"E-RT-NEWTON-FUNCTION-ERROR",
+                 "iteration region '" + R.name + "' aborted in period " +
+                     std::to_string(period_index) + ": Newton's own "
+                     "residual evaluation failed, and the substrate did "
+                     "not report which error"};
+  }
 
   if (!num::is_converged(nr.status)) {
     ++stats.windows_not_converged;

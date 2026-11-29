@@ -31,3 +31,13 @@ old = "          if (std::memcmp(now, provides_snapshot[mi].data() + off,\n     
 new = "          if (false) {"
 target = "fuse_runtime_newton_direct_test"
 test = "runtime.newton_direct"
+
+[[mutation]]
+id = "function-error-swallowed-as-nonconvergence"
+area = "predictor-declaration"
+describes = "run_region_newton() never special-cases NewtonStatus::DivergedFunctionError, letting it fall into the ordinary non-convergence branch, which (with abort_on_nonconvergence left at its default) proceeds to the committing sweep anyway -- re-admitting the latent bug this track found and fixed alongside E-NEWTON-DIRECT-MUTATION (docs/dev/newton-krylov.md Sec. 12.5's own 'latent bug' paragraph). Anchor includes the two preceding comment lines (unique to the ordinary, non-window site -- run_region_newton_window() has the identical `if` but a different, shorter comment) so this mutates only the site NewtonDirect's own test exercises."
+file = "src/runtime/iteration.cpp"
+old = "  // propagated unchanged; the fallback code covers only a substrate that\n  // does not.\n  if (nr.status == num::NewtonStatus::DivergedFunctionError) {"
+new = "  // propagated unchanged; the fallback code covers only a substrate that\n  // does not.\n  if (false && nr.status == num::NewtonStatus::DivergedFunctionError) {"
+target = "fuse_runtime_newton_direct_test"
+test = "runtime.newton_direct"

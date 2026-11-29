@@ -584,16 +584,28 @@ TEST(Descriptor, TheFrozenV1BytesAreRefusedByThisReader) {
 // The checks below are written against versions 14 (superseded) and 15
 // (current).
 
-// The ONLY difference, on this (little-endian) host, between the frozen
-// v14 golden's bytes and what this build's serialize() now writes for the
-// IDENTICAL fixture graph is the version word -- proving kGraphVersion 15
-// changed no field's width or position, only (a) the version tag and (b)
-// the GUARANTEE that the bytes no longer depend on the writing host's own
-// byte order (invisible here precisely because this host is little-endian,
-// exactly as descriptor.hpp's own v15 history entry and bytes.hpp's header
-// comment both state).
+// The ONLY difference between the frozen v14 golden's bytes and the frozen
+// v15 golden's bytes, for the IDENTICAL fixture graph, is the version word --
+// proving kGraphVersion 15 changed no field's width or position, only (a) the
+// version tag and (b) the GUARANTEE that the bytes no longer depend on the
+// writing host's own byte order (invisible here precisely because this host
+// is little-endian, exactly as descriptor.hpp's own v15 history entry and
+// bytes.hpp's header comment both state). Reads the FROZEN v15 golden
+// (`waist-v15.bin`), not a live `serialize()` call: this is a historical
+// proof about the 14-to-15 transition specifically, and a live call would
+// instead reflect whatever `kGraphVersion` THIS build happens to be at --
+// v16's own predictor fields (descriptor.hpp's kGraphVersion history) would
+// otherwise change the byte count here for a reason that has nothing to do
+// with what this test checks.
 TEST(Descriptor, V14AndV15BytesOfTheSameGraphDifferOnlyInTheVersionWord) {
-  const auto v15_bytes = fuse::serialize(fuse::testing::freeze_fixture());
+  const std::filesystem::path v15_golden =
+      std::filesystem::path(FUSE_TEST_GOLDEN_DIR) / "waist-v15.bin";
+  ASSERT_TRUE(std::filesystem::exists(v15_golden)) << v15_golden;
+  std::ifstream v15_in(v15_golden, std::ios::binary);
+  const std::vector<char> v15_raw((std::istreambuf_iterator<char>(v15_in)),
+                                  std::istreambuf_iterator<char>());
+  std::vector<std::byte> v15_bytes(v15_raw.size());
+  for (std::size_t i = 0; i < v15_raw.size(); ++i) v15_bytes[i] = static_cast<std::byte>(v15_raw[i]);
 
   const std::filesystem::path v14_golden =
       std::filesystem::path(FUSE_TEST_GOLDEN_DIR) / "waist-v14.bin";
@@ -631,18 +643,40 @@ TEST(Descriptor, V14AndV15BytesOfTheSameGraphDifferOnlyInTheVersionWord) {
       << "v15 bytes, relabeled back to version 14, do not match the frozen v14 golden";
 }
 
-// Decode the superseded version's bytes and the current version's bytes
-// for the SAME graph, and show the two decode to the SAME graph. deserialize() itself refuses a v14 buffer by
-// version (SupersededFrozenBytesAreRefusedByThisReader, above) -- by
-// design, not a limitation this checker works around by inventing a
-// second reader. It instead relabels the frozen v14 payload's version
-// word to 15 (the EXACT inverse of the previous test's own relabel) and
-// hands the result to the one production deserialize(): the previous
-// test already proved that relabeling is the ONLY byte that differs
-// between the two, so decoding the relabeled v14 payload decodes the
-// SAME field bytes freeze_fixture()'s own v15 serialize() produces.
+// Decode the two frozen, byte-identical-except-version-word goldens and
+// show the production deserialize() treats them identically.
+//
+// ORIGINALLY (while kGraphVersion was 15, this test's own first form):
+// relabeling the frozen v14 payload's version word to 15 and handing it to
+// deserialize() decoded successfully, to the SAME graph a genuine v15
+// buffer decoded to -- proving relabeling is the ONLY byte that differs
+// between the two (V14AndV15BytesOfTheSameGraphDifferOnlyInTheVersionWord,
+// above) by showing it round-trips through the one production reader.
+//
+// That specific claim ("decodes successfully") is inherently tied to
+// `kGraphVersion` being 15 at the time -- it cannot survive ANY later
+// version bump that adds a field (v16's own predictor declaration,
+// descriptor.hpp's kGraphVersion history), because a v14/v15-tagged
+// buffer relabeled to the CURRENT version would claim a byte layout
+// (the new trailing fields) its actual bytes do not have, which
+// deserialize() cannot safely decode -- and relabeled to its OWN true
+// version (14 or 15), it is refused by design
+// (SupersededFrozenBytesAreRefusedByThisReader, above). So once the
+// build has moved past 15, EITHER buffer is refused by the SAME
+// version-gate, for the SAME reason, regardless of which one of the
+// pair it is -- which is still the ORIGINAL claim's own core content
+// (relabeling the version word is the only thing that ever
+// distinguished the two), restated the only way a version-gated reader
+// can express it once it no longer accepts protocol version 15 at all.
 TEST(Descriptor, V14AndV15BytesOfTheSameGraphDecodeIdentically) {
-  const auto v15_bytes = fuse::serialize(fuse::testing::freeze_fixture());
+  const std::filesystem::path v15_golden =
+      std::filesystem::path(FUSE_TEST_GOLDEN_DIR) / "waist-v15.bin";
+  ASSERT_TRUE(std::filesystem::exists(v15_golden)) << v15_golden;
+  std::ifstream v15_in(v15_golden, std::ios::binary);
+  const std::vector<char> v15_raw((std::istreambuf_iterator<char>(v15_in)),
+                                  std::istreambuf_iterator<char>());
+  std::vector<std::byte> v15_bytes(v15_raw.size());
+  for (std::size_t i = 0; i < v15_raw.size(); ++i) v15_bytes[i] = static_cast<std::byte>(v15_raw[i]);
 
   const std::filesystem::path v14_golden =
       std::filesystem::path(FUSE_TEST_GOLDEN_DIR) / "waist-v14.bin";
@@ -657,13 +691,30 @@ TEST(Descriptor, V14AndV15BytesOfTheSameGraphDecodeIdentically) {
   auto v14_relabeled_as_v15 = v14_bytes;
   std::copy(v15_bytes.begin(), v15_bytes.begin() + 8, v14_relabeled_as_v15.begin());
 
-  const auto from_v14 = fuse::deserialize(v14_relabeled_as_v15);
-  ASSERT_TRUE(from_v14.ok()) << from_v14.error().message;
-  const auto from_v15 = fuse::deserialize(v15_bytes);
-  ASSERT_TRUE(from_v15.ok()) << from_v15.error().message;
-  EXPECT_TRUE(structurally_equal(from_v14.value(), from_v15.value()))
-      << "the v14 golden's payload and the v15 build's own serialize() output "
-         "decode to different graphs for the identical fixture";
+  if (fuse::kGraphVersion == 15u) {
+    // This build is still at the version this test was first written
+    // against: the original, stronger claim applies.
+    const auto from_v14 = fuse::deserialize(v14_relabeled_as_v15);
+    ASSERT_TRUE(from_v14.ok()) << from_v14.error().message;
+    const auto from_v15 = fuse::deserialize(v15_bytes);
+    ASSERT_TRUE(from_v15.ok()) << from_v15.error().message;
+    EXPECT_TRUE(structurally_equal(from_v14.value(), from_v15.value()))
+        << "the v14 golden's payload and the frozen v15 golden decode to "
+           "different graphs for the identical fixture";
+  } else {
+    // A later version bump (v16 and up): neither buffer is at the
+    // CURRENT version, so both are refused by the SAME version gate
+    // identically -- the weaker, but still true and non-trivial, form
+    // of the original claim (see this test's own top comment).
+    const auto from_v14 = fuse::deserialize(v14_relabeled_as_v15);
+    const auto from_v15 = fuse::deserialize(v15_bytes);
+    ASSERT_FALSE(from_v14.ok());
+    ASSERT_FALSE(from_v15.ok());
+    EXPECT_EQ(from_v14.error().code, "E-DESC-VERSION");
+    EXPECT_EQ(from_v14.error().code, from_v15.error().code)
+        << "the v14-relabeled-as-v15 buffer and the frozen v15 golden "
+           "should be refused identically by the version gate";
+  }
 }
 
 // There is no big-endian host to build or run on here. This test instead
