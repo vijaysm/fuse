@@ -303,7 +303,7 @@ TEST(GrayScottMultirate, TwoSimultaneousStraddlersNowRunsRatherThanBeingRejected
   meas_v.tolerance = kCouplingTol;
   meas_v.field = "v_out";
   cfg.convergence.add(meas_v);
-  const auto created = WindowCoupler::create(
+  auto created = WindowCoupler::create(
       {mu, mv},
       {{.provider = 0, .consumer = 1, .name = "u_out"},
        {.provider = 1, .consumer = 0, .name = "v_out"}},
