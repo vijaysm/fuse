@@ -11,8 +11,10 @@ agreement against it, never in a public header).
 
 Two structural (duck-typed) concepts, `LinearOperator` and `Preconditioner`
 (`include/fuse/linalg/operator.hpp`, `preconditioner.hpp`), both the same shape: `Result<void>
-apply(DistVector& x, DistVector& y) const` computing `y <- A x` or `y <- M^-1 x`. `DistSparseMatrix`
-satisfies `LinearOperator` without naming it; `MatrixFreeOperator` wraps a caller-supplied callable
+apply(BasicDistVector<T>& x, BasicDistVector<T>& y) const` computing `y <- A x` or `y <- M^-1 x`, for
+whichever element type `T` the vector arguments name. `BasicDistSparseMatrix<T>` (`DistSparseMatrix`
+is its `T = double` alias, [](linalg-distributed.md)) satisfies `LinearOperator<BasicDistSparseMatrix<T>,
+T>` without naming it, for either `T` this pass admits; `MatrixFreeOperator` wraps a caller-supplied callable
 with the same shape for a Jacobian-free Newton-Krylov step (`y <- J(u) v` from a residual function's
 action, never an assembled matrix). `IdentityPreconditioner` and `JacobiPreconditioner` (built from
 `DistSparseMatrix::diagonal()`, which needs no communication) satisfy `Preconditioner`. `pcg`/`gmres`

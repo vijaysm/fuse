@@ -513,6 +513,12 @@ fuse_add_gtest(num continuous_extension)
 # Clang toolchain need no separate -lpthread for <thread>.
 fuse_add_gtest(num line_search)
 fuse_add_gtest(num newton_krylov LIBS fuse::linalg)
+# fuse::num::solve<T> at T = float (the X5 stage of the S8 linalg track):
+# a diagonal quadratic system, the block-Jacobi preconditioner applied
+# directly, and the default_newton_atol/rtol/stol<T>() derivations
+# (including why rtol/stol use sqrt(u_T), not the same linear rescaling
+# default_newton_atol<T>()/krylov_defaults.hpp's rel_tol use).
+fuse_add_gtest(num newton_krylov_float LIBS fuse::linalg THROWS)
 fuse_add_gtest(num newton_attainable_accuracy LIBS fuse::linalg)
 # Dense Anderson
 # Type-II reference, checked against QuasiNewtonAccel's own IQN_ILS
@@ -1070,7 +1076,7 @@ fuse_tests_gated_by(FUSE_ENABLE_MPI
   parallel/window_newton_mpi_test.cpp
   parallel/linalg_mpi_test.cpp parallel/brusselator_grid_mpi_test.cpp
   parallel/basic_dist_vector_mpi_test.cpp parallel/basic_dist_vector_algebra_mpi_test.cpp
-  parallel/gmres_float_mpi_test.cpp
+  parallel/gmres_float_mpi_test.cpp parallel/dist_sparse_matrix_float_mpi_test.cpp
   parallel/schur_slab_mpi_test.cpp parallel/krylov_mpi_test.cpp
   parallel/derivative_gate_mpi_test.cpp parallel/participant_reducer_mpi_test.cpp
   parallel/restart_collective_mpi_test.cpp parallel/device_ghost_exchange_test.cpp
@@ -1106,6 +1112,10 @@ if(FUSE_ENABLE_MPI)
   # gmres() over BasicDistVector<float>, over a real MPI_COMM_WORLD.
   # RANKS 2 3: built here, run on the host.
   fuse_add_mpi_test(parallel gmres_float_mpi LIBS fuse::linalg RANKS 2 3 LABELS linalg)
+  # BasicDistSparseMatrix<float> (the X4 stage of the S8 linalg track):
+  # the periodic 1-D Laplacian, SSOR-preconditioned PCG, over a real
+  # MPI_COMM_WORLD. RANKS 2 3: built here, run on the host.
+  fuse_add_mpi_test(parallel dist_sparse_matrix_float_mpi LIBS fuse::linalg RANKS 2 3 LABELS linalg)
   # fuse::linalg::make_participant_set_reducer(),
   # over a REAL MPI_COMM_WORLD -- the Reducer window-/ordinary-Newton
   # regions build when RegionRuntime::participants is a proper subset of
@@ -1462,6 +1472,13 @@ fuse_add_gtest(linalg basic_dist_vector)
 # emulated ranks; axpy/scale elementwise in float, exact data).
 fuse_add_gtest(linalg basic_dist_vector_algebra)
 fuse_add_gtest(linalg dist_sparse_matrix THROWS)
+# BasicDistSparseMatrix<T> at T = float (the X4 stage of the S8 linalg
+# track): a genuinely distributed, non-diagonal SPD operator (the
+# periodic 1-D discrete Laplacian), built and applied natively in float
+# with a real GhostPattern, on 1/2/3 emulated ranks -- paired with
+# BasicJacobiPreconditioner<float>/BasicSsorPreconditioner<float> built
+# directly from this matrix, not from a double one.
+fuse_add_gtest(linalg dist_sparse_matrix_float)
 fuse_add_gtest(linalg comm)
 fuse_add_gtest(linalg collective_agreement)
 fuse_add_gtest(linalg emulated_ranks)
