@@ -886,19 +886,21 @@ TEST(WindowRunnerStraddle, BothMembersFixedAndStraddlingTogetherIsRejected) {
   EXPECT_EQ(init.error().code, "E-RT-WINDOW-STRADDLE") << init.error().message;
 }
 
-// WindowCoupler::create()'s OTHER straddle-envelope refusal -- a Fixed member
-// whose own interval exceeds the window (E-RT-WINDOW-LONGSTEP) -- is NOT
-// mirrored into resolve_regions() above. Mirroring it would reject a
-// configuration this compiled path already supports and already tests:
-// test/runtime/window_runner_test.cpp's
-// WindowRunner.FixedPolicyStraddleNowSucceeds runs A Adjustable, B Fixed
-// with interval 1 on a 1/2-length window (interval > window_length) to
-// completion and asserts convergence. This path's own replay
-// (detail::advance_straddle_split()) handles a single step that spans
-// past the window end the same way it handles one that merely does not
-// divide the window evenly; WindowCoupler::create()'s stricter driver-
-// level refusal does not have that replay available to it. The
-// divergence from the driver is intentional and is recorded in
-// docs/user/coupling-windows.md.
+// A Fixed member whose own interval exceeds the window is NOT refused by
+// resolve_regions() above -- nor, since GitHub issue #10, by
+// WindowCoupler::create() either (the E-RT-WINDOW-LONGSTEP refusal this
+// comment used to describe was removed once build_delivered_member()'s and
+// the real-trajectory recorder's own "no new data this window" gap was
+// fixed; see window_coupler.cpp's own comment). test/runtime/window_runner_
+// test.cpp's WindowRunner.FixedPolicyStraddleNowSucceeds runs A Adjustable,
+// B Fixed with interval 1 on a 1/2-length window (interval > window_length)
+// to completion and asserts convergence; window_coupler_test.cpp's
+// AFixedStepLongerThanTheWindowSkipsWindowsAndConvergesAtOrderTwo is
+// WindowCoupler's own convergence check for the same configuration. Both
+// paths' replay (detail::advance_straddle_split()) handles a single step
+// that spans past the window end the same way it handles one that merely
+// does not divide the window evenly -- the two drivers no longer diverge on
+// this point (they still diverge on simultaneous straddlers, see the test
+// above and docs/user/coupling-windows.md).
 
 

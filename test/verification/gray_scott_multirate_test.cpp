@@ -15,17 +15,19 @@
 // below -- U never straddles, so testing U at both policies would not
 // exercise anything the straddle logic touches.
 //
-// THE ENVELOPE (E-RT-WINDOW-STRADDLE / -LONGSTEP).
-// WindowCoupler::create rejects a Fixed member whose interval exceeds the
-// window (E-RT-WINDOW-LONGSTEP) and rejects two members that could both
-// straddle the same window end (E-RT-WINDOW-STRADDLE). Every configuration
-// below keeps U as the window itself (so U's "interval exceeds the window"
-// is never true) and gives V an interval that is at most the window's
-// (never true for V either) with only V ever Fixed -- i.e. every case here
-// sits inside the envelope by construction. `RespectsTheStraddleEnvelope`
-// at the bottom confirms a configuration that leaves it (both members
-// Fixed on a window neither divides) is rejected with the documented code,
-// so "respects the envelope" is demonstrated, not merely asserted.
+// THE STRADDLE ENVELOPE.
+// Every configuration below keeps U as the window itself (so U's own
+// interval never exceeds the window) and gives V an interval that is at
+// most the window's, with only V ever Fixed -- i.e. every case here has at
+// most ONE straddling member by construction, the simplest configuration
+// in both WindowCoupler's and the Runner's shared history.
+// `TwoSimultaneousStraddlersNowRunsRatherThanBeingRejected` at the bottom
+// exercises the OTHER configuration (both members Fixed, neither interval
+// dividing the window) that WindowCoupler::create() used to reject with
+// E-RT-WINDOW-STRADDLE; GitHub issue #10 fixed the underlying defect
+// (pad_provider_trajectories(), window_coupler.cpp) instead of refusing the
+// configuration, so this now runs a window and checks it converges to a
+// finite answer rather than asserting a refusal.
 
 #include <gtest/gtest.h>
 
@@ -269,11 +271,12 @@ TEST(GrayScottMultirate, IterationCountsAcrossAccelerators) {
 
 // ---------------------------------------------------------------- envelope
 
-TEST(GrayScottMultirate, RespectsTheStraddleEnvelope) {
-  // Both members Fixed, both intervals fail to divide the window: outside
-  // the straddle envelope, rejected at create() with E-RT-WINDOW-STRADDLE --
-  // demonstrating (not merely asserting) that every configuration ABOVE,
-  // which never does this, sits inside it.
+TEST(GrayScottMultirate, TwoSimultaneousStraddlersNowRunsRatherThanBeingRejected) {
+  // Both members Fixed, both intervals fail to divide the window: used to
+  // be rejected at create() with E-RT-WINDOW-STRADDLE (resolve_pending_
+  // straddles() read a straddling provider's un-padded trajectory for a
+  // time range before its own support). Now accepted and run; a finite,
+  // converged answer is the check here, not a specific error code.
   const Grid grid{kN, kL};
   auto comp_u = std::make_unique<GrayScottU>("U", grid, kDu, kKin, initial_u(grid), kNewtonTol);
   auto comp_v = std::make_unique<GrayScottV>("V", grid, kDv, kKin, initial_v(grid), kNewtonTol);
@@ -288,7 +291,31 @@ TEST(GrayScottMultirate, RespectsTheStraddleEnvelope) {
   mv.required = comp_v->required_ptr(); mv.length = grid.size();
   WindowCouplerConfig cfg;
   cfg.window_length = unit * Rational{12};  // neither 5 nor 7 divides 12
-  const auto r = WindowCoupler::create({mu, mv}, {{0, 1}, {1, 0}}, cfg);
-  ASSERT_FALSE(r.ok());
-  EXPECT_EQ(r.error().code, "E-RT-WINDOW-STRADDLE") << r.error().message;
+  cfg.max_iterations = 200;
+  cfg.acceleration = AccelConfig{.kind = AccelKind::Aitken};
+  ConvergenceMeasure meas_u;
+  meas_u.kind = MeasureKind::Relative;
+  meas_u.tolerance = kCouplingTol;
+  meas_u.field = "u_out";
+  cfg.convergence.add(meas_u);
+  ConvergenceMeasure meas_v;
+  meas_v.kind = MeasureKind::Relative;
+  meas_v.tolerance = kCouplingTol;
+  meas_v.field = "v_out";
+  cfg.convergence.add(meas_v);
+  const auto created = WindowCoupler::create(
+      {mu, mv},
+      {{.provider = 0, .consumer = 1, .name = "u_out"},
+       {.provider = 1, .consumer = 0, .name = "v_out"}},
+      cfg);
+  ASSERT_TRUE(created.ok()) << created.error().message;
+  std::unique_ptr<WindowCoupler> coupler = std::move(created.value());
+  // Several windows, enough to exercise more than one straddle resolve
+  // (window=12, intervals 5 and 7 -> both members straddle every window).
+  for (int w = 0; w < 6; ++w) {
+    const auto r = coupler->run_window();
+    ASSERT_TRUE(r.ok()) << "window " << w << ": " << r.error().message;
+    for (double v : comp_u->state()) EXPECT_TRUE(std::isfinite(v));
+    for (double v : comp_v->state()) EXPECT_TRUE(std::isfinite(v));
+  }
 }

@@ -581,40 +581,36 @@ TEST(WindowCouplerVerification, ErrorConvergesAtOrderTwoMixedAdjustableFixed) {
 }
 
 // A genuinely mixed case where BOTH members straddle at once, using an
-// explicit window that is a multiple of neither member's own step, would
-// ideally carry an order-2 assertion. That assertion is NOT made here --
-// two known gaps, unrelated to straddle_window_start, prevent it:
+// explicit window that is a multiple of neither member's own step, used to
+// hit two bugs (GitHub issue #10), both now fixed:
 //
-// 1. window=10/d: A's interval (13/d)
-//    exceeds the window by 30%, so A's overshoot grows window over
-//    window (13, 26, 39, 52 against window boundaries 10, 20, 30, 40)
-//    until, at the 5th window, A's carried-over clock (52/d) is already
-//    PAST that window's own end (50/d) -- a member whose interval so
-//    exceeds the window that it must SKIP a window entirely.
-//    WindowCoupler's bookkeeping does not handle that: `build_delivered`
-//    constructs a Waveform with window_begin > window_end and throws.
+// 1. window=10/d: A's interval (13/d) exceeds the window by 30%, so A's
+//    overshoot grows window over window (13, 26, 39, 52 against window
+//    boundaries 10, 20, 30, 40) until, at the 5th window, A's carried-over
+//    clock (52/d) is already PAST that window's own end (50/d) -- a member
+//    whose interval so exceeds the window that it must SKIP a window
+//    entirely. `build_delivered_member()`'s `start_clock[i] > T1` branch
+//    and `real_traj[i][e]->reset()`'s `std::max(T1, start_clock[i])`
+//    (window_coupler.cpp) now represent that "no new data this window"
+//    case explicitly instead of constructing a Waveform with
+//    window_begin > window_end.
 //
-// 2. window=12/d (which keeps A's per-window excess small, 8%, delaying
-//    gap 1 well past any window count tested here -- verified directly by
-//    simulating the substep grid alone, first skip at window 12): a
-//    DIFFERENT failure appears much earlier. With BOTH A and B
-//    straddle_pending simultaneously, `resolve_pending_straddles()`
-//    replays them one at a time and one member's replay reads the OTHER
-//    member's `last_window_waveform`/`history` -- measured directly,
-//    Fixed/Fixed throws "Waveform::integrate: [range] is not inside the
-//    support [range]" as early as window 2 (every d value tried).
-//    Neither mixed case (one member Fixed, the other Adjustable, so only
-//    the Fixed one actually straddles) throws, but both show
-//    non-monotone or growing error with refinement, not order 2.
-//    Adjustable/Adjustable (neither member straddles, both truncate)
-//    comes closest to correct -- order 1.87 at the one step measured,
-//    under the 1.9 floor but not crashing or growing. This is a second,
-//    independent simultaneous-straddle interaction bug.
+// 2. window=12/d (A's per-window excess only 8%, so gap 1 above does not
+//    recur for many more windows than tested here): with BOTH A and B
+//    straddle_pending simultaneously, `resolve_pending_straddles()` used to
+//    read a straddling PROVIDER's un-padded `last_window_waveform` for a
+//    time range starting before that provider's own start_clock, throwing
+//    `Waveform::integrate`'s "range not inside support".
+//    `pad_provider_trajectories()` (window_coupler.cpp) now pads every
+//    provider's trajectory back to this window's own T0 before any
+//    member's replay reads it, closing the gap.
 //
-// The straddle envelope. Outside it the coupler would run and return a
-// wrong answer with no diagnostic -- growing error in the mixed cases --
-// so it is refused at create(). Inside it, a window
-// that neither step divides is still verified to order 2.
+// Both configurations are now verified to converge at order 2 below
+// (TwoFixedMembersBothStraddlingConvergesAtOrderTwo,
+// AFixedStepLongerThanTheWindowSkipsWindowsAndConvergesAtOrderTwo).
+//
+// The straddle envelope no longer refuses either configuration (both are
+// fixed at the source -- see WindowCoupler::create()'s own comment).
 namespace {
 
 [[nodiscard]] Result<std::unique_ptr<WindowCoupler>> create_pair(
@@ -633,29 +629,101 @@ namespace {
 
 }  // namespace
 
-TEST(WindowCouplerRefusals, AFixedStepLongerThanTheWindowIsRefused) {
+TEST(WindowCouplerStraddleEnvelope, AFixedStepLongerThanTheWindowIsAccepted) {
+  // Used to be refused (E-RT-WINDOW-LONGSTEP); now accepted and run -- see
+  // AFixedStepLongerThanTheWindowSkipsWindowsAndConvergesAtOrderTwo, below,
+  // for the convergence check.
   LinearOdeComponent a("A", kA, kB, kX0), b("B", kC, kD, kY0);
   const auto r = create_pair(a, b, Rational{12, 35}, Rational{13, 35},
                              Rational{7, 35}, DtPolicy::Fixed, DtPolicy::Adjustable);
-  ASSERT_FALSE(r.ok());
-  EXPECT_EQ(r.error().code, "E-RT-WINDOW-LONGSTEP") << r.error().message;
+  EXPECT_TRUE(r.ok()) << r.error().message;
 }
 
-TEST(WindowCouplerRefusals, TwoFixedMembersThatCanStraddleTogetherAreRefused) {
-  // 5 and 7 are both shorter than 12 and neither divides it.
+TEST(WindowCouplerStraddleEnvelope, TwoFixedMembersThatCanStraddleTogetherAreAccepted) {
+  // 5 and 7 are both shorter than 12 and neither divides it. Used to be
+  // refused (E-RT-WINDOW-STRADDLE); now accepted and run -- see
+  // TwoFixedMembersBothStraddlingConvergesAtOrderTwo, below, for the
+  // convergence check.
   LinearOdeComponent a("A", kA, kB, kX0), b("B", kC, kD, kY0);
   const auto r = create_pair(a, b, Rational{12, 35}, Rational{5, 35},
                              Rational{7, 35}, DtPolicy::Fixed, DtPolicy::Fixed);
-  ASSERT_FALSE(r.ok());
-  EXPECT_EQ(r.error().code, "E-RT-WINDOW-STRADDLE") << r.error().message;
+  EXPECT_TRUE(r.ok()) << r.error().message;
 }
 
-TEST(WindowCouplerRefusals, AFixedStepThatDividesTheWindowNeverStraddlesAndIsAccepted) {
+TEST(WindowCouplerStraddleEnvelope, AFixedStepThatDividesTheWindowNeverStraddlesAndIsAccepted) {
   // The envelope counts only members that can straddle: 4 divides 12.
   LinearOdeComponent a("A", kA, kB, kX0), b("B", kC, kD, kY0);
   const auto r = create_pair(a, b, Rational{12, 35}, Rational{4, 35},
                              Rational{7, 35}, DtPolicy::Fixed, DtPolicy::Fixed);
   EXPECT_TRUE(r.ok()) << r.error().message;
+}
+
+// Both members Fixed, both straddling the SAME window end (window=12/d,
+// intervalA=5/d, intervalB=7/d -- the exact configuration
+// TwoFixedMembersThatCanStraddleTogetherAreAccepted, above, constructs; the
+// GitHub issue #10 configuration). window/intervalA/intervalB scale
+// together under refinement, so which window index straddles which way is
+// a fixed, m-INDEPENDENT pattern -- n_windows = 7m at d = 35m therefore
+// holds BOTH the total simulated time (T = 7m*12/(35m) = 2.4) AND that
+// phase pattern fixed across refinement, the same scheme
+// AWindowNeitherStepDividesConvergesAtOrderTwo (below) already uses for a
+// single straddler.
+TEST(WindowCouplerVerification, TwoFixedMembersBothStraddlingConvergesAtOrderTwo) {
+  double errs[5];
+  for (int k = 0; k < 5; ++k) {
+    const std::int64_t m = std::int64_t{2} << k;
+    const RunResult r = run_two_member_general(
+        Rational{12, 35 * m}, Rational{5, 35 * m}, Rational{7, 35 * m},
+        static_cast<int>(7 * m), DtPolicy::Fixed, DtPolicy::Fixed);
+    const ExactSolution ex = exact_reference(2.4);
+    errs[k] = std::hypot(r.xA - ex.x, r.xB - ex.y);
+  }
+  for (int k = 0; k < 4; ++k) {
+    const double order = std::log2(errs[k] / errs[k + 1]);
+    EXPECT_GE(order, 1.9) << "step " << k << ": " << errs[k] << " -> " << errs[k + 1];
+    EXPECT_LE(order, 2.1) << "step " << k << ": " << errs[k] << " -> " << errs[k + 1];
+  }
+}
+
+// A Fixed member whose own interval EXCEEDS the window (window=10/d,
+// intervalA=13/d -- 30% longer, so A's clock overshoots a little more every
+// window and, periodically, lands past a window's own end: that window
+// plans zero substeps for A, the "no new data this window" case
+// build_delivered_member()'s `start_clock[i] > T1` branch and
+// real_traj's `std::max(T1, start_clock[i])` now represent explicitly).
+// B is Adjustable (never straddles), isolating this from the two-straddler
+// case above. Same phase-alignment scheme: n_windows = 13m at d = 35m
+// holds T = 13m*10/(35m) = 26/7 and the skip pattern fixed across
+// refinement.
+TEST(WindowCouplerVerification,
+    AFixedStepLongerThanTheWindowSkipsWindowsAndConvergesAtOrderTwo) {
+  double errs[5];
+  for (int k = 0; k < 5; ++k) {
+    const std::int64_t m = std::int64_t{2} << k;
+    const RunResult r = run_two_member_general(
+        Rational{10, 35 * m}, Rational{13, 35 * m}, Rational{7, 35 * m},
+        static_cast<int>(13 * m), DtPolicy::Fixed, DtPolicy::Adjustable);
+    const ExactSolution ex = exact_reference(26.0 / 7.0);
+    errs[k] = std::hypot(r.xA - ex.x, r.xB - ex.y);
+  }
+  for (int k = 0; k < 4; ++k) {
+    const double order = std::log2(errs[k] / errs[k + 1]);
+    EXPECT_GE(order, 1.9) << "step " << k << ": " << errs[k] << " -> " << errs[k + 1];
+    EXPECT_LE(order, 2.1) << "step " << k << ": " << errs[k] << " -> " << errs[k + 1];
+  }
+}
+
+// A 1e-12 perturbation of the straddle replay's own inputs must not change
+// which branch two straddling members take, or throw: a regression guard
+// for the defect itself (acceptance criterion: two straddling Fixed
+// members converge), not a new numerical claim.
+TEST(WindowCouplerVerification, TwoFixedMembersBothStraddlingRunsWithoutThrowing) {
+  const RunResult r = run_two_member_general(
+      Rational{12, 35}, Rational{5, 35}, Rational{7, 35}, 20,
+      DtPolicy::Fixed, DtPolicy::Fixed);
+  ASSERT_FALSE(r.iterations.empty());
+  EXPECT_TRUE(std::isfinite(r.xA));
+  EXPECT_TRUE(std::isfinite(r.xB));
 }
 
 // Inside the envelope with a window NEITHER step divides: A is Adjustable

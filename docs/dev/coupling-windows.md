@@ -129,22 +129,64 @@ windows at different points in that 7-window cycle — not a remaining
 bug, but a reason to align refinement to the cycle rather than read
 order off an arbitrary fixed wall-clock time.
 
-**The supported envelope, enforced at `WindowCoupler::create`.** The
-straddle replay handles one straddling member per window. A member straddles
-only if it is Fixed and its step does not divide the window, so:
-- two such members are refused (`E-RT-WINDOW-STRADDLE`), because each would
-  replay against the other's unresolved trajectory;
-- a Fixed step longer than the window is refused (`E-RT-WINDOW-LONGSTEP`),
-  because it spans a window end it never samples.
-Both were run before they were refused. Fixed/Fixed threw from
-`Waveform::integrate`, and the Fixed long-step mixed case returned a
-non-converging answer with no diagnostic, which is why they are refusals and
-not merely documented limits. Inside the envelope, a window that neither step
-divides still converges at order 2
-(`AWindowNeitherStepDividesConvergesAtOrderTwo`). Supporting simultaneous
-straddles needs a joint replay over a consistent snapshot of every member,
-and supporting long Fixed steps needs a commit path that can record "no new
-data this window".
+**The envelope, previously enforced at `WindowCoupler::create` and now
+removed (GitHub issue #10).** A member straddles only if it is Fixed and
+its step does not divide the window. Two configurations used to be refused
+outright because they were run once and measured wrong; both are now fixed
+at the source instead:
+- **Two simultaneously straddling members** (`E-RT-WINDOW-STRADDLE`,
+  removed): `resolve_pending_straddles()` replays each pending member
+  against `state_[provider].last_window_waveform` -- the PROVIDER's own
+  committed real trajectory, which starts at the provider's own
+  `start_clock` for the window just finished. That start is past this
+  window's `T0` whenever the provider ITSELF straddled (directly, or
+  carried an earlier overshoot forward without yet catching up to a window
+  boundary) -- exactly the gap `build_delivered_member()` already pads for
+  the LIVE sweep (`start_clock[i] > T0`, pushing `history`'s value at `T0`
+  first). The replay never had the matching pad, so a straddling CONSUMER's
+  chunk starting at `T0` asked the un-padded provider for a time range
+  before its own support, and `Waveform::integrate` refused with "range not
+  inside support" -- measured as early as window 2 for Fixed/Fixed, every
+  `d` tried. Fix: `WindowCoupler::pad_provider_trajectories()`
+  (`window_coupler.cpp`) builds a padded copy of every member's trajectory
+  ONCE, before any member's replay runs this call, applying the identical
+  padding rule; every straddling member's replay reads that shared,
+  consistent snapshot instead of the raw field, so which one's turn comes
+  first no longer matters.
+- **A Fixed step longer than the window** (`E-RT-WINDOW-LONGSTEP`,
+  removed): such a member eventually must skip a window entirely (its
+  carried-over clock already past that window's own end when the window
+  starts), planning zero substeps there (`plan_substeps()` already handles
+  this: `while (t < window_end)` simply never executes). Two call sites
+  assumed a member always has new data to report at or before `T1` and
+  broke on this case: `build_delivered_member()` tried to push a knot at
+  `start_clock[i]`, which can be past this waveform's own window end,
+  silently dropped by `Waveform::push`'s own refusal and leaving a
+  consumer with no `T1` knot to integrate against; and the real-trajectory
+  recorder tried `reset(start_clock[i], T1)` with `start_clock[i] > T1`,
+  which `Waveform::reset` rejects outright (`window_end` preceding
+  `window_begin`) -- the actual crash the refusal was guarding against.
+  Fix: both now represent "no new data this window" explicitly -- a flat
+  segment at the carried-forward value through `T1` in the delivered
+  waveform, and a degenerate (single-point, zero-length) window in the
+  recorded trajectory -- rather than either silently dropping data or
+  crashing.
+
+Both configurations are checked for order-2 convergence by
+`TwoFixedMembersBothStraddlingConvergesAtOrderTwo` and
+`AFixedStepLongerThanTheWindowSkipsWindowsAndConvergesAtOrderTwo`
+(`test/runtime/window_coupler_test.cpp`), using the same `d = 35*m` /
+`n_windows` scaling as `AWindowNeitherStepDividesConvergesAtOrderTwo` to
+keep total simulated time and straddle phase fixed across refinement --
+PENDING an actual build/test run (not yet executed as of this writing;
+update this paragraph with the measured orders once ctest has run). The
+Runner (`src/runtime/iteration.cpp`) mirrors only the LONGSTEP relaxation
+today, not the two-simultaneous-straddlers one: it still refuses a second
+Fixed member whose step does not divide the window
+(`E-RT-WINDOW-STRADDLE`, `iteration.cpp`'s own setup-time check) -- an
+intentional, documented divergence from `WindowCoupler`, not an oversight,
+until `resolve_pending_window_straddles()` (`iteration.cpp`) gets the
+equivalent padded-snapshot fix.
 
 ## The window-to-window seed
 

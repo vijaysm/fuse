@@ -71,7 +71,7 @@ References are listed at the end; a bracketed number points into that list.
 | "substeps", `WindowAdvance` | subcycling | Taking several of a component's own time steps inside one time window [8, 11]. |
 | "straddling step" | step not aligned with the window end | A time step that begins inside a time window and ends after it. |
 | `DtPolicy::Adjustable` / `DtPolicy::Fixed` | step adapted to the window / fixed step | The component shortens its last step to end on the window boundary, or keeps its step and the coupler handles the step not aligned with the window end. |
-| `E-RT-WINDOW-STRADDLE`, `E-RT-WINDOW-LONGSTEP`, "straddle envelope" | supported configurations of time windows | Configurations outside the supported set are rejected with these error codes rather than computed. |
+| `E-RT-WINDOW-STRADDLE`, "straddle envelope" | supported configurations of time windows | `WindowCoupler` supports any straddling configuration (GitHub issue #10); the Runner path still rejects a second simultaneously straddling Fixed member with this code. |
 
 ## Space: meshes and remapping
 
