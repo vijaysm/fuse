@@ -264,35 +264,16 @@ test = "runtime.window_coupler"
 # This split lives in the shared fuse::detail::advance_straddle_split(),
 # which both the sweep and the replay of a step crossing the window end call.
 
-[[mutation]]
-id = "window-longstep-refusal-disabled"
-area = "runtime"
-describes = "A Fixed member whose step is longer than the window spans a window end it cannot replay, and returned a non-converging answer with no diagnostic. Removing the refusal lets it run."
-file = "src/runtime/window_coupler.cpp"
-old = "      if (m.interval > cfg.window_length) {"
-new = "      if (false) {"
-target = "fuse_runtime_window_coupler_test"
-test = "runtime.window_coupler"
-
-[[mutation]]
-id = "window-straddle-envelope-counts-dividing-steps"
-area = "runtime"
-describes = "Only a Fixed member whose step does not divide the window can straddle. Counting dividing steps too refuses a configuration that is safe and verified."
-file = "src/runtime/window_coupler.cpp"
-old = "      if ((cfg.window_length / m.interval).is_integer()) continue;"
-new = "      if (false) continue;"
-target = "fuse_runtime_window_coupler_test"
-test = "runtime.window_coupler"
-
-[[mutation]]
-id = "window-straddle-refusal-disabled"
-area = "runtime"
-describes = "Two Fixed members that can straddle one window end replay against each other's unresolved trajectories. Removing the refusal lets them run."
-file = "src/runtime/window_coupler.cpp"
-old = "      if (first_straddler != nullptr) {"
-new = "      if (false) {"
-target = "fuse_runtime_window_coupler_test"
-test = "runtime.window_coupler"
+# window-longstep-refusal-disabled, window-straddle-envelope-counts-dividing-
+# steps and window-straddle-refusal-disabled (E-RT-WINDOW-LONGSTEP /
+# E-RT-WINDOW-STRADDLE) are REMOVED here, not merely left stale: GitHub
+# issue #10's fix (commit 9492554a) deleted the refusal block these three
+# mutated -- both configurations are now fixed and run instead of refused
+# (see build-evidence/mutations/fix10-window-coupler-straddle.toml for the
+# mutations guarding the ACTUAL new logic: the padded-snapshot replay, its
+# anchor-sample push, and the any-pending SEGFAULT guard). Confirmed via
+# `tools/mutate.py --check-anchors`: all three `old` anchors occur 0 times
+# in the current tree.
 
 [[mutation]]
 id = "window-sweep-writes-samples-transposed"
