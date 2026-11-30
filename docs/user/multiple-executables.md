@@ -154,6 +154,45 @@ with job control (a wall-clock limit on the launching script or scheduler). The 
 handshake itself, once the port file is found, cannot be bounded from one side either.
 :::
 
+### Which MPI this depends on
+
+Connect mode's reliability is a property of the MPI library, not of FUSE: `MPI_Comm_accept` /
+`MPI_Comm_connect` / `MPI_Intercomm_merge` are dynamic process management calls that not every MPI
+build supports equally well, and two concrete failure modes have been measured (issue #14):
+
+- **An unreleased development MPICH** (5.0.0a1, ch4:ofi): the FUSE-free reproducer
+  (`tools/probe-intercomm-merge.c`) hangs intermittently in connect or in the merge's context-id
+  agreement, at a rate that depends on the rank layout (1+1 and 2+1 passed 5/6 and 3/6 of runs;
+  2+3 and 3+2 passed 2/6 and 1/6; a later released build of the same MPICH line, 5.0.2rc3, was
+  more reliable but still not 6/6 at every layout). The default libfabric provider never
+  connects at all; `FI_PROVIDER`/`FI_TCP_IFACE` must be pinned.
+- **Cray MPICH on a Slingshot interconnect** (measured: CRAY MPICH 9.0.1.498, ch4, perlmutter):
+  `MPI_Comm_accept` segfaults outright (exit 139) at every layout tested (1+1, 2+1, 3+2, 2+3,
+  1+2, 1+3), with every run of `tools/probe-mpi-dynamic.sh` failing (0 of 6, and separately 0 of
+  20 at 1+1) and the connecting side then timing out waiting for a port that is never published.
+  The crash reproduces identically under every `srun --mpi=` launcher plugin this host offers
+  (`cray_shasta`, `pmi2`, `pmix`, and the default) -- this is not a launcher-selection problem.
+  The multi-executable MPMD mode was also measured unavailable on this same host (the probe could
+  not detect a distinct `MPI_APPNUM` per segment), so on a Cray/Slingshot system via `srun`,
+  neither Connect nor MPMD mode should currently be assumed to work; single-executable
+  (in-process/plugin) launches are unaffected.
+
+No MPI measured so far gets a clean, repeated pass at every layout Connect mode's own tests use.
+`tools/probe-mpi-dynamic.sh`'s per-layout, per-MPI cache (configure-time, re-measured whenever the
+MPI changes) is what actually protects a user: a layout that does not pass every probe run is
+registered disabled rather than silently exposed, and a build whose MPI fails even the simplest
+1-rank-per-side layout disables Connect mode outright (`E-CONNECT-ACCEPT-UNAVAILABLE`) rather than
+crashing at the first real accept/connect call -- see [the build docs](build.md#the-acceptconnect-launch-mode-is-probed).
+Until a specific MPI build is measured passing cleanly, treat the probe's own verdict on your
+build as the answer, not this list.
+
+:::{note}
+A Cray-MPICH segfault is a vendor defect to report through your site's support channel (e.g. a
+NERSC consulting ticket for perlmutter), not something this project can patch; an unreleased
+MPICH development snapshot's hang is worth reporting to the MPICH project directly, with
+`tools/probe-intercomm-merge.c` and the measured per-layout rates above as the reproducer.
+:::
+
 ### More than two connect-mode executables
 
 A graph may declare any number of `connect` components. They are joined one at a time, in the
