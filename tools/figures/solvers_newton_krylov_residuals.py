@@ -24,11 +24,17 @@ def main():
     import pandas as pd
 
     df = pd.read_csv(fs.data("solvers-newton-krylov-residuals.csv"))
+    # The trace holds ||F|| at the start of each Newton step; the residual after
+    # the last step is the driver's printed final_residual_norm.
+    final = pd.read_csv(fs.data("solvers-newton-krylov-final.csv")).set_index("element_type")
 
     fig, ax = fs.plt.subplots(figsize=(6.0, 4.0))
     for etype, color, marker in (("double", fs.COLORS[0], fs.MARKERS[0]), ("float", fs.COLORS[1], fs.MARKERS[1])):
         sub = df[df.element_type == etype].sort_values("iteration")
-        ax.semilogy(sub.iteration, sub.norm_f, marker=marker, color=color, label=etype, markersize=4)
+        x = list(sub.iteration) + [int(final.loc[etype, "steps"])]
+        y = list(sub.norm_f) + [float(final.loc[etype, "final_norm_f"])]
+        ax.semilogy(x, y, marker=marker, color=color, markersize=4,
+                    label="%s (%d steps)" % (etype, int(final.loc[etype, "steps"])))
     ax.set_xlabel("Newton iteration")
     ax.set_ylabel(r"$\|F\|$")
     ax.set_title("Newton-Krylov on the arctangent system, default tolerances")

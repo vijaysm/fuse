@@ -1,0 +1,3 @@
+element_type,status,steps,initial_norm_f,final_norm_f
+double,ConvergedRelative,20,3.886027e+00,5.951434e-10
+float,ConvergedRelative,18,3.886027e+00,2.412090e-04
