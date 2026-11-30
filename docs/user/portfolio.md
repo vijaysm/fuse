@@ -13,27 +13,27 @@ Each step is a working program you can build and run; later steps assume the voc
 earlier ones. Build options are summarised in [](examples.md#the-examples) and covered in full in
 [](build.md).
 
-1. **[](mms-pair.md)** — the smallest complete coupling. Two in-process components, one field,
+1. **[](mms-pair.md)** -- the smallest complete coupling. Two in-process components, one field,
    explicit (lagged) exchange, verified against a closed-form solution. No MPI, no MOAB, no Eigen.
    Start here, right after [](quickstart.md).
-2. **[](dn-heat.md)** — turn the explicit exchange into an *implicit* one. A Dirichlet-Neumann loop
+2. **[](dn-heat.md)** -- turn the explicit exchange into an *implicit* one. A Dirichlet-Neumann loop
    iterated to a fixed point, with a two-field convergence criterion and a choice of accelerators
    (Aitken, IQN-ILS, Newton). Also shows checkpoint-restore and restart hooks.
-3. **[](gray-scott.md)** — two components that keep *two different clocks*. Multirate coupling,
+3. **[](gray-scott.md)** -- two components that keep *two different clocks*. Multirate coupling,
    subcycling and a `DtPolicy`, still on one shared grid. Needs the Eigen backend.
-4. **[](brusselator.md)** — give each component its *own* native mesh and a conservative supermesh
+4. **[](brusselator.md)** -- give each component its *own* native mesh and a conservative supermesh
    remap between them, then split the coupling across separately built C and Fortran executables over
    coupling windows. The most feature-complete example.
-5. **[](fsi-channel.md)** — a strongly coupled fluid-structure interface on a *non-matching* mesh,
+5. **[](fsi-channel.md)** -- a strongly coupled fluid-structure interface on a *non-matching* mesh,
    where the added-mass effect makes a naive fixed-point iteration diverge and the accelerators earn
    their keep.
-6. **[](petsc-reaction-diffusion.md)** — hand the Newton solve to PETSc through a `Mat`/`Vec`
+6. **[](petsc-reaction-diffusion.md)** -- hand the Newton solve to PETSc through a `Mat`/`Vec`
    `LinearizationToken`, paired with a native-substrate twin so the two agree.
-7. **[](layout-driver.md)** and **[](demo-b.md)** — the plumbing examples: processor-set placement
+7. **[](layout-driver.md)** and **[](demo-b.md)** -- the plumbing examples: processor-set placement
    and mesh migration from the command line, and two *unmodified* HDF5 programs coupled by LowFive
    interception across a process boundary.
 
-## If you want to learn…
+## If you want to learn...
 
 | You want to learn | Read |
 |---|---|
@@ -60,21 +60,21 @@ FUSE lacks it.
 
 | Capability | mms_pair | dn_heat | gray_scott | brusselator | fsi_channel | petsc_rd | layout_driver | demo_b |
 |---|---|---|---|---|---|---|---|---|
-| Explicit (lagged) coupling | ✓ | | | | | | | |
-| Implicit iteration to a fixed point | | ✓ | ✓ | ✓ | ✓ | ✓ | | |
-| Accelerators (Aitken / IQN-ILS / Newton) | | ✓ | ✓ | ✓ | ✓ | ✓ | | |
-| Multirate / subcycling | ✓ | | ✓ | ✓ | | | | |
-| Coupling windows | | | | ✓ | | | | |
-| Conservative remap, non-matching meshes | | | | ✓ | ✓ | | | |
-| Independent native meshes | | | | ✓ | | | ✓ | |
-| PETSc substrate | | ✓ | | ✓ | | ✓ | | |
-| Multiple executables | | | | ✓ | | | | ✓ |
-| C / Fortran participants | | | | ✓ | | | | ✓ |
-| MPI / rank placement | | | | ✓ | | | ✓ | ✓ |
-| Mesh migration | | | | | | | ✓ | |
-| LowFive transport | | | | ✓ | | | | ✓ |
-| Restart to disk | | ✓ | | ✓ | | | | |
-| Checked against an analytic / reference answer | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
+| Explicit (lagged) coupling | x | | | | | | | |
+| Implicit iteration to a fixed point | | x | x | x | x | x | | |
+| Accelerators (Aitken / IQN-ILS / Newton) | | x | x | x | x | x | | |
+| Multirate / subcycling | x | | x | x | | | | |
+| Coupling windows | | | | x | | | | |
+| Conservative remap, non-matching meshes | | | | x | x | | | |
+| Independent native meshes | | | | x | | | x | |
+| PETSc substrate | | x | | x | | x | | |
+| Multiple executables | | | | x | | | | x |
+| C / Fortran participants | | | | x | | | | x |
+| MPI / rank placement | | | | x | | | x | x |
+| Mesh migration | | | | | | | x | |
+| LowFive transport | | | | x | | | | x |
+| Restart to disk | | x | | x | | | | |
+| Checked against an analytic / reference answer | x | x | x | x | x | x | x | x |
 
 ## Running the portfolio
 
@@ -89,6 +89,7 @@ which row is registered under which build option.
 
 ## See also
 
-- [](examples.md) — the reference table, command-line flags and `ctest` rows.
-- [](cookbook.md) — the same ground organised by task.
-- [](getting-started.md) and [](quickstart.md) — a first coupling from scratch.
+- [](capabilities.md) -- each capability area with a measured result, and the figure gallery.
+- [](examples.md) -- the reference table, command-line flags and `ctest` rows.
+- [](cookbook.md) -- the same ground organised by task.
+- [](getting-started.md) and [](quickstart.md) -- a first coupling from scratch.
