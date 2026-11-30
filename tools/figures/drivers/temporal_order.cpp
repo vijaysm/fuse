@@ -30,6 +30,7 @@
 #include <cmath>
 #include <fstream>
 #include <span>
+#include <stdexcept>
 #include <string>
 #include <vector>
 
@@ -93,10 +94,15 @@ void run_scalar_ode(std::ofstream& out) {
 // diffusion problem, the SAME smooth_problem() diffusion_reaction_
 // transient_test.cpp measures SDIRK22/Kutta22/ROS22 on: u =
 // exp(-t)(1 + sin(pi x) sin(pi y)) on the unit square, diffusion 1, no
-// reaction, Q1 elements, Dirichlet on all four sides. Error measured
-// directly against the exact nodal solution at t_final (not
-// self-convergence), so this figure's error-vs-dt slope is read the
-// same way as Part A's.
+// reaction, Q1 elements, Dirichlet on all four sides. Measured by
+// SELF-CONVERGENCE on this one mesh, the same way
+// diffusion_reaction_transient_test.cpp measures SDIRK22/Kutta22/ROS22:
+// the states obtained with n and 2n steps to the same final time share
+// their spatial discretisation error exactly (same mesh), so the
+// difference d_k = ||y_k - y_(2k)|| isolates the temporal error alone --
+// comparing each state directly against the exact nodal solution instead
+// would plot the sum of a dt-independent spatial term and the temporal
+// term, not the temporal order this figure is about.
 void run_physics_kit_crank_nicolson(std::ofstream& out) {
   using fuse::physics::Point;
   using fuse::physics::fe::BasisContinuity;
@@ -143,30 +149,41 @@ void run_physics_kit_crank_nicolson(std::ofstream& out) {
 
   std::vector<double> y0;
   system.project_initial_condition([&](const Point& x) { return exact(x, 0.0); }, y0);
-  std::vector<double> y_exact_final;
-  system.project_initial_condition([&](const Point& x) { return exact(x, 0.0); }, y_exact_final);
 
-  const std::vector<double> steps = {0.1, 0.05, 0.025, 0.0125, 0.00625};
   const double t_final = 0.1;
+  const int first_steps = 4;
+  const int levels = 6;  // n_steps = first_steps * 2^k, k = 0 .. levels-1
 
-  for (const double h : steps) {
+  auto run = [&](int n_steps) {
     std::vector<double> u = y0;
     double t = 0.0;
-    const int n_steps = static_cast<int>(std::llround(t_final / h));
-    bool ok = true;
+    const double h = t_final / n_steps;
     for (int s = 0; s < n_steps; ++s) {
       std::vector<double> u_old = u;
       auto r = fuse::physics::fe::crank_nicolson_step(system, t, t + h, u_old, u);
-      if (!r.ok()) { std::fprintf(stderr, "crank_nicolson_step failed: %s\n", r.error().message.c_str()); ok = false; break; }
+      if (!r.ok()) throw std::runtime_error("crank_nicolson_step failed: " + r.error().message);
       t += h;
     }
-    if (!ok) continue;
-    std::vector<double> y_exact(y_exact_final.size());
-    for (std::size_t i = 0; i < y_exact.size(); ++i) y_exact[i] = y_exact_final[i] * std::exp(-t_final);
-    std::vector<double> diff(u.size());
-    for (std::size_t i = 0; i < u.size(); ++i) diff[i] = u[i] - y_exact[i];
-    const double err = system.l2_error(diff, 0.0, [](const Point&, double) { return 0.0; });
-    out << "physics_kit_crank_nicolson,2," << h << "," << err << "\n";
+    return u;
+  };
+
+  std::vector<std::vector<double>> states;
+  try {
+    for (int k = 0; k < levels; ++k) states.push_back(run(first_steps << k));
+  } catch (const std::exception& e) {
+    std::fprintf(stderr, "%s\n", e.what());
+    return;
+  }
+
+  // d_k = ||y_k - y_(k+1)||_L2, the self-convergence difference: both
+  // states share the same mesh (same spatial error), so d_k isolates the
+  // temporal error at the COARSER level's own step size.
+  for (int k = 0; k + 1 < levels; ++k) {
+    std::vector<double> diff(states[k].size());
+    for (std::size_t i = 0; i < diff.size(); ++i) diff[i] = states[k][i] - states[k + 1][i];
+    const double d_k = system.l2_error(diff, 0.0, [](const Point&, double) { return 0.0; });
+    const double h_k = t_final / static_cast<double>(first_steps << k);
+    out << "physics_kit_crank_nicolson,2," << h_k << "," << d_k << "\n";
   }
 }
 
