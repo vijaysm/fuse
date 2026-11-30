@@ -213,7 +213,7 @@ struct FieldSpec {
   pressure); `None` when neither applies. Both ends of a channel must agree.
 - `units`: SI dimension exponents plus an exact scale and offset. Constants in
   `fuse/base/units.hpp`: `units::kDimensionless`, `kMetre`, `kKilogram`, `kSecond`, `kKelvin`
-  (`kTemperature`), `kNewton`, `kJoule`, `kWatt`, `kPascal`, `kHeatFluxDensity` (W/m²). Any
+  (`kTemperature`), `kNewton`, `kJoule`, `kWatt`, `kPascal`, `kHeatFluxDensity` (W/m^2). Any
   other unit is a `fuse::Units` value:
 
 ```cpp
@@ -498,7 +498,7 @@ names something FUSE did that you did not write, or a declaration that has no ef
 | `E-CHANNEL-REMAP-METHOD` | `remap_method` is not a string a weight builder recognises | Use `""`, `"intx"`, `"conservative"`, `"tempest"`, `"consistent"`, `"consistent-transpose"`, `"mls"` or `"mls:..."` ([](geometry.md#method-override-strings)) |
 | `E-CHANNEL-REMAP-ON` | `remap_on` names neither a coupler nor an endpoint | Name a coupler, the source or the target |
 | `W-CHANNEL-REMAP-ON-UNUSED` | No `Remap` would be emitted, so `remap_on` does nothing | Remove it, or add the flags that need it |
-| `E-LAG` | `abs(lag) × source interval` exceeds the window the value must survive (the target's step, or the region's window) | Lag the faster channel, or lag fewer steps |
+| `E-LAG` | `abs(lag) x source interval` exceeds the window the value must survive (the target's step, or the region's window) | Lag the faster channel, or lag fewer steps |
 | `W-MISMATCH-OK` | A time-level mismatch was authorised | Expected with `lag()`; the message carries your reason |
 | **Merges** | | |
 | `E-MULTI-WRITER` | Several channels target one field and no `merge()` says how | Declare `merge(field, op)`, or retarget all but one |
@@ -511,7 +511,7 @@ Iteration regions and windows are checked later, by `lower()`, `schedule()` and
 
 ### Pitfalls the checker will tell you about
 
-**Lag runs the wrong way.** `E-LAG` measures `lag × source interval` against the *target's* step.
+**Lag runs the wrong way.** `E-LAG` measures `lag x source interval` against the *target's* step.
 In the complete example above, lagging `wall_temperature` (a slow source, step 1) into the fluid
 (step 1/4) is refused: `lag spans 1 but the coupling window is 1/4`. Lagging `heat_flux` (step 1/4
 into step 1) is fine. Put the lag on the channel whose source is faster, or lag inside a window
@@ -616,7 +616,7 @@ const auto hub = g.add_coupler({.name = "hub", .ranks = fuse::RankSet{8, 4}});
 g.channel(flux).conservative().remap_on(hub);
 ```
 
-The value moves source → coupler → target, with a rank-agreement `Epoch` after each move
+The value moves source -> coupler -> target, with a rank-agreement `Epoch` after each move
 ([](placement.md#a-separately-placed-coupler)).
 
 ### Units: declare them and let FUSE scale

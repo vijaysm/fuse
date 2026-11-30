@@ -29,15 +29,15 @@ g.iterate({flux, temp})
 Each exchanged field is judged by one `ConvergenceMeasure`: a `MeasureKind`, a
 tolerance and the name of what it measures. The four factories in
 `fuse::Converged` build one each. In every formula `r` is the coupling
-residual of that field over one sweep (`x_new - x_old`) and ‖·‖ is the
+residual of that field over one sweep (`x_new - x_old`) and ||*|| is the
 Euclidean norm over its entries.
 
 | Factory | Test | Use it when |
 |---|---|---|
-| `Converged::Relative(tol, name)` | ‖r‖ / ‖x‖ ≤ tol, with ‖x‖ the norm of the current coupling value | the field's magnitude is not known in advance; the usual choice |
-| `Converged::Absolute(tol, name)` | ‖r‖ ≤ tol | the field has a known scale, or passes through zero (a relative test divides by a vanishing ‖x‖) |
+| `Converged::Relative(tol, name)` | ||r|| / ||x|| <= tol, with ||x|| the norm of the current coupling value | the field's magnitude is not known in advance; the usual choice |
+| `Converged::Absolute(tol, name)` | ||r|| <= tol | the field has a known scale, or passes through zero (a relative test divides by a vanishing ||x||) |
 | `Converged::AbsoluteOrRelative(tol, name)` | either of the two above | a field that is sometimes near zero and sometimes not |
-| `Converged::ResidualRelative(tol, name)` | ‖r_k‖ / ‖r_0‖ ≤ tol, with r_0 the first residual of the current window | you want a stated reduction of the residual, not a size relative to the solution |
+| `Converged::ResidualRelative(tol, name)` | ||r_k|| / ||r_0|| <= tol, with r_0 the first residual of the current window | you want a stated reduction of the residual, not a size relative to the solution |
 
 ```cpp
 auto m1 = fuse::Converged::Relative(1e-6, "u_wall");

@@ -320,9 +320,9 @@ for how it works.
 The description above is `H`'s 1D-curve algorithm (node ordering by
 a single coordinate), which `build_consistent_interp_weights` uses
 whenever the source's topological dimension is 1. When the source
-is 2D or 3D — triangles, quadrilaterals (including a curved surface mesh
+is 2D or 3D -- triangles, quadrilaterals (including a curved surface mesh
 embedded in R^3, e.g. a cubed sphere), tetrahedra, hexahedra, or triangular
-prisms — the SAME public entry point dispatches instead to
+prisms -- the SAME public entry point dispatches instead to
 `build_general_interp_weights` (`include/fuse/backend/general_interp.hpp`):
 for each target evaluation point, it locates the containing source cell with
 `fuse::search`, inverts that cell's reference map (an exact affine solve for
@@ -330,8 +330,8 @@ a simplex; a damped Gauss-Newton iteration, with a stated iteration cap and
 residual test, for a genuinely multilinear quad/hex/prism), and reads off
 the standard P1/Q1 basis weights at the corners `MeshView::cell_vertices`
 reports. It is exact for the shape's own affine/multilinear field, and every
-property `H`'s row-sum-one identity buys above — the transpose's exact load
-conservation, the discrete power balance — carries over unchanged, because
+property `H`'s row-sum-one identity buys above -- the transpose's exact load
+conservation, the discrete power balance -- carries over unchanged, because
 it rests on nothing more shape-specific than that identity.
 
 A source cell's shape must have a STANDARD nodal basis: a pyramid's is
@@ -339,7 +339,7 @@ rational rather than polynomial and is out of scope (rejected by name,
 `E-INTERP-SHAPE`), and a general polygon or polyhedron has no standard nodal
 basis at all (rejected the same way). A surface target point is accepted only
 within a stated distance of the source's own (possibly non-planar) cell
-faceting — see `general_interp.hpp`'s `kSurfaceTol` comment for why that
+faceting -- see `general_interp.hpp`'s `kSurfaceTol` comment for why that
 tolerance is a genuine, physically-motivated one (the faceting gap between
 two independent discretizations of the same curved surface) rather than a
 rounding-scale check. `InterfaceDomainPolicy::ClampToBoundary` is supported
@@ -353,7 +353,7 @@ result is bit-identical across rank counts). A field transfer using method
 `"consistent"` (H, interpolating FROM a nodal source) or
 `"consistent-transpose"` (H^T D, delivering a load TO a nodal target) reaches this automatically through the Runner whenever the NODAL side of
 that orientation, or its evaluation partner, is on more than one declared
-rank — no change needed on the caller's side beyond
+rank -- no change needed on the caller's side beyond
 `Channel::remap_method(...)`, exactly as for a single-rank nodal side.
 A method paired with the WRONG orientation for its nodal side, any OTHER
 method (supermesh weights built from a component's own partition of the mesh are
@@ -393,7 +393,7 @@ reports it as conservative in the measure-weighted sense.
 
 | Code | Raised when | Fix |
 |---|---|---|
-| `E-INTERP-DISC` | `"consistent"` with a source, or `"consistent-transpose"` with a target, that is not `ContinuousGLL` order ≤ 1 | declare the nodal side as `ContinuousGLL`, `order = 1`, or swap the method to match the orientation |
+| `E-INTERP-DISC` | `"consistent"` with a source, or `"consistent-transpose"` with a target, that is not `ContinuousGLL` order <= 1 | declare the nodal side as `ContinuousGLL`, `order = 1`, or swap the method to match the orientation |
 | `E-INTERP-REGION` | a region id is invalid, names no mesh, or names an `entity_set` other than empty or `"all"` | interpolate over whole meshes |
 | `E-INTERP-NOGEOMETRY` | the source has no vertices, or the target has no entities at the evaluation dimension | check the mesh and the region dimension |
 | `E-INTERP-DEGENERATE` | two source vertices coincide along the interface axis | remove the duplicate node |
@@ -401,7 +401,7 @@ reports it as conservative in the measure-weighted sense.
 | `E-INTERP-SHAPE` | a 2D/3D source cell has no standard nodal basis (pyramid, general polygon or polyhedron) | use tri/quad/tet/hex/prism source cells |
 | `E-INTERP-METHOD` | `build_consistent_weights_for_plan` was handed another method string | one of the two names |
 | `E-MESH-NO-CELL-VERTICES` | a 2D/3D source whose view does not implement `MeshView::cell_vertices` (the base-class default), or a cell type the backend cannot express as a `CellShape` | the serial, native and MOAB backends all implement it for the standard shapes |
-| `E-EXTENT-DISC` | a field whose `(disc, order)` has no extent (`ContinuousGLL` order ≠ 1, `DiscontinuousGLL` order ≥ 1, `PointCloud`) | the two supported shapes |
+| `E-EXTENT-DISC` | a field whose `(disc, order)` has no extent (`ContinuousGLL` order != 1, `DiscontinuousGLL` order >= 1, `PointCloud`) | the two supported shapes |
 | `E-RT-SIZE` | the component bound a buffer of the wrong length for a nodal field | bind `n + 1` values for `n` line cells |
 | `E-RT-REMAP-NODAL-PARALLEL` | a nodal side on more than one rank through any method but the matching orientation of `"consistent"` / `"consistent-transpose"`, or both sides nodal | see "Distributed" above |
 
@@ -411,7 +411,7 @@ Neither algorithm attempts anything above piecewise-linear (P1) or bilinear/
 trilinear (Q1) order; a higher-order nodal basis is not supported. The 1D algorithm
 relies on
 coordinate-sort node ordering, correct only for a genuine 1D interface
-curve — the general algorithm above is what replaces it for anything with
+curve -- the general algorithm above is what replaces it for anything with
 more than one tangential direction.
 
 ## See also
