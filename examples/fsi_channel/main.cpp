@@ -39,11 +39,18 @@ namespace {
 struct Args {
   std::size_t nx_fluid = 24, ny_fluid = 12, nx_beam = 16;
   double      mass_ratio = 1.0;
-  std::string accel = "iqn-ils";
+  std::string accel = "iqn-imvj";
   double      dt = 0.01;
   double      t_end = 1.0;
   bool        check = false;
   std::string csv_path = "fsi_channel.csv";
+  // GitHub issue #12 diagnostics: override accel_config()'s own IQN-ILS/
+  // IQN-IMVJ filter settings without a rebuild, for comparing sweep counts
+  // near the beam's natural period under different column-filter choices.
+  // Unset (empty/negative) means "use accel_config()'s own default".
+  std::string accel_filter;
+  double      accel_limit = -1.0;
+  int         accel_reuse = -1;
 };
 
 [[nodiscard]] Args parse(int argc, char** argv) {
@@ -65,6 +72,9 @@ struct Args {
     else if (arg == "--t-end") a.t_end = std::stod(next("--t-end"));
     else if (arg == "--csv") a.csv_path = next("--csv");
     else if (arg == "--check") a.check = true;
+    else if (arg == "--accel-filter") a.accel_filter = next("--accel-filter");
+    else if (arg == "--accel-limit") a.accel_limit = std::stod(next("--accel-limit"));
+    else if (arg == "--accel-reuse") a.accel_reuse = std::stoi(next("--accel-reuse"));
     else throw std::invalid_argument("unknown argument: " + arg);
   }
   return a;
@@ -91,7 +101,23 @@ constexpr double kRhoS = 1.0;    // beam material density [kg/m^3] (nominal)
 /// as `iqn-ils`; none was tuned. Measured at the registered command
 /// line: iqn-imvj and iqn-ils converge, constant, steffensen and secant do not
 /// (docs/user/fsi-channel.md).
-fuse::AccelConfig accel_config(const std::string& name) {
+///
+/// DEFAULT IS `iqn-imvj`, not `iqn-ils` (GitHub issue #12 fix, CPU/Eigen
+/// path): the step nearest the beam's first natural period took 33-46
+/// sweeps under iqn-ils (vs 14-25 elsewhere); under iqn-imvj, with the
+/// IDENTICAL filter=None setting below and an identical final solution,
+/// that same step takes 6 sweeps and the worst sweep count anywhere in a
+/// 180-step run is 18 (the ordinary cold start, not the resonance step) --
+/// see test/verification/fsi_coupled_test.cpp's FsiChannel.* tests and
+/// docs/user/fsi-channel.md for the measurements. `--accel iqn-ils` still
+/// works for comparison; it is simply no longer what this example runs
+/// when no `--accel` is given.
+///
+/// `--accel-filter`/`--accel-limit`/`--accel-reuse` override the
+/// `iqn-ils`/`iqn-imvj` settings below without a rebuild (GitHub issue #12
+/// diagnostics): `-1`/empty means "use this function's own default".
+fuse::AccelConfig accel_config(const std::string& name, const std::string& filter_override,
+                               double limit_override, int reuse_override) {
   const auto kind = fuse_examples::accel_kind_from_name(name);
   if (!kind) {
     throw std::invalid_argument("E-EXAMPLE-ACCEL: unknown --accel '" + name +
@@ -101,11 +127,23 @@ fuse::AccelConfig accel_config(const std::string& name) {
     case fuse::AccelKind::None:
       return fuse::AccelConfig{.kind = fuse::AccelKind::None};
     case fuse::AccelKind::IQN_ILS:
-    case fuse::AccelKind::IQN_IMVJ:
-      return fuse::AccelConfig{.kind = *kind,
-                               .initial_relaxation = 0.5,
-                               .reuse = 8,
-                               .filter = fuse::FilterKind::None};
+    case fuse::AccelKind::IQN_IMVJ: {
+      fuse::AccelConfig cfg{.kind = *kind,
+                           .initial_relaxation = 0.5,
+                           .reuse = 8,
+                           .filter = fuse::FilterKind::None};
+      if (reuse_override > 0) cfg.reuse = reuse_override;
+      if (limit_override >= 0.0) cfg.limit = limit_override;
+      if (!filter_override.empty()) {
+        if (filter_override == "none") cfg.filter = fuse::FilterKind::None;
+        else if (filter_override == "qr1") cfg.filter = fuse::FilterKind::QR1;
+        else if (filter_override == "qr2") cfg.filter = fuse::FilterKind::QR2;
+        else if (filter_override == "qr3") cfg.filter = fuse::FilterKind::QR3;
+        else throw std::invalid_argument("E-EXAMPLE-ACCEL: unknown --accel-filter '" +
+                                         filter_override + "'; use none|qr1|qr2|qr3");
+      }
+      return cfg;
+    }
     default:
       return fuse::AccelConfig{.kind = *kind, .initial_relaxation = 0.5};
   }
@@ -199,7 +237,8 @@ int main(int argc, char** argv) {
   Args args;
   try {
     args = parse(argc, argv);
-    (void)accel_config(args.accel);  // refuse an unknown name before any output
+    (void)accel_config(args.accel, args.accel_filter, args.accel_limit,
+                       args.accel_reuse);  // refuse an unknown name before any output
   } catch (const std::exception& e) {
     std::fprintf(stderr, "argument error: %s\n", e.what());
     return 2;
@@ -237,7 +276,9 @@ int main(int argc, char** argv) {
 
   const int max_iterations = args.accel == "none" ? 50 : 200;
   fuse::CouplingGraph graph = build_graph(args.nx_beam, args.nx_fluid,
-                                          accel_config(args.accel), args.dt,
+                                          accel_config(args.accel, args.accel_filter,
+                                                      args.accel_limit, args.accel_reuse),
+                                          args.dt,
                                           max_iterations);
 
   fuse::SerialMeshBackend backend;
