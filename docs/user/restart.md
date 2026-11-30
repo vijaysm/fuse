@@ -410,6 +410,23 @@ must call `finish()` together. Limits:
 
 Reading needs nothing special, because rows are resolved by id regardless of which rank wrote them.
 
+### The collective writer cannot go through `write_restart_point()`
+
+`fuse::write_restart_point()` always writes the point's time and period index as scalars
+(`writer.put_scalar_rational(...)`, `writer.put_scalar(...)`) before it touches a single field, and
+the collective writer refuses every scalar (`E-RESTART-COLLECTIVE-SCALAR-UNSUPPORTED`, above). The
+two facts together mean the high-level orchestration function cannot be called with a collective
+writer at all, for any caller, C++ or Python: call `Runner::write_restart_fields()` and
+`Runner::restore_restart_fields()` directly instead (the same pair `write_restart_point()`/
+`restore_restart_point()` delegate to for the fields and accelerator state), finish the point
+yourself (`writer.finish_point()`, then `PointWriter::finish()`), and track the time and period
+index yourself -- a collective point carries neither. This is how `pfuse.Session.write_restart_point(collective=True)`
+is implemented (`python/src/component_bindings.cpp`); its matching
+`restore_restart_point(collective=True)` returns `(None, None, any_accelerator_reset)` rather than a
+real `(time, period_index, ...)` for the same reason. A replicated-scalar path for the collective
+writer (written once by rank 0 under the same collective HDF5 calls every other rank makes, or
+carried as a global-size-1 field) would close this gap; it does not exist yet.
+
 ### What to expect after a rank-count change
 
 A restored field, accelerator or window-history row compares bit-identically by global id across any
@@ -450,9 +467,25 @@ exactly one pending request, and a request made before `initialize()` has no eff
 
 - Restart points are written and restored at period boundaries only.
 - Restart at a different rank count requires Form A on every component.
-- Collective writing is limited as described above.
+- Collective writing is limited as described above, and the high-level
+  `write_restart_point()`/`restore_restart_point()` orchestration cannot be used with the
+  collective writer at all (see "The collective writer cannot go through `write_restart_point()`").
 - Only the HDF5 backend is provided; `RestartWriter`/`RestartReader` are abstract, so another
   file format means implementing that pair yourself.
+- **An ordinary explicit channel's one-period delivery lag does not survive a restart.** An
+  unlagged, unaccelerated channel between two components on the same clock delivers "what the
+  previous period produced" (see [](python.md)), which is a value staged by the Runner's own
+  transport, not the registered `Provides` array itself. `write_restart_point()`/
+  `restore_restart_point()` save and restore the registered fields and every accelerator's memory,
+  but not this staged value: a restored run's first period sees it at its fresh-run initial value
+  (zero), regardless of what the sending component's registered field already holds. A component
+  whose own recursive state is fed by a value delivered this way, rather than only by its own prior
+  state, is not proven to restart bit-identically. This is a gap in `fuse::Runner` itself, the same
+  for a C++, C, Fortran or Python driver -- not something any one binding introduces or can fix by
+  itself. It does not affect a component read through an iteration-region channel (whose
+  accelerator memory is restored) or one whose recursion never reads its delivered input; neither
+  of the C++ restart tests (`dn_heat`, Brusselator) exercises the affected shape, because both are
+  of that kind. `python/examples/restart_roundtrip.py` measures it directly ([below](#figures)).
 
 ## See also
 

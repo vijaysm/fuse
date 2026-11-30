@@ -275,7 +275,7 @@ allocated and at the same address until `fuse_destroy`.
 | In the C header | In Fortran | Note |
 |---|---|---|
 | argument struct `fuse_x` | `type, bind(C) :: fuse_x`, members in the same order | `C_SIZEOF` equals the C `sizeof` |
-| `uint32_t`, `int32_t` | `integer(c_int32_t)` | unsigned members hold values below 2³¹ by construction |
+| `uint32_t`, `int32_t` | `integer(c_int32_t)` | unsigned members hold values below 2^31 by construction |
 | `int64_t`, `uint64_t` | `integer(c_int64_t)` | |
 | any pointer, `char*` | `type(c_ptr)` | `c_loc()` of a `target`; strings NUL-terminated |
 | `fuse_exact_time`, `fuse_semantic_version` | `type, bind(C)` of the same name | closed value types |
