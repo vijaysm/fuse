@@ -206,6 +206,27 @@ more accurate operator. A caller with its own convergence test on an outer resid
 and `at_attainable_accuracy = true` instead. Stagnation of a short restart cycle on a hard problem is
 a different condition and still ends in `E-LINALG-NO-CONVERGENCE`; increase `restart`.
 
+**Residual histories, `T = double` and `T = float`, at several rank counts.** The figure below is from
+`gmres()` (Jacobi-preconditioned) and `pcg()` (SSOR-preconditioned) on the row-distributed periodic
+1-D Laplacian built the same way as the `DistSparseMatrix` section above, `global_n = 240`, run at 1, 2
+and 4 MPI ranks with `opt.rel_tol = default_rel_tol<T>()` (the previous section's own default). The
+float solves stop several iterations earlier than the double ones, at float's own looser default
+tolerance, not because the solver treats `T = float` any differently. `gmres`'s own residual history
+is bit for bit the same at 1, 2 and 4 ranks (the Arnoldi recurrence reduces the SAME dot products
+regardless of partition, in a fixed order the restart cycle alone controls), so the plot below shows
+that single curve; `pcg`'s own history is NOT identical across partitions -- the Hestenes-Stiefel
+recurrence's cross-rank reduction sums each rank's own partial dot product in a different order as
+the row count per rank changes, so its rounding differs by partition -- though it still converges in
+a comparable number of iterations at every rank count tried here (9 for double; 3 or 4 for float), so
+the plot shows its own 4-rank run.
+
+![GMRES and PCG relative residual vs. iteration, double vs. float](figures/solvers-gmres-pcg-residuals.png)
+
+*gmres() (Jacobi, rank-independent to round-off) and pcg() (SSOR, shown at 4 ranks; its own
+history varies slightly by partition) on the periodic 1-D Laplacian, global_n=240: double reaches
+rel_tol=1e-10 in 21 (gmres) and 9 (pcg) iterations, float reaches its own rel_tol=5.37e-04 in 5
+(gmres) and 4 (pcg) iterations.*
+
 ## Schur slab solver
 
 `fuse::linalg::SchurSlabSolver` (`fuse/linalg/schur_slab.hpp`) is an exact distributed direct
@@ -338,8 +359,22 @@ newton: ConvergedAbsolute in 21 steps, 1006 F evaluations, |F| 3.88603 -> 5.0758
 ```
 
 The arctangent from a starting point of 20 is the classic case where the full Newton step
-overshoots: the line search takes short steps (λ ≈ 0.02–0.3) for a dozen iterations, then the
+overshoots: the line search takes short steps (lambda ~ 0.02-0.3) for a dozen iterations, then the
 quadratic phase takes over and `eta` drops to its floor.
+
+**`T = double` and `T = float`, same starting point, every tolerance at its default.** The figure
+below runs the identical arctangent system with `opt` omitted entirely, so `atol`/`rtol`/`stol` and
+`gmres.rel_tol` come from `default_newton_atol<T>()` and its siblings rather than the tight,
+explicitly-written values above. `float` tracks `double` closely while `|F|` is still well above
+either type's own unit roundoff, then stops several iterations earlier, at its own looser default
+tolerance -- the same point the "Omitting `opt`" paragraph above makes for `pcg`/`gmres`, carried
+through the whole nonlinear solve.
+
+![Newton-Krylov residual history, double vs. float](figures/solvers-newton-krylov-residuals.png)
+
+*fuse::num::solve() on the arctangent system, starting point 20, opt omitted: double converges
+(ConvergedRelative) in 20 steps, |F| 3.886 -> 5.95e-10; float also reaches ConvergedRelative, in
+18 steps, at its own looser default rtol, |F| 3.886 -> 2.41e-04.*
 
 ### The call
 
