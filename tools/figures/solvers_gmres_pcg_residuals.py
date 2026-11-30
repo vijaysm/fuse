@@ -14,14 +14,19 @@ FUSE_ENABLE_PHYSICS_KIT=ON), at commit dde28707 (branch docs-solvers):
 
 (tools/figures/drivers/gmres_pcg_residuals.cpp, linked against the
 installed FUSE via find_package(fuse-coupler)). gmres()'s own residual
-history is bit-for-bit identical at 1, 2 and 4 ranks (the Arnoldi
-recurrence reduces the same dot products in the same fixed order
-regardless of partition); pcg()'s own history is NOT identical across
-partitions (the Hestenes-Stiefel recurrence's cross-rank reduction sums
-each rank's own partial dot product in a different order as the row
-count per rank changes, so its rounding differs by partition), though it
-still converges in a comparable number of iterations at every rank count
-tried here. This figure plots the 4-rank run for both solvers.
+history is bit-for-bit identical at 1, 2 and 4 ranks here (its Jacobi
+preconditioner scales each owned row by its own reciprocal diagonal, no
+cross-rank communication at all, and the Arnoldi recurrence reduces the
+same dot products regardless of partition). pcg()'s own history is NOT
+close across partitions -- SsorPreconditioner reads only its own rank's
+local diagonal block, so at more than one rank it is BLOCK-JACOBI ACROSS
+RANKS with SSOR WITHIN each block, a genuinely different preconditioner
+from the single-rank SSOR it reduces to at one rank (preconditioner.hpp's
+own top comment; docs/user/physics-kit.md's Limitations section states
+the same fact). The relative residual after one iteration differs by
+close to a factor of 10 between 1 and 4 ranks here, though PCG still
+converges in a comparable number of iterations at every rank count
+tried. This figure plots the 4-rank run for both solvers.
 """
 import sys
 

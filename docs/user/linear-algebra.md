@@ -212,20 +212,24 @@ a different condition and still ends in `E-LINALG-NO-CONVERGENCE`; increase `res
 and 4 MPI ranks with `opt.rel_tol = default_rel_tol<T>()` (the previous section's own default). The
 float solves stop several iterations earlier than the double ones, at float's own looser default
 tolerance, not because the solver treats `T = float` any differently. `gmres`'s own residual history
-is bit for bit the same at 1, 2 and 4 ranks (the Arnoldi recurrence reduces the SAME dot products
-regardless of partition, in a fixed order the restart cycle alone controls), so the plot below shows
-that single curve; `pcg`'s own history is NOT identical across partitions -- the Hestenes-Stiefel
-recurrence's cross-rank reduction sums each rank's own partial dot product in a different order as
-the row count per rank changes, so its rounding differs by partition -- though it still converges in
-a comparable number of iterations at every rank count tried here (9 for double; 3 or 4 for float), so
-the plot shows its own 4-rank run.
+is bit for bit the same at 1, 2 and 4 ranks (the Jacobi preconditioner it uses scales each owned row
+by its own reciprocal diagonal, needing no cross-rank communication at all, and the Arnoldi
+recurrence itself reduces the same dot products regardless of partition), so the plot below shows
+that single curve. `pcg`'s own history is NOT close across partitions -- `SsorPreconditioner` reads
+only its own rank's local diagonal block, so at more than one rank it is BLOCK-JACOBI ACROSS RANKS
+with SSOR WITHIN each block, a genuinely different (still symmetric positive definite)
+preconditioner from the single-rank SSOR it reduces to at one rank, not an approximation of it (the
+Limitations section of [](physics-kit.md) states the same fact about the same preconditioner). The
+relative residual after one iteration differs by close to a factor of 10 between 1 and 4 ranks here,
+though PCG still converges in a comparable number of iterations at every rank count tried (9 for
+double; 3 or 4 for float); the plot shows its own 4-rank run.
 
 ![GMRES and PCG relative residual vs. iteration, double vs. float](figures/solvers-gmres-pcg-residuals.png)
 
-*gmres() (Jacobi, rank-independent to round-off) and pcg() (SSOR, shown at 4 ranks; its own
-history varies slightly by partition) on the periodic 1-D Laplacian, global_n=240: double reaches
-rel_tol=1e-10 in 21 (gmres) and 9 (pcg) iterations, float reaches its own rel_tol=5.37e-04 in 5
-(gmres) and 4 (pcg) iterations.*
+*gmres() (Jacobi, rank-independent to round-off) and pcg() (SSOR, shown at 4 ranks; SSOR itself is
+a different, partition-dependent preconditioner at more than one rank) on the periodic 1-D
+Laplacian, global_n=240: double reaches rel_tol=1e-10 in 21 (gmres) and 9 (pcg) iterations, float
+reaches its own rel_tol=5.37e-04 in 5 (gmres) and 4 (pcg) iterations.*
 
 ## Schur slab solver
 
