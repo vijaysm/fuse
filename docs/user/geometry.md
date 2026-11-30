@@ -14,7 +14,7 @@ projection, in the default build, with no optional dependency at all.**
 | Build | Geometry | Conservative projection |
 |---|---|---|
 | default | FUSE's native simplicial mesh | lowest order, arbitrary geometry |
-| `FUSE_ENABLE_MOAB=ON` | MOAB's mesh, used natively — no copy | as above, plus MOAB's search and partitioning |
+| `FUSE_ENABLE_MOAB=ON` | MOAB's mesh, used natively -- no copy | as above, plus MOAB's search and partitioning |
 | MOAB built with TempestRemap | as above | plus Earth-system remaps on the sphere, high order |
 
 The lowest-order path is not a fallback that merely compiles. Because it is
@@ -71,8 +71,8 @@ Three things decide which map is built:
 
 `Conservation` on the two fields also chooses the normalisation of the
 first-order supermesh map: `Intensive` (the value is a density) gives
-`W_ji = |T_j ∩ S_i| / m_j` with every target row summing to one;
-`Extensive` (the value itself is the amount) gives `W_ji = |T_j ∩ S_i| / n_i`
+`W_ji = |T_j intersect S_i| / m_j` with every target row summing to one;
+`Extensive` (the value itself is the amount) gives `W_ji = |T_j intersect S_i| / n_i`
 with every source column summing to one. `None` behaves as `Intensive`.
 The two fields of a channel must agree (`validate()` reports `E-CONSERV`
 otherwise).
@@ -382,7 +382,7 @@ length overflow).
 
 A mesh is characterised by two dimensions, not one:
 
-- the **manifold dimension** is the intrinsic dimension of a cell — 2 for a
+- the **manifold dimension** is the intrinsic dimension of a cell -- 2 for a
   triangle, 3 for a tetrahedron, 1 for an edge, 0 for a point;
 - the **spatial dimension** is the dimension of the space the coordinates live
   in.
@@ -392,7 +392,7 @@ meaningful rather than merely difficult:
 
 | Codimension | Example | Normals |
 |---|---|---|
-| 0 | tetrahedra in 3D, triangles in 2D | none — the cells fill space |
+| 0 | tetrahedra in 3D, triangles in 2D | none -- the cells fill space |
 | 1 | triangles in 3D, edges in 2D | exactly one per cell |
 | 2 or more | edges in 3D | infinitely many |
 
@@ -413,8 +413,8 @@ the number to balance over; `simplex_count()` is an implementation detail of
 how the geometry is stored.
 
 Simplices were chosen over a canonical cell-type table for accuracy: clipping a
-simplex assumes nothing about convexity, so a non-convex cell — or a hexahedron
-whose quadrilateral faces are warped and therefore not planar — is handled
+simplex assumes nothing about convexity, so a non-convex cell -- or a hexahedron
+whose quadrilateral faces are warped and therefore not planar -- is handled
 exactly, since a cell's intersection is exactly the sum of its simplices'
 intersections.
 
@@ -423,7 +423,7 @@ intersections.
 `measure()` returns the length, area or volume according to the *manifold*
 dimension. A triangle in three-space has an area, and that is what you get. It
 is computed from the Gram determinant of the edge matrix, which is the single
-formula covering every dimension pair — a plain determinant of the 3D edge
+formula covering every dimension pair -- a plain determinant of the 3D edge
 matrix would report zero for that triangle.
 
 A degenerate cell measures exactly zero, never a NaN. The distinction matters
@@ -458,9 +458,9 @@ Measured on non-matching pairs over the unit domain, all residuals at rounding:
 
 | Pair | Row defect (constants) | Column defect (mass) |
 |---|---|---|
-| 8 → 5 cells, 1D | < 1e-14 | < 1e-14 |
-| 3×3 → 4×4 triangulated quads, 2D | < 1e-13 | < 1e-13 |
-| 3×3×3 → 4×4×4 hexes, 3D | < 1e-13 | < 1e-13 |
+| 8 -> 5 cells, 1D | < 1e-14 | < 1e-14 |
+| 3x3 -> 4x4 triangulated quads, 2D | < 1e-13 | < 1e-13 |
+| 3x3x3 -> 4x4x4 hexes, 3D | < 1e-13 | < 1e-13 |
 
 Remapping a mesh onto itself returns exactly the identity: one entry per cell,
 each equal to 1.
@@ -468,8 +468,8 @@ each equal to 1.
 ### Two things it rejects
 
 **A surface pair.** The 2D kernel clips in the xy-plane. Handed a surface
-embedded in three-space it would return the measure of its *shadow* — a
-plausible wrong answer — so it rejects with `E-REMAP-NONPLANAR`. A surface pair
+embedded in three-space it would return the measure of its *shadow* -- a
+plausible wrong answer -- so it rejects with `E-REMAP-NONPLANAR`. A surface pair
 needs a parameterisation, or great-circle geometry on the sphere, which is what
 the MOAB-enabled build configuration provides via TempestRemap.
 
@@ -569,7 +569,7 @@ takes no part in it at all.
 ### A note on negligible overlaps
 
 Two cells that merely share a face have an intersection of measure zero, but
-clipping against a coplanar plane returns a rounding-level positive — measured
+clipping against a coplanar plane returns a rounding-level positive -- measured
 at up to 1.1e-16 of a cell, which on an identity pair produced 84 spurious
 entries beside the 27 real ones. Contributions below 1e-12 of the target cell's
 measure are dropped.
@@ -591,7 +591,7 @@ cannot.
 |---|---|---|
 | Conservation and constant residuals | mass created or destroyed | < 1e-13 in 1D, 2D and 3D |
 | Identity pair | any error at all in the clipper | exactly one entry per cell, each 1.0 |
-| **Entrywise against closed form** | mass delivered to the *wrong* cell | worst entry error 2.8e-15 over 1331 entries on coprime 5→7 grids; no missing and no spurious entries |
+| **Entrywise against closed form** | mass delivered to the *wrong* cell | worst entry error 2.8e-15 over 1331 entries on coprime 5->7 grids; no missing and no spurious entries |
 | **Common affine map** | an axis-aligned assumption anywhere | weights change by 6.6e-15 under a rotation, shear and translation |
 | **Refinement study** | a map that conserves but does not converge | observed order **1.05** over five refinements |
 | Input winding | a dependence on vertex ordering, which the mesh contract does not fix | identical map from clockwise and counterclockwise input |
@@ -705,7 +705,7 @@ diagonal triangulates those faces differently, so the two decompositions
 enclose genuinely different solids with different volumes. Neither is wrong.
 But it means "the volume of this cell" is not a property of the cell alone, and
 two backends that decomposed the same mesh about different diagonals would
-disagree about cell volumes — a conservation check between them would then
+disagree about cell volumes -- a conservation check between them would then
 report a defect that is really a convention mismatch. One table removes that
 possibility, and
 `CellSimplices.ANonPlanarHexHasNoSingleVolumeAndThatIsWhyTheTableIsFixed`

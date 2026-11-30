@@ -178,8 +178,8 @@ gmres: 4 iterations, x[0] = 4
 |---|---|---|
 | Signature | `pcg(op, precond, x, b, PcgOptions = {})` | `gmres(op, precond, x, b, GmresOptions = {})` |
 | Options | `rel_tol`, `max_iterations = 1000`, `monitor` | the same plus `restart = 30` |
-| Requires | symmetric positive definite operator, symmetric preconditioner | any operator; right-preconditioned (z = M⁻¹v, w = Az) |
-| Convergence | relative to ‖b‖; the true residual is recomputed before convergence is accepted | the same; `restart < 1` is `E-LINALG-OPTIONS` |
+| Requires | symmetric positive definite operator, symmetric preconditioner | any operator; right-preconditioned (z = M^-1 v, w = Az) |
+| Convergence | relative to ||b||; the true residual is recomputed before convergence is accepted | the same; `restart < 1` is `E-LINALG-OPTIONS` |
 | Failure | `E-LINALG-NO-CONVERGENCE` after `max_iterations`, with the last relative residual in the message | the same; `E-LINALG-ATTAINABLE-ACCURACY` when the operator's own error prevents the tolerance from being reached (below) |
 
 Both `T = double` and `T = float` are supported, `T` deduced from `x`/`b`'s own element type; a
@@ -234,8 +234,8 @@ reaches its own rel_tol=5.37e-04 in 5 (gmres) and 4 (pcg) iterations.*
 ## Schur slab solver
 
 `fuse::linalg::SchurSlabSolver` (`fuse/linalg/schur_slab.hpp`) is an exact distributed direct
-solver for one specific operator: `A = I − coefficient · L_h` with `L_h` the periodic five-point
-Laplacian on an `nx × ny` cell grid, rows partitioned into contiguous row bands of `j`. Each rank
+solver for one specific operator: `A = I - coefficient * L_h` with `L_h` the periodic five-point
+Laplacian on an `nx x ny` cell grid, rows partitioned into contiguous row bands of `j`. Each rank
 calls `SchurSlabSolver::factor(nx, ny, j_lo, j_hi, coefficient, RowOwnership, reducer)` once and
 `solve(rhs_owned, x_owned)` per right-hand side. It needs the Eigen linear-algebra backend: with
 `FUSE_LINALG_BACKEND=builtin`, `factor()` refuses:
@@ -255,8 +255,8 @@ makes it converge to the wrong place. `fuse/linalg/derivative_gate.hpp` holds th
 you can run on your own operator in a unit test. They work on plain `std::span<double>` /
 `std::vector<double>` through `HostApplyFn`, `HostVectorFn` and `HostJacobianActionFn`.
 
-**Adjoint identity.** Checks ⟨A x, y⟩ = ⟨x, Aᵀ y⟩ to within c · ε · ‖A‖ · ‖x‖ · ‖y‖, with c =
-`kAdjointGateConstant` (50) by default and ‖A‖ estimated by power iteration on AᵀA
+**Adjoint identity.** Checks <A x, y> = <x, A^T y> to within c * eps * ||A|| * ||x|| * ||y||, with c =
+`kAdjointGateConstant` (50) by default and ||A|| estimated by power iteration on A^TA
 (`estimate_operator_norm`):
 
 ```cpp
@@ -284,7 +284,7 @@ adjoint gate: defect 0 <= bound 1.83511e-13 -> passed
 `AdjointGateResult` carries `defect`, `bound`, `norm_est`, `x_norm`, `y_norm` and `passed`. A
 shape mismatch is `E-GATE-ADJOINT-SHAPE` (`E-GATE-NORM-SHAPE` for the norm estimate).
 
-**Taylor remainder.** Measures the order of ‖F(x + h v) − F(x) − h J v‖ over `ndecades` decades of
+**Taylor remainder.** Measures the order of ||F(x + h v) - F(x) - h J v|| over `ndecades` decades of
 h starting at `h0`. A correct Jacobian action gives order 2 until round-off takes over; a wrong one
 gives order 1. The round-off plateau is detected (`plateau_drop`) and excluded from the fit:
 
@@ -307,7 +307,7 @@ taylor remainder: observed order 2.0323 from 8 points, round-off floor 1.57967e-
 
 **Matrix-free agreement.** `matrix_free_agreement(rows, cols, a, b, n_vectors, norm_est, c, seed)`
 applies two operators that should be equal (an assembled matrix and a matrix-free action, say) to
-`n_vectors` random vectors and reports the worst defect against c · ε · ‖A‖ · ‖x‖, with c =
+`n_vectors` random vectors and reports the worst defect against c * eps * ||A|| * ||x||, with c =
 `kMatrixFreeAgreementConstant` (20). Shape mismatch is `E-GATE-AGREE-SHAPE`.
 
 :::{tip}
@@ -319,7 +319,7 @@ wrong Jacobians that measure order 1.
 
 ## Newton-Krylov: `fuse::num::solve`
 
-The native solver is Jacobian-free Newton-Krylov: each Newton step solves J δ = −F with GMRES, where
+The native solver is Jacobian-free Newton-Krylov: each Newton step solves J delta = -F with GMRES, where
 J v is approximated by a finite difference of F (`MffdJacobianAction`), the GMRES tolerance follows
 an Eisenstat-Walker forcing sequence, and the step length comes from a line search.
 
@@ -420,11 +420,11 @@ Result<NewtonResult> solve(const ResidualFn& f, BasicDistVector<T>& x,
 
 | Field | Default | Meaning |
 |---|---|---|
-| `atol`, `rtol`, `stol` | `1e-50`, `1e-8`, `1e-8` | stop on ‖F‖ ≤ atol, ‖F‖ ≤ rtol ‖F₀‖, or a step shorter than stol relative to ‖x‖ |
-| `divergence_tolerance` | `1e4` | `DivergedResidualGrowth` when ‖F‖ exceeds this multiple of ‖F₀‖ |
+| `atol`, `rtol`, `stol` | `1e-50`, `1e-8`, `1e-8` | stop on ||F|| <= atol, ||F|| <= rtol ||F_0||, or a step shorter than stol relative to ||x|| |
+| `divergence_tolerance` | `1e4` | `DivergedResidualGrowth` when ||F|| exceeds this multiple of ||F_0|| |
 | `max_nonlinear_iterations` | `50` | `DivergedMaxIterations` |
 | `max_function_evaluations` | `10000` | `DivergedFunctionCount`; MFFD evaluations count |
-| `mffd` | `MffdOptions{}` | `error_rel` (√ε) and `min_direction_norm` for the finite-difference step h |
+| `mffd` | `MffdOptions{}` | `error_rel` (sqrt(eps)) and `min_direction_norm` for the finite-difference step h |
 | `forcing` | `EisenstatWalkerOptions{}` | see below |
 | `gmres` | `GmresOptions{}` | the inner solver's restart and iteration budget; `rel_tol` is overridden by the forcing term |
 | `line_search` | `LineSearchOptions{}` | see below |
@@ -440,25 +440,25 @@ Result<NewtonResult> solve(const ResidualFn& f, BasicDistVector<T>& x,
 
 ### Eisenstat-Walker forcing
 
-The GMRES relative tolerance η_k at step k is chosen from the nonlinear progress rather than fixed:
+The GMRES relative tolerance eta_k at step k is chosen from the nonlinear progress rather than fixed:
 
-| `EisenstatWalkerChoice` | η_k |
+| `EisenstatWalkerChoice` | eta_k |
 |---|---|
 | `Constant` | `eta_constant` (0.1) every step |
-| `Choice1` | `|‖F_k‖ − ‖F_{k−1} + J_{k−1} d_{k−1}‖| / ‖F_{k−1}‖`, how well the last linear model predicted the new residual |
-| `Choice2` (default) | `gamma · (‖F_k‖ / ‖F_{k−1}‖)^alpha`, with `gamma = 0.9`, `alpha = 2` |
+| `Choice1` | `|||F_k|| - ||F_{k-1} + J_{k-1} d_{k-1}||| / ||F_{k-1}||`, how well the last linear model predicted the new residual |
+| `Choice2` (default) | `gamma * (||F_k|| / ||F_{k-1}||)^alpha`, with `gamma = 0.9`, `alpha = 2` |
 
 `eta_initial = 0.3` starts the sequence, `eta_max = 0.9` caps it and `eta_min = 0` floors it. The
-over-solving safeguard raises η_k to at least `gamma · η_{k−1}^alpha` whenever that value exceeds
+over-solving safeguard raises eta_k to at least `gamma * eta_{k-1}^alpha` whenever that value exceeds
 `safeguard_threshold = 0.1`, so one lucky step cannot demand an unreasonably tight linear solve on
 the next.
 
 A forcing term can fall below the accuracy of the finite-difference Jacobian action. The linear solve
 then stops at its attainable accuracy (above) and `solve` takes the step it returns, an inexact Newton
-step whose effective forcing term is `gmres_residual_norm / norm_f`; convergence is judged on `‖F‖`
+step whose effective forcing term is `gmres_residual_norm / norm_f`; convergence is judged on `||F||`
 as for any other step, and the trace records it in `linear_solve_at_attainable_accuracy`. The result
 is `DivergedLinearSolve` only if that linear solve did not reduce the linear residual at all, or its
-step did not reduce `‖F‖`. No floor is needed for convergence. A floor of `eta_min = 1e-4` is still
+step did not reduce `||F||`. No floor is needed for convergence. A floor of `eta_min = 1e-4` is still
 worth setting where a residual evaluation is expensive, because it stops GMRES from spending restart
 cycles on a tolerance it cannot reach: the Brusselator example converges to the same result without
 it in about twice the time. `eisenstat_walker_eta(opt, k,
@@ -471,11 +471,11 @@ its own.
 
 | `LineSearchKind` | Function | Behaviour |
 |---|---|---|
-| `BT` (default) | `backtracking_line_search(f0, MeritFn, opts)` | Armijo backtracking on f(λ) = ½‖F(x + λd)‖²; `armijo_alpha = 1e-4`, `lambda_min = 1e-12`, `max_backtracks = 40`, safeguarded quadratic/cubic interpolation within `[safeguard_low, safeguard_high]` = [0.1, 0.5] |
-| `CP` | `critical_point_line_search(g0, DirectionalFn, opts)` | secant iteration on ⟨F(x + λd), d⟩ = 0; `secant_tol = 1e-10`, `max_secant_steps = 40` |
-| `Basic` | `basic_line_search(opts)` | no evaluation: λ = `damping` (1.0) |
+| `BT` (default) | `backtracking_line_search(f0, MeritFn, opts)` | Armijo backtracking on f(lambda) = (1/2)||F(x + lambdad)||^2; `armijo_alpha = 1e-4`, `lambda_min = 1e-12`, `max_backtracks = 40`, safeguarded quadratic/cubic interpolation within `[safeguard_low, safeguard_high]` = [0.1, 0.5] |
+| `CP` | `critical_point_line_search(g0, DirectionalFn, opts)` | secant iteration on <F(x + lambdad), d> = 0; `secant_tol = 1e-10`, `max_secant_steps = 40` |
+| `Basic` | `basic_line_search(opts)` | no evaluation: lambda = `damping` (1.0) |
 
-A `MeritFn` returns `Result<double>` for a given λ, already reduced across ranks. The result
+A `MeritFn` returns `Result<double>` for a given lambda, already reduced across ranks. The result
 `LineSearchResult{lambda, steps, status, trials}` has a `LineSearchStatus` of `FullStep`,
 `Converged`, `MaxStepsReached` or `Failed`.
 
@@ -556,7 +556,7 @@ GMRES iteration counts of a region's most recent solve.
 When a region is declared with `.newton(cfg)` ([](convergence.md#newton-at-a-glance)), the Runner:
 
 1. Stacks every exchanged field in the region into one interface vector x, one block per channel,
-   and builds a `ResidualFn` that evaluates F(x) = x − G(x) by delivering x to the members,
+   and builds a `ResidualFn` that evaluates F(x) = x - G(x) by delivering x to the members,
    advancing each one under `save_state()` / `restore_state()` (or calling `evaluate_residual()`
    directly when `NewtonConfig::residual_path = Direct`), and reading back what they provide.
 2. Translates `NewtonConfig` field by field into `NewtonKrylovOptions` (`line_search_kind`,

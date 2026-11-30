@@ -201,8 +201,8 @@ or how many read.
 ## Why the rank count does not appear anywhere
 
 Each entry is stored as `(target global id, source global id, weight)`. A
-`MeshView` reports only what its rank holds — it has no global view by design
-— so `MeshView::global_id` is the one thing two different partitions of the
+`MeshView` reports only what its rank holds -- it has no global view by design
+-- so `MeshView::global_id` is the one thing two different partitions of the
 same mesh agree on. A shard written by any rank is therefore readable by any
 rank: `localise()` keeps the rows whose target entity the reader owns and
 ignores the rest. Writing at two ranks and reading at four is not a special
@@ -210,7 +210,7 @@ case; it is the only thing the format does.
 
 Storing the matrix as it sits in memory would not work: `RemapWeights::row`
 and `::col` are *local* indices, so such a file would only be readable by a
-run with the identical partition — the one case that does not need a file,
+run with the identical partition -- the one case that does not need a file,
 since an identical partition means an identical mesh and the map could just
 be rebuilt.
 
@@ -221,11 +221,11 @@ be rebuilt.
 | `E-MAP-IO` | the filesystem said no; the path and reason are in the message |
 | `E-MAP-MAGIC` | not one of these files |
 | `E-MAP-VERSION` | a format this build does not read |
-| `E-MAP-TRUNCATED` | the header's length disagrees with the bytes present — what a killed job leaves behind |
+| `E-MAP-TRUNCATED` | the header's length disagrees with the bytes present -- what a killed job leaves behind |
 | `E-MAP-CHECKSUM` | right length, changed contents |
 | `E-MAP-DUPLICATE` | two shards claim the same entry; summing would double the weight and dropping one would lose a split contribution, so neither is chosen for you |
 | `E-MAP-IDENTITY` | the map is not the kind you asked for (order, monotonicity, dimensions) |
-| `E-MAP-COVERAGE` | **the distribution check** — a target entity you own has no row, or a row needs a source entity you do not hold |
+| `E-MAP-COVERAGE` | **the distribution check** -- a target entity you own has no row, or a row needs a source entity you do not hold |
 
 On the write side, `to_persisted` refuses `E-MAP-SHAPE` when an index in the
 matrix falls outside the view it should index: the weights were built from
@@ -240,7 +240,7 @@ that transferred and happened to be zero.
 ## What the file does not promise
 
 That the weights are still numerically right for the meshes you have loaded.
-Nothing in a file can establish that — the meshes may have moved under the
+Nothing in a file can establish that -- the meshes may have moved under the
 same global ids. The builder's own conservation audit travels with the map
 (`max_row_defect`, `max_col_defect`, the two measure totals) and is reported
 on read, but it describes the meshes the map was *built* from. If that matters
@@ -255,7 +255,7 @@ asserts exact equality rather than a tolerance.
 Two things make it hold. A target entity is owned by exactly one rank, so
 every entry of a row is local and no row is ever summed in pieces. And
 `localise()` orders each row by ascending **source global id**, never by local
-column index — local indices depend on how many entities a rank holds and in
+column index -- local indices depend on how many entities a rank holds and in
 what order its halo arrived, so summing in that order would make the last bits
 of the answer a function of the decomposition.
 

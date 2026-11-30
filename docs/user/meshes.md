@@ -121,7 +121,7 @@ malformed count is `E-MESH-SOURCE`.
 | Source | Mesh | Dimensions represented |
 |---|---|---|
 | `generated:line:N` | unit interval, N segments | 1 (cells), 0 (vertices) |
-| `generated:box:NxMxP` | unit cube, N·M·P hexahedra | 3 (cells), 2 (the boundary skin only), 0 |
+| `generated:box:NxMxP` | unit cube, N*M*P hexahedra | 3 (cells), 2 (the boundary skin only), 0 |
 
 `box` needs exactly three counts (`2x2x2x2` is refused). The serial backend accepts nothing but
 `generated:` sources; a path is `E-MESH-SOURCE`. The MOAB backend uses the identical grammar for
@@ -132,13 +132,13 @@ generated sources and passes any other string to MOAB as a file.
 | Source | Mesh |
 |---|---|
 | `generated:line:N` | unit interval, N segments |
-| `generated:tri:NxM` | unit square, N·M quads each split into 2 triangles |
-| `generated:quad:NxM` | unit square, N·M quads |
-| `generated:cubedsphere:N` | 6 panels of N·N quads with vertices on the unit sphere |
-| `generated:hexbox:NxMxP` | unit cube, N·M·P hexahedra |
+| `generated:tri:NxM` | unit square, N*M quads each split into 2 triangles |
+| `generated:quad:NxM` | unit square, N*M quads |
+| `generated:cubedsphere:N` | 6 panels of N*N quads with vertices on the unit sphere |
+| `generated:hexbox:NxMxP` | unit cube, N*M*P hexahedra |
 | `generated:tetbox:NxMxP` | unit cube, 6 tetrahedra per hex (Kuhn split) |
 | `generated:prismpyramidmix:NxMxP` | unit cube; a hex at even i+j+k becomes 2 prisms, at odd i+j+k 6 pyramids around an added centroid |
-| `generated:polyhedral:NxMxP` | unit cube, N·M·P hexahedra stored as general polyhedra (explicit face lists) |
+| `generated:polyhedral:NxMxP` | unit cube, N*M*P hexahedra stored as general polyhedra (explicit face lists) |
 
 Generation is distributed: each rank builds its own slice, split along the outermost extent, and
 global ids do not depend on the rank count. Any other source string is a file path read by the
@@ -187,7 +187,7 @@ auto arrays = fuse::native::read_native_mesh_file(path);         // Result<MeshA
 
 Polyhedra use `VTK_POLYHEDRON` (type 42). Ownership and ids travel as `POINT_DATA` / `CELL_DATA`
 scalars (`GlobalPointID`, `PointOwner`, `PointIsOwned`, `GlobalCellID`, `CellOwner`,
-`CellIsOwned`), stored as doubles that are exact up to 2⁵³, and a `#` comment line records the
+`CellIsOwned`), stored as doubles that are exact up to 2^53, and a `#` comment line records the
 topological dimension. The reader accepts only files this writer produced; it is not a general VTK
 reader. I/O errors are `E-MESH-IO`, and a file whose connectivity is inconsistent fails the
 builder's own checks (`E-MESH-CONNECTIVITY`, `E-MESH-POLYGON-DEGENERATE`,
