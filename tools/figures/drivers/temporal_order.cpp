@@ -36,28 +36,37 @@
 
 constexpr double kPi = 3.14159265358979323846;
 
-// --- Part A: scalar decay ODE y' = -y, y(0) = 1, exact y(t) = exp(-t). ---
+// --- Part A: scalar ODE y' = -y^2, y(0) = 1, exact y(t) = 1/(1+t). ---
 // DIRK (ESDIRK3(2)4L[2]SA, order 3) and Rosenbrock (ROS3P, order 3), fixed
 // step, no controller -- the plain error-vs-dt measurement
 // docs/user/integrators.md's own worked example introduces informally.
+// GENUINELY NONLINEAR (not the linear y' = -y): for that affine problem
+// every DIRK stage's Newton-Krylov solve lands on the exact root in one
+// step, bringing the stage residual to machine zero immediately, which
+// make the attainable-accuracy check on the differenced linear solve
+// (linear-algebra.md's own "Attainable accuracy" section) misread the
+// already-converged 0/0 reduction as DivergedLinearSolve; the quadratic
+// right-hand side below gives the Newton-Krylov solver genuine nonlinear
+// work at every stage and step size, which is the case this figure means
+// to show.
 void run_scalar_ode(std::ofstream& out) {
   using namespace fuse::num;
 
   TemporalProblem<double> decay;
   decay.dimension = 1;
   decay.rhs = [](double, std::span<const double> y, std::span<double> out) {
-    out[0] = -y[0];
+    out[0] = -y[0] * y[0];
     return fuse::Result<void>::success();
   };
-  // Exact Jacobian action for the autonomous linear scalar problem: J v = -v.
-  decay.jacobian_action = [](double, std::span<const double>, std::span<const double> v, std::span<double> out) {
-    out[0] = -v[0];
+  // Exact Jacobian action: d/dy(-y^2) = -2y, so J v = -2 y v.
+  decay.jacobian_action = [](double, std::span<const double> y, std::span<const double> v, std::span<double> out) {
+    out[0] = -2.0 * y[0] * v[0];
     return fuse::Result<void>::success();
   };
 
   const std::vector<double> steps = {0.2, 0.1, 0.05, 0.025, 0.0125, 0.00625};
   const double t_final = 1.0;
-  const double exact = std::exp(-t_final);
+  const double exact = 1.0 / (1.0 + t_final);
 
   // dirk_options() of diffusion_reaction_transient_test.cpp: rtol=1e-10,
   // everything else at its default. DirkIntegrator always differences
