@@ -394,5 +394,6 @@ g.channel(ch).remap_method("mls:degree=2,k=12,radial=wendland2");
 
 - [](geometry.md) for the supermesh alternative, the method strings and a complete coupler run
 - [](interface-transfer.md) for the nodal interpolation `H`, the other pointwise method
+- [](fe-field-transfer.md) for the physics-kit finite-element transfer operators
 - [](transfer-maps.md) for persisting the resulting weights
 - [](meshes.md) for the mesh backends that supply the points

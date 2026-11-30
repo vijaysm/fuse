@@ -310,5 +310,6 @@ is how the serial tests exercise a placed graph.
 - [](layouts.md) and [](layout-driver.md) for running the placement test driver
 - [](geometry.md) for per-placement meshes and remap halos
 - [](transfer-maps.md) for how weights are built and applied
+- [](fe-field-transfer.md) for the physics-kit finite-element transfer operators' own partitioned (replicate-then-locate) design
 - [](multiple-executables.md) for launching components as separate programs
 - [](runtime.md) for the rest of `RunnerConfig`

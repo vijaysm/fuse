@@ -269,5 +269,6 @@ or a replicated source cannot distinguish accumulation orders.
 - [](geometry.md) for how the weights are built, the method strings and the remap error codes
 - [](point-cloud-remap.md) for the point-cloud builder
 - [](interface-transfer.md) for the nodal interpolation builders
+- [](fe-field-transfer.md) for the physics-kit finite-element transfer operators
 - [](meshes.md) for the mesh backends and their global ids
 - [](restart.md) for restarting the coupled run itself

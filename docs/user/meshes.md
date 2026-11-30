@@ -358,5 +358,6 @@ nearest box to (5,5): 1 (index on Serial)
 - [](geometry.md): simplices, measures and the remap ladder built on these views.
 - [](placement.md) and [](layouts.md): per-placement decompositions and processor sets.
 - [](transfer-maps.md): persisting remap weights.
+- [](fe-field-transfer.md): the physics-kit finite-element transfer operators.
 - [](component-interface.md): binding a field of the right size.
 - [](layout-driver.md): the `--mesh` / `--migrate` driver.
