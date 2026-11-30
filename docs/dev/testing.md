@@ -140,6 +140,33 @@ today that step (apply each mutation, build, confirm the target fails) is run be
 accepted, on a developer machine, with its log committed under `build-evidence/`; only the
 staleness check above has moved into CI.
 
+### A test that "fails about once in eight runs" was not flaky, it was build-configuration-dependent
+
+`backend.supermesh`'s `BuildWeightsRefusesAnUnknownMethodOnTheSerialBackend` was reported
+failing intermittently across mutation sweeps on different hosts, with no cause found from
+reading the code alone (every assertion in it is a deterministic string/error-code check with
+no clock, RNG or externally-set environment variable). Reasoning from "intermittent" to "a race
+in the shared Kokkos init/finalize every test binary links" turned out to be the wrong lead.
+
+The real mechanism: `build_weights()`'s `FUSE_HAVE_MOAB` overload has a fast path for a plan
+whose backend is not `MoabMeshBackend` (`src/backend/intx_weights.cpp`) that used to call
+`build_weights_via_supermesh()` directly, without the `is_known_remap_method()`/`"tempest"`
+check its `!FUSE_HAVE_MOAB` sibling already made. The bug therefore reproduces on EVERY
+run of a build configured with `FUSE_ENABLE_MOAB=ON` (an unknown or misspelt method handed a
+non-MOAB backend, e.g. the test's own `SerialMeshBackend`, is silently built as the default
+conservative supermesh instead of refused) and NEVER reproduces in a build without MOAB --
+deterministic in both cases, just dependent on a build flag that differs between hosts/CI legs
+rather than on anything that varies run to run. A 300-repeat run on one host can therefore show
+0% or 100% failure depending only on whether that host's build had MOAB on, which looks exactly
+like the "about once in eight" pattern a mutation sweep mixing hosts/build configs would produce.
+Fixed by adding the same method check to the non-MOAB-backend branch of the MOAB-aware overload.
+
+Lesson: before attributing an intermittent test result to a race or to shared global state,
+check whether the SAME test binary was actually built with the SAME feature flags across the
+runs being compared -- a flag-dependent deterministic bug and a true race produce
+indistinguishable symptoms ("sometimes fails") from the outside, but need entirely different
+fixes.
+
 The `throws` label is **declared** on a test target, not detected: a parent tried to find
 refusal-asserting tests by grep, by helper name and by catch site, and both detectors were wrong in
 opposite directions.
