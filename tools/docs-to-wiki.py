@@ -146,6 +146,36 @@ class Converter:
         body = lines[lo:hi]
         return ["```" + opts.get("language", "")] + body + ["```"]
 
+    def join_wrapped_link(self, lines, i):
+        """CommonMark allows an image's `![text]` and `(target)` to wrap across source lines,
+        but `inline()` below matches LINK against one physical line at a time -- so a caption
+        whose alt text wraps is never recognised as a link at all, and the image inside it is
+        silently never copied to images/ (measured: 0 images copied from a page whose figure
+        caption wrapped, until this joined it back into one line first).
+
+        Scoped deliberately to a line that opens with `![` (an image), NOT a bare `[`: ordinary
+        prose routinely starts a sentence or clause with a bracketed aside (a numeric range such
+        as `[1.9, 2.1]`, a citation marker, ...) that is not a link at all, and joining forward
+        from one of those swallows real content -- including headings -- until the next
+        unrelated `(...)` happens to appear (measured: converting every page in docs/ with an
+        unscoped `^\\s*!?\\[` trigger changed 6 unrelated pages, one of them losing a `##`
+        heading). An image's `![` has no such legitimate prose meaning, so this is narrow by
+        construction, not merely by the low probability of a false match. If `lines[i]` opens a
+        `![` construct with no complete image closed on that same line, join enough of the
+        following lines (space-separated) to complete it, capped at 6 lines (longer than any
+        caption in this tree needs) as a safety bound against a stray unmatched `![` elsewhere
+        in the page. Returns (possibly-joined line, index of the first line NOT consumed).
+        """
+        line = lines[i]
+        if not re.match(r"^\s*!\[", line) or LINK.search(line):
+            return line, i + 1
+        j = i + 1
+        merged = line
+        while j < len(lines) and not LINK.search(merged) and (j - i) < 6:
+            merged = merged.rstrip() + " " + lines[j].strip()
+            j += 1
+        return merged, j
+
     def convert(self, src, lines):
         out = []
         i = 0
@@ -198,8 +228,8 @@ class Converter:
                 else:
                     out.extend(self.convert(src, body))
                 continue
+            line, i = self.join_wrapped_link(lines, i)
             out.append(self.inline(src, line))
-            i += 1
         return out
 
 
