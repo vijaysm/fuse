@@ -160,6 +160,20 @@ Connect mode's reliability is a property of the MPI library, not of FUSE: `MPI_C
 `MPI_Comm_connect` / `MPI_Intercomm_merge` are dynamic process management calls that not every MPI
 build supports equally well, and two concrete failure modes have been measured (issue #14):
 
+| MPI | Where | `FUSE_ENABLE_CONNECT_ACCEPT` | Failure mode observed |
+|---|---|---|---|
+| Cray MPICH 9.0.1.498 (ch4) | Perlmutter, dedicated allocation | OFF (measured) | `MPI_Comm_accept` segfaults outright (exit 139) at every layout |
+| Cray MPICH 9.0.1.498 (ch4) | Perlmutter, shared-QOS job co-scheduled with other work | OFF (measured) | Every layout instead times out before finishing (`probe-mpi-dynamic: layout 1+1 run 1/6 did not finish within 20s`), 0 of 6 passing; the probe's own `srun` sub-launch can additionally fail with an allocation error under heavy node contention |
+| MPICH 5.0.0a1 (ch4:ofi, unreleased) | FUSE-free reproducer only | n/a | Hangs intermittently in connect or the merge's context-id agreement, rate depends on rank layout |
+| MPICH 5.0.2rc3 (ch4:ofi) | FUSE-free reproducer only | n/a | More reliable than 5.0.0a1 but still not 6/6 at every layout |
+
+The first two rows are the SAME MPI build on the SAME machine: the failure mode the probe reports
+depends on how much of the node it can actually use at the moment it runs, not only on the MPI
+itself. Either way the practical conclusion is identical and is what matters to a user -- Connect
+mode measures as unavailable on this host and `FUSE_ENABLE_CONNECT_ACCEPT` is OFF -- so do not read
+the specific crash signature (segfault vs. timeout) as the fact to remember; read the probe's own
+verdict for your build (below).
+
 - **An unreleased development MPICH** (5.0.0a1, ch4:ofi): the FUSE-free reproducer
   (`tools/probe-intercomm-merge.c`) hangs intermittently in connect or in the merge's context-id
   agreement, at a rate that depends on the rank layout (1+1 and 2+1 passed 5/6 and 3/6 of runs;
