@@ -1,9 +1,11 @@
 """solvers-gray-scott-pattern.png: the V-species field of examples/
 gray_scott at t_end=400 on a 48x48 grid with the Pearson 'lambda' Gray-
 Scott parameters (F=0.0392, k=0.0649, Du=2e-5, Dv=1e-5, L=2.5, the
-example's own defaults), a single-spot pattern consistent with
-docs/user/gray-scott.md's own "Pattern formation" measurement (v settling
-to a variance of about 2.47e-04 from t ~ 302 on).
+example's own defaults). The variance of v matches
+docs/user/gray-scott.md's own "Pattern formation" measurement (settling
+to about 2.47e-04 from t ~ 302 on); the field's own shape is four
+separate, symmetric point maxima at the four corners of the original
+4x4 seeded patch, not one contiguous spot.
 
 Data produced on Perlmutter, FUSE at commit dde28707 (branch
 docs-solvers), Release build, single rank:
