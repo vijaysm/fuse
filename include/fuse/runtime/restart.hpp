@@ -38,6 +38,16 @@ namespace fuse {
 /// accelerator memory into `writer`, then calls `writer.finish_point()`
 /// -- the batched id check, which must run exactly once,
 /// AFTER every other call for this point has already succeeded.
+///
+/// REFUSED, COLLECTIVELY, WHILE A PERIOD COROUTINE IS OUTSTANDING
+/// (E-RESTART-MID-PERIOD, docs/dev/restart.md Section 1.1): an externally
+/// driven participant's suspended `resume_period()` coroutine has no
+/// serializable form, so a restart point may only be taken at a period
+/// boundary. Checked first, before any other call this function makes --
+/// `runner.has_suspended_period()` (fuse/runtime/runner.hpp), reduced across
+/// `runner.base_communicator()` when one is set, so every rank reaches the
+/// same verdict even though only the suspended rank's OWN coroutine state
+/// told it so.
 [[nodiscard]] Result<void> write_restart_point(Runner& runner,
                                                ComponentSet& components,
                                                RestartWriter& writer,
@@ -53,6 +63,11 @@ namespace fuse {
 /// `allow_accelerator_reset_on_mismatch`/`any_accelerator_reset` are
 /// `Runner::restore_restart_fields()`'s own parameters, forwarded
 /// unchanged (the off-by-default reset option).
+///
+/// Refused under the SAME condition and by the SAME code as
+/// `write_restart_point()` above (E-RESTART-MID-PERIOD) -- restoring into a
+/// Runner with a period coroutine outstanding is exactly as undefined as
+/// writing from one, and the check is symmetric for that reason.
 [[nodiscard]] Result<void> restore_restart_point(
     Runner& runner, ComponentSet& components, RestartReader& reader,
     bool allow_accelerator_reset_on_mismatch, bool& any_accelerator_reset,
