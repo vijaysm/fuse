@@ -5,7 +5,7 @@ it plots from docs/user/figures/data, and writes one PNG next to it:
 
     python3 tools/figures/<script>.py
 
-Only matplotlib and numpy are needed. Figures are data from real runs of the
+The scripts need matplotlib and numpy, and some read their data with pandas. Figures are data from real runs of the
 examples, tests and the drivers in tools/figures/drivers (configure with
 -DFUSE_BUILD_FIGURE_DRIVERS=ON); the script header names the command that
 produced the data.
