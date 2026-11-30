@@ -74,6 +74,18 @@ void pad3(double dst[4][3], const double src[][3], int n) {
 
 using DeviceMemSpace = Kokkos::DefaultExecutionSpace::memory_space;
 
+// Fills the stack below the caller with 1-bytes (a valid `true`). Called just
+// before measure_on_dirty_stack(), whose frame starts at the same depth, so a
+// clip flag the kernel failed to reset reads as `true` on every compiler.
+[[gnu::noinline]] void dirty_stack() {
+  volatile unsigned char junk[32768];
+  for (unsigned i = 0; i < sizeof(junk); ++i) junk[i] = 1;
+}
+
+[[gnu::noinline]] double measure_on_dirty_stack(const double t[4][3], const double s[4][3], int dim) {
+  return fuse::device::pair_measure(t, s, dim);
+}
+
 // --- 3D: tetrahedron-tetrahedron --------------------------------------------
 
 TEST(SupermeshClipDevice3D, IdenticalTetGivesItsOwnVolume) {
@@ -182,6 +194,28 @@ TEST(SupermeshClipDevice2D, GenuinePartialOverlapMatchesClosedForm) {
   if (kHasDeviceBackend) {
     EXPECT_NEAR(device_pair_measure<DeviceMemSpace>(A, B, 2), expected, 1e-10);
   }
+}
+
+// Regression: clip_3d/clip_2d once cleared their clipped flags only for the
+// vertices present before each plane, so a vertex inserted on that plane was
+// dropped whenever stale stack memory under its flag read as true; the
+// contained case then indexed vertex -1431655766 (segmentation fault) or
+// looped in the neighbour walk. The result must not depend on stack contents.
+TEST(SupermeshClipDevice, ResultDoesNotDependOnStaleStackContents) {
+  const double A[4][3] = {{0, 0, 0}, {1, 0, 0}, {0, 1, 0}, {0, 0, 1}};
+  const double B[4][3] = {{0, 0, 0}, {0.5, 0, 0}, {0, 0.5, 0}, {0, 0, 0.5}};
+  const double C[4][3] = {{0.3, 0, 0}, {1.3, 0, 0}, {0.3, 1, 0}, {0.3, 0, 1}};
+  const double a2[4][3] = {{0, 0, 0}, {1, 0, 0}, {0, 1, 0}, {0, 0, 0}};
+  const double b2[4][3] = {{0, 0, 0}, {0.5, 0, 0}, {0, 0.5, 0}, {0, 0, 0}};
+  const double c2[4][3] = {{0.3, 0, 0}, {1.3, 0, 0}, {0.3, 1, 0}, {0, 0, 0}};
+  dirty_stack();
+  EXPECT_NEAR(measure_on_dirty_stack(A, B, 3), 1.0 / 48.0, 1e-13);
+  dirty_stack();
+  EXPECT_NEAR(measure_on_dirty_stack(A, C, 3), 343.0 / 6000.0, 1e-12);
+  dirty_stack();
+  EXPECT_NEAR(measure_on_dirty_stack(a2, b2, 2), 0.125, 1e-13);
+  dirty_stack();
+  EXPECT_NEAR(measure_on_dirty_stack(a2, c2, 2), 0.245, 1e-12);
 }
 
 }  // namespace

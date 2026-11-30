@@ -159,7 +159,12 @@ KOKKOS_INLINE_FUNCTION bool clip_3d(ClipPoly& poly, const double plane_n[][3],
   for (int p = 0; p < nplanes; ++p) {
     const int onv = nverts;
     double smin = 1.0e30, smax = -1.0e30;
-    for (int v = 0; v < onv; ++v) clipped[v] = false;
+    // Every flag, not only the onv old vertices: the compaction below reads
+    // clipped[v] for the vertices inserted on this plane too (v >= onv), so a
+    // flag left over from an earlier plane or call would drop a live vertex
+    // and leave its reindex entry unset. The vendored r3d_clip/r2d_clip
+    // clear the whole buffer with memset for the same reason.
+    for (int v = 0; v < kClipMaxVerts; ++v) clipped[v] = false;
     for (int v = 0; v < onv; ++v) {
       const double* x = poly.verts[v].pos;
       sdists[v] = plane_d[p] + (x[0] * plane_n[p][0] + x[1] * plane_n[p][1] + x[2] * plane_n[p][2]);
@@ -305,7 +310,12 @@ KOKKOS_INLINE_FUNCTION bool clip_2d(ClipPoly& poly, const double plane_n[][3],
   for (int p = 0; p < nplanes; ++p) {
     const int onv = nverts;
     double smin = 1.0e30, smax = -1.0e30;
-    for (int v = 0; v < onv; ++v) clipped[v] = false;
+    // Every flag, not only the onv old vertices: the compaction below reads
+    // clipped[v] for the vertices inserted on this plane too (v >= onv), so a
+    // flag left over from an earlier plane or call would drop a live vertex
+    // and leave its reindex entry unset. The vendored r3d_clip/r2d_clip
+    // clear the whole buffer with memset for the same reason.
+    for (int v = 0; v < kClipMaxVerts; ++v) clipped[v] = false;
     for (int v = 0; v < onv; ++v) {
       const double* x = poly.verts[v].pos;
       sdists[v] = plane_d[p] + (x[0] * plane_n[p][0] + x[1] * plane_n[p][1]);
