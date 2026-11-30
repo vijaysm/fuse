@@ -35,6 +35,20 @@ Until step 7 the upstream subtree keeps building and its suite keeps running in 
 inertia: the original is the **differential oracle** for the port, and removing it early would
 throw away the cheapest test we have.
 
+**Physically removing a proven-redundant file before step 7.** A `superseded` entry records that
+FUSE no longer needs a path's *behaviour*; it does not by itself prove the path is safe to delete
+from disk before the whole subtree retires, because the parent's own build may still compile or
+link against it. Before deleting any individual `superseded` (or otherwise dead) file ahead of the
+whole-subtree retirement, trace the parent's own `#include` graph and its test harness's executable
+reuse (a `CMakeLists.txt` can run the same compiled test binary under several `add_test()` names
+with different flags) to confirm nothing still-needed in that subtree depends on it to compile or
+link. A file that is `superseded` in behaviour but still a build dependency of not-yet-ported code
+stays on disk, recorded as such; only a `superseded` file with no remaining in-tree dependents, or a
+file that was never part of the build at all (dead tooling -- an unused parallel build system, a
+Doxygen/ReadTheDocs config nothing generates from, an unwired legacy test harness), is safe to
+remove early. `docs/dev/soma-import.md` and `UPSTREAMS.lock`'s `[karma]` comments record one
+worked example of this each.
+
 ## Naming map
 
 Mechanical rules, applied in step 2. Judgement calls — when the two parents each have a type for the
