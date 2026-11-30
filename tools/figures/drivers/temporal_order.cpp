@@ -55,38 +55,44 @@ void run_scalar_ode(std::ofstream& out) {
     return fuse::Result<void>::success();
   };
 
-  const std::vector<double> steps = {0.2, 0.1, 0.05, 0.025, 0.0125, 0.00625, 0.003125};
+  const std::vector<double> steps = {0.2, 0.1, 0.05, 0.025, 0.0125, 0.00625};
   const double t_final = 1.0;
   const double exact = std::exp(-t_final);
 
+  // dirk_options() of diffusion_reaction_transient_test.cpp: rtol=1e-10,
+  // everything else at its default. DirkIntegrator always differences
+  // rhs for its Newton Jacobian action (jacobian_action is read by
+  // RosenbrockIntegrator only, integrators.md), so a tolerance tighter
+  // than that finite difference's own accuracy is refused, not met.
   NewtonKrylovOptions dirk_opt;
-  dirk_opt.rtol = 1e-13;
-  dirk_opt.atol = 1e-14;
+  dirk_opt.rtol = 1e-10;
 
   for (const double h : steps) {
     DirkIntegrator<double> integrator(esdirk324l2sa_tableau(), dirk_opt);
     std::vector<double> y{1.0};
     double t = 0.0;
     const int n_steps = static_cast<int>(std::llround(t_final / h));
+    bool ok = true;
     for (int s = 0; s < n_steps; ++s) {
       auto r = integrator.step(decay, t, h, std::span<double>(y));
-      if (!r.ok()) { std::fprintf(stderr, "esdirk324l2sa step failed: %s\n", r.error().message.c_str()); return; }
+      if (!r.ok()) { std::fprintf(stderr, "esdirk324l2sa step failed at h=%g: %s\n", h, r.error().message.c_str()); ok = false; break; }
       t = r.value().t_new;
     }
-    out << "esdirk324l2sa,3," << h << "," << std::fabs(y[0] - exact) << "\n";
+    if (ok) out << "esdirk324l2sa,3," << h << "," << std::fabs(y[0] - exact) << "\n";
   }
 
   for (const double h : steps) {
-    RosenbrockIntegrator<double> integrator(ros3p_tableau(), /*step_rtol=*/1e-13, /*stage_tolerance_factor=*/1e-3);
+    RosenbrockIntegrator<double> integrator(ros3p_tableau(), /*step_rtol=*/1e-10, /*stage_tolerance_factor=*/1e-2);
     std::vector<double> y{1.0};
     double t = 0.0;
     const int n_steps = static_cast<int>(std::llround(t_final / h));
+    bool ok = true;
     for (int s = 0; s < n_steps; ++s) {
       auto r = integrator.step(decay, t, h, std::span<double>(y));
-      if (!r.ok()) { std::fprintf(stderr, "ros3p step failed: %s\n", r.error().message.c_str()); return; }
+      if (!r.ok()) { std::fprintf(stderr, "ros3p step failed at h=%g: %s\n", h, r.error().message.c_str()); ok = false; break; }
       t = r.value().t_new;
     }
-    out << "ros3p,3," << h << "," << std::fabs(y[0] - exact) << "\n";
+    if (ok) out << "ros3p,3," << h << "," << std::fabs(y[0] - exact) << "\n";
   }
 }
 
