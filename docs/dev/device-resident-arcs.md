@@ -176,7 +176,13 @@ MOAB-backed meshes stay host-resident; their weights are built on the host and m
   references independent of `supermesh.cpp`'s own private `intersect()`),
   `SupermeshDevice.ThreeDimensionalDeviceClipMatchesHostWithinTolerance` and
   `SupermeshDevice.TwoDimensionalDeviceClipMatchesHostWithinTolerance` (the full builder, against the
-  real host path), and a `backend.supermesh_clip_device` ctest row.
+  real host path), and a `backend.supermesh_clip_device` ctest row. The port clears every `clipped`
+  flag before each plane, as the vendored `memset` does: clearing only the flags of the vertices that
+  existed before the plane left the flags of the vertices inserted on it to whatever the stack held, so
+  a stale `true` dropped a live vertex and corrupted the neighbour links (a segmentation fault or an
+  endless neighbour walk on the contained-tetrahedron case).
+  `SupermeshClipDevice.ResultDoesNotDependOnStaleStackContents` fills the stack with `true` bytes
+  before each call, so that class of defect fails deterministically.
 - **Halo and migration.** Pack (`fuse::native::device::pack_to`/`pack_fanout`), exchange
   (`exchange_migration_buffers<Space>`) and the receive-side merge (`dedup_by_gid`, the renumbering
   pass, face-CSR gather) run on the device end to end with a self-describing wire format; a full halo
