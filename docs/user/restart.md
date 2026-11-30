@@ -337,6 +337,7 @@ Every refusal is a named `fuse::Failure` code, never a silent default.
 | `E-RESTART-DESCRIPTOR-VERSION` | the point was written under a different graph descriptor version; raised by `open_restart_point()` |
 | `E-RESTART-DESCRIPTOR-HASH` | same descriptor version but a different graph; raised by `check_restart_descriptor_hash()` |
 | `E-RESTART-FORMB-ONLY-RANK-CHANGE` | rank count differs and a component offers Form B without Form A |
+| `E-RESTART-MID-PERIOD` | a period coroutine is outstanding (an externally driven participant is suspended mid-period, `resume_period()` returned with a pending request); finish the period first |
 | `E-RESTART-MISSING-FIELD`, `-SCALAR`, `-BLOB`, `-POINT` | nothing by that name in the file |
 | `E-RESTART-MISSING-ID` | the field exists, but not this row |
 | `E-RESTART-DUPLICATE-ID`, `E-RESTART-BAD-NUMBERING` | the batched or per-call id check on write failed: an id written twice, or a numbering that does not cover `declared_global_size` |

@@ -623,6 +623,26 @@ class Runner {
       const noexcept;
   [[nodiscard]] Result<const double*> buffer(ArcId arc) const;
 
+  /// Whether a period coroutine is outstanding on THIS rank: `resume_period()`
+  /// returned with a suspended externally driven participant still mid-period
+  /// (docs/dev/restart.md Section 1.1 -- "a restart point can only be taken at
+  /// a period boundary"). `fuse::write_restart_point()`/`restore_restart_point()`
+  /// (fuse/runtime/restart.hpp) read this, reduced across `base_communicator()`
+  /// below when it has a value, before doing anything else: a per-rank answer
+  /// alone says nothing about a PEER rank's own coroutine state, and "a
+  /// collective path must never return on a locally computed condition" (this
+  /// project's own rule, restated at the top of fuse/restart_io/
+  /// collective_check_mpi.hpp) applies here exactly as it does there.
+  [[nodiscard]] bool has_suspended_period() const noexcept;
+
+  /// `RunnerConfig::base_communicator` this Runner was `initialize()`d with, or
+  /// `std::nullopt` if none was set. Exposed so a caller outside this class
+  /// (`fuse::write_restart_point()`/`restore_restart_point()`) can reduce a
+  /// per-rank predicate across the SAME communicator the Runner itself uses,
+  /// without `RunnerConfig` itself crossing into `fuse/runtime/restart.hpp`'s
+  /// own signature.
+  [[nodiscard]] std::optional<int> base_communicator() const noexcept;
+
   /// TEST-ONLY (never for production use, and not part of the stable
   /// Runner API -- the same reason `fuse::abi_test::force_this_process()`
   /// (src/abi/test_support.hpp) reaches past the frozen ABI for a test

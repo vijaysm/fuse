@@ -1,15 +1,70 @@
+#include "fuse/base/config.hpp"
 #include "fuse/runtime/restart.hpp"
+
+#if FUSE_HAVE_MPI
+#include <mpi.h>
+#endif
 
 namespace fuse {
 
 namespace {
 constexpr char kTimeName[] = "__point/time";
 constexpr char kPeriodName[] = "__point/period_index";
+
+/// The collective refusal docs/dev/restart.md Section 1.1 requires: "a
+/// restart point can only be taken at a period boundary... This must be a
+/// collective refusal... checked and agreed before the write begins, not
+/// discovered mid-write." Reduces `runner.has_suspended_period()` (a per-rank
+/// fact -- only this rank knows whether ITS OWN resume_period() coroutine is
+/// outstanding) across `runner.base_communicator()`, when one is set, with a
+/// logical OR: any rank suspended refuses every rank, by the SAME code,
+/// never on a locally computed condition alone. With no base communicator
+/// (tier 0, or a build without MPI), the local answer is the whole answer --
+/// there is only one rank to ask.
+Result<void> refuse_if_period_suspended(const Runner& runner) {
+  bool suspended = runner.has_suspended_period();
+#if FUSE_HAVE_MPI
+  if (const std::optional<int> comm_f = runner.base_communicator();
+      comm_f.has_value()) {
+    const MPI_Comm comm = MPI_Comm_f2c(static_cast<MPI_Fint>(*comm_f));
+    if (comm == MPI_COMM_NULL) {
+      return Failure{"E-RESTART-MID-PERIOD-COMM",
+                     "refuse_if_period_suspended: base_communicator is "
+                     "MPI_COMM_NULL"};
+    }
+    int local = suspended ? 1 : 0;
+    int global = 0;
+    if (MPI_Allreduce(&local, &global, 1, MPI_INT, MPI_MAX, comm) !=
+        MPI_SUCCESS) {
+      return Failure{"E-RESTART-MID-PERIOD-COMM",
+                     "refuse_if_period_suspended: MPI_Allreduce failed while "
+                     "agreeing whether any rank has a period coroutine "
+                     "outstanding"};
+    }
+    suspended = global != 0;
+  }
+#endif
+  if (suspended) {
+    return Failure{
+        "E-RESTART-MID-PERIOD",
+        "write_restart_point/restore_restart_point: a period coroutine is "
+        "outstanding -- an externally driven participant is suspended "
+        "mid-period, on this rank or a peer rank sharing the same base "
+        "communicator. A restart point can only be taken at a period "
+        "boundary (docs/dev/restart.md Section 1.1): finish the period "
+        "first (call Runner::resume_period() until it returns std::nullopt, "
+        "or use run_period()/run() instead) before writing or restoring a "
+        "restart point."};
+  }
+  return Result<void>::success();
+}
 }  // namespace
 
 Result<void> write_restart_point(Runner& runner, ComponentSet& components,
                                  RestartWriter& writer, const Rational& time,
                                  std::int64_t period_index) {
+  Result<void> suspended = refuse_if_period_suspended(runner);
+  if (!suspended.ok()) return suspended;
   Result<void> r = writer.put_scalar_rational(kTimeName, time);
   if (!r.ok()) return r;
   r = writer.put_scalar(kPeriodName, period_index);
@@ -43,6 +98,8 @@ Result<void> restore_restart_point(Runner& runner, ComponentSet& components,
                                    bool& any_accelerator_reset,
                                    Rational& out_time,
                                    std::int64_t& out_period_index) {
+  Result<void> suspended = refuse_if_period_suspended(runner);
+  if (!suspended.ok()) return suspended;
   const Result<Rational> time = reader.get_scalar_rational(kTimeName);
   if (!time.ok()) return time.error();
   const Result<fuse::ReadConversionReport> period =
