@@ -25,3 +25,15 @@ if(TARGET fuse::restart_io AND FUSE_ENABLE_MPI)
   add_executable(runtime_restart_rank_change_driver runtime_restart_rank_change_driver.cpp)
   target_link_libraries(runtime_restart_rank_change_driver PRIVATE fuse::restart_io MPI::MPI_CXX)
 endif()
+
+# Solver and physics-kit figures (docs/user/linear-algebra.md, integrators.md,
+# physics-kit.md).
+if(FUSE_ENABLE_PHYSICS_KIT)
+  add_executable(solvers_gmres_pcg_driver gmres_pcg_residuals.cpp)
+  add_executable(solvers_newton_krylov_driver newton_krylov_residuals.cpp)
+  add_executable(solvers_temporal_order_driver temporal_order.cpp)
+  foreach(t solvers_gmres_pcg_driver solvers_newton_krylov_driver
+            solvers_temporal_order_driver)
+    target_link_libraries(${t} PRIVATE fuse::physics_kit)
+  endforeach()
+endif()
