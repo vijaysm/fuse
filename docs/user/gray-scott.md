@@ -155,8 +155,11 @@ The automated test suite measures the following, with the numbers you can expect
 
 ![Gray-Scott V field at t=400](figures/solvers-gray-scott-pattern.png)
 
-*examples/gray_scott --n 48 --dt 1.0 --t-end 400 --output, the V-species field: four symmetric
-point maxima (corners of the seeded patch), max v=0.377, min u=0.314, variance of v = 2.473e-04.*
+*examples/gray_scott --n 48 --dt 1.0 --t-end 400 --output, the V-species field over the full domain
+(left) and the centre (right): four symmetric point maxima at the corners of the seeded patch, max
+v=0.377, min u=0.314, variance of v = 2.473e-04. Each maximum occupies a single grid cell, so on
+this 48x48 grid the structure is limited by the resolution; a finer grid (`--n`) is needed to
+resolve the spot shape.*
 
 Tolerances used: Newton `1e-11`; coupling iteration `1e-9` relative in the tests and `1e-8` in the
 example.
