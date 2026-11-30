@@ -53,6 +53,7 @@ user/linear-algebra
 user/integrators
 user/physics-kit
 user/interface-transfer
+user/fe-field-transfer
 user/gray-scott
 user/brusselator
 user/fsi-channel

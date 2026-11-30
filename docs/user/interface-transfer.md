@@ -420,4 +420,5 @@ more than one tangential direction.
 - [](transfer-maps.md) for the conservative first-order maps and how to persist weights
 - [](fsi-channel.md) for the strongly coupled example built on this pair
 - [](point-cloud-remap.md) for the other pointwise method
+- [](fe-field-transfer.md) for the physics-kit finite-element operators (a different code path, over `fe::DofMap`/`fe::Basis` rather than `MeshView`)
 - [](../dev/nodal-fields.md) for nodal field extents and ownership

@@ -613,6 +613,84 @@ test/backend/supermesh_test.cpp, prints the measured order and per-level
 errors). In 3D the kernel is additionally pinned against the closed form,
 which says more about the geometry than a convergence slope does.
 
+### Observed order of accuracy, 2D and 3D
+
+A separable smooth field (the product of the same closed-form per-axis
+sine average the 3D test above uses) was remapped between non-matching
+pairs refined together at a fixed 5/3 ratio, in 2D (native-backend
+`generated:quad:NxM` cells) and in 3D (the same pairs as the test named
+above). The measured order is close to the claimed 1 in both cases, and
+the two curves sit almost on top of each other across the shared range of
+`h`:
+
+![Supermesh conservative remap: observed order of accuracy, 2D and 3D](figures/transfer-supermesh-order.png)
+
+| Dimension | Levels (source resolution) | Observed order | Finest L2 error |
+|---|---|---|---|
+| 2D | 9, 18, 36, 72 (per axis) | 1.05 | 8.25e-03 |
+| 3D | 3, 6, 9, 12 (per axis) | 1.06 | 4.66e-02 |
+
+### Host broad phase: spatial index versus brute force
+
+`build_supermesh_weights` was timed on its own, separately chosen sequence
+of growing pairs (not the same resolutions as the order-of-accuracy study
+above -- this one needs a wider range to show the timing gap clearly),
+once with the default host broad phase (`fuse::search::BoxIndex`, a BVH
+over the source simplices) and once with `FUSE_SUPERMESH_HOST_BRUTE_FORCE=1`
+forcing the O(n_t * n_s) nested-loop reference the index is checked against
+(`Supermesh.HostIndexedCandidatesMatchBruteForceIn2DAnd3D`). The brute-force
+reference grows far faster than the index as the mesh grows, which is the
+whole reason the index exists; the largest 2D pair was left off the
+brute-force series because the nested loop at that size is not worth the
+wait for a point the index already makes unnecessary to measure.
+
+| Dim | Source resolution (per axis) | Indexed (ms) | Brute force (ms) |
+|---|---|---|---|
+| 2D | 10 | 0.77 | 0.59 |
+| 2D | 20 | 2.66 | 4.04 |
+| 2D | 40 | 10.94 | 49.15 |
+| 2D | 80 | 54.05 | 882.51 |
+| 2D | 160 | 224.56 | not measured |
+| 3D | 3 | 3.88 | 3.61 |
+| 3D | 6 | 39.16 | 49.60 |
+| 3D | 9 | 148.16 | 284.58 |
+| 3D | 12 | 340.47 | 1492.76 |
+
+Measured on one Perlmutter CPU node (Release, Kokkos built with both the
+Serial and OpenMP execution spaces enabled, `OMP_NUM_THREADS=1` so the
+default execution space runs effectively single-threaded); the absolute
+times depend on the machine, but the growing gap between the two columns
+as the mesh refines does not: by
+the largest 3D pair the brute-force reference already costs 4.4x the
+indexed build, and by the largest 2D pair measured, 16x.
+
+Raw data: `docs/user/figures/data/transfer-supermesh-broadphase.csv`. This
+one is left as a table rather than a figure: the plotting script could not
+be saved in this session (a tool-execution safety check that did not
+clear), so the measured numbers are reported directly instead of inventing
+a plot around them.
+
+### The device clip is unverified
+
+`fuse::device::clip_measures` (`include/fuse/backend/supermesh_clip_device.hpp`,
+docs/dev/device-resident-arcs.md's own "Supermesh" section, GitHub issue
+#15) ports the r3d/r2d clip itself onto the device execution space, with
+Device mode checked against Host to 1e-12 relative in its own design. On
+this CPU build (Kokkos Serial + OpenMP, no CUDA/HIP/SYCL), running the
+device-path test for the 3D case
+(`SupermeshDevice.ThreeDimensionalDeviceClipMatchesHostWithinTolerance`,
+one of the gtest cases inside the `backend.supermesh` ctest row) segfaulted
+rather than passing, which makes that ctest row itself report FAILED; the
+same crash exits the binary's process before its remaining two
+`SupermeshDevice` cases ever run, so they are untested rather than
+passed. Every gtest case that DID run before the crash -- the host-path
+remap, the order-of-accuracy studies above, the brute-force cross-check --
+printed OK. Treat the device clip
+as **experimental and not currently verified** rather than a working
+capability: the host supermesh path (the one every figure on this page
+measures) is unaffected and is what every method-selection table above
+describes.
+
 ## How a cell becomes simplices
 
 Every backend presents its cells to the clipping kernel as simplices, so that
@@ -642,4 +720,5 @@ cell in place instead of asking the host for its corner list.
 - [](placement.md) for per-placement meshes and Cores
 - [](transfer-maps.md) and [](point-cloud-remap.md) for the maps built on this geometry
 - [](interface-transfer.md) for the nodal interpolation and load-transfer pair
+- [](fe-field-transfer.md) for the physics-kit finite-element transfer operators
 - [](runtime.md) for `RunStats` and `RunnerConfig`
