@@ -649,6 +649,15 @@ struct NewtonResult {
   double initial_residual_norm = 0.0;
   double final_residual_norm = 0.0;
   std::vector<NewtonIterationRecord> trace;
+  /// Populated only when `status == DivergedFunctionError`: the exact
+  /// `Failure` `f` itself returned (initial evaluation, an MFFD-perturbed
+  /// evaluation, or a line-search trial), unchanged, so a caller that needs
+  /// the original code/message -- not just the fact that SOME evaluation
+  /// failed -- does not have to re-derive it. Every substrate this header
+  /// declares (the plain Newton-Krylov driver, the PETSc one) populates it;
+  /// `std::nullopt` here with `status == DivergedFunctionError` means a
+  /// substrate that does not (yet) preserve it, not that nothing failed.
+  std::optional<Failure> function_error;
 };
 
 /// The inexact Newton-Krylov loop itself. `x` is the initial guess on

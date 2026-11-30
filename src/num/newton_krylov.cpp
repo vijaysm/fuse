@@ -249,6 +249,7 @@ Result<NewtonResult> solve(const NonDeduced<BasicResidualFn<T>>& f, BasicDistVec
   fx.set_zero();
   if (Result<void> r = f(x, fx); !r.ok()) {
     result.status = NewtonStatus::DivergedFunctionError;
+    result.function_error = r.error();
     return result;
   }
   std::size_t function_evaluations = 1;
@@ -257,10 +258,11 @@ Result<NewtonResult> solve(const NonDeduced<BasicResidualFn<T>>& f, BasicDistVec
   result.initial_residual_norm = norm_f0;
   double norm_f = norm_f0;
 
-  auto finish = [&](NewtonStatus status) {
+  auto finish = [&](NewtonStatus status, std::optional<Failure> fn_err = std::nullopt) {
     result.status = status;
     result.function_evaluations = function_evaluations;
     result.final_residual_norm = norm_f;
+    if (fn_err) result.function_error = std::move(*fn_err);
     return result;
   };
 
@@ -332,7 +334,7 @@ Result<NewtonResult> solve(const NonDeduced<BasicResidualFn<T>>& f, BasicDistVec
       if (gmres_result.error().code == "E-LINALG-NO-CONVERGENCE") {
         return finish(NewtonStatus::DivergedLinearSolve);
       }
-      return finish(NewtonStatus::DivergedFunctionError);
+      return finish(NewtonStatus::DivergedFunctionError, gmres_result.error());
     }
     const SolverReport& report = gmres_result.value();
     rec.gmres_iterations = report.iterations;
@@ -369,14 +371,14 @@ Result<NewtonResult> solve(const NonDeduced<BasicResidualFn<T>>& f, BasicDistVec
 
     LineSearchStatus ls_status = LineSearchStatus::FullStep;
     double lambda = 1.0;
-    bool function_errored = false;
+    std::optional<Failure> function_error;
 
     if (opt.line_search.kind == LineSearchKind::Basic) {
       LineSearchResult basic = basic_line_search(opt.line_search);
       lambda = basic.lambda;
       ls_status = basic.status;
       rec.line_search_trials = basic.trials;
-      if (Result<void> r = eval_at(lambda, x_trial, fx_trial); !r.ok()) function_errored = true;
+      if (Result<void> r = eval_at(lambda, x_trial, fx_trial); !r.ok()) function_error = r.error();
     } else if (opt.line_search.kind == LineSearchKind::BT) {
       MeritFn merit = [&](double lmb) -> Result<double> {
         BasicDistVector<T> xt(x), ft(fx);
@@ -390,7 +392,7 @@ Result<NewtonResult> solve(const NonDeduced<BasicResidualFn<T>>& f, BasicDistVec
         return half_norm_sq(ft);
       };
       Result<LineSearchResult> ls = backtracking_line_search(f0_merit, merit, opt.line_search);
-      if (!ls.ok()) { function_errored = true; }
+      if (!ls.ok()) { function_error = ls.error(); }
       else {
         lambda = ls.value().lambda;
         ls_status = ls.value().status;
@@ -402,7 +404,7 @@ Result<NewtonResult> solve(const NonDeduced<BasicResidualFn<T>>& f, BasicDistVec
         // all, in which case x_trial/fx_trial still hold the previous
         // accepted trial -- re-evaluate explicitly for correctness).
         if (ls_status == LineSearchStatus::Failed) {
-          if (Result<void> r = eval_at(lambda, x_trial, fx_trial); !r.ok()) function_errored = true;
+          if (Result<void> r = eval_at(lambda, x_trial, fx_trial); !r.ok()) function_error = r.error();
         }
       }
     } else {  // CP
@@ -416,13 +418,13 @@ Result<NewtonResult> solve(const NonDeduced<BasicResidualFn<T>>& f, BasicDistVec
         return ft.dot(d_copy);
       };
       Result<LineSearchResult> ls = critical_point_line_search(g0, directional, opt.line_search);
-      if (!ls.ok()) { function_errored = true; }
+      if (!ls.ok()) { function_error = ls.error(); }
       else {
         lambda = ls.value().lambda;
         ls_status = ls.value().status;
         rec.line_search_trials = ls.value().trials;
         if (ls_status == LineSearchStatus::Failed) {
-          if (Result<void> r = eval_at(lambda, x_trial, fx_trial); !r.ok()) function_errored = true;
+          if (Result<void> r = eval_at(lambda, x_trial, fx_trial); !r.ok()) function_error = r.error();
         }
       }
     }
@@ -430,9 +432,9 @@ Result<NewtonResult> solve(const NonDeduced<BasicResidualFn<T>>& f, BasicDistVec
     rec.line_search_status = ls_status;
     rec.line_search_lambda = lambda;
 
-    if (function_errored) {
+    if (function_error) {
       result.trace.push_back(rec);
-      return finish(NewtonStatus::DivergedFunctionError);
+      return finish(NewtonStatus::DivergedFunctionError, function_error);
     }
     if (ls_status == LineSearchStatus::Failed || ls_status == LineSearchStatus::MaxStepsReached) {
       result.trace.push_back(rec);

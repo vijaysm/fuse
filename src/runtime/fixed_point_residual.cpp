@@ -1,4 +1,5 @@
 #include <cstddef>
+#include <cstring>
 #include <span>
 #include <string>
 #include <vector>
@@ -368,7 +369,8 @@ Result<void> Runner::Impl::evaluate_region_residual_direct(
   // --- G(x): evaluate_residual() on every Direct member, in place of
   // advance() -- no save_state()/restore_state() anywhere in this loop ---
   Result<void> eval_err = Result<void>::success();
-  for (const detail::RegionRuntime::NewtonDirectMember& m : R.newton_direct_members) {
+  for (std::size_t mi = 0; mi < R.newton_direct_members.size(); ++mi) {
+    const detail::RegionRuntime::NewtonDirectMember& m = R.newton_direct_members[mi];
     ImplicitComponent* ic = components.at(m.component_slot).implicit();
     if (ic == nullptr) {
       eval_err = Failure{
@@ -419,6 +421,48 @@ Result<void> Runner::Impl::evaluate_region_residual_direct(
         ctx, std::span<const double>(interface_in.data(), interface_in.size()),
         std::span<double>(residual_out.data(), residual_out.size()));
     if (!eval_err.ok()) break;
+
+    // `ImplicitComponent::evaluate_residual()`'s own contract (fuse/model/
+    // iteration.hpp's own `NewtonResidualPath::Direct` doc) guarantees it
+    // "leaves the component bit-identical to how it found it" -- checked
+    // here, not assumed, the SAME byte-comparison posture `run_region()`'s
+    // own E-ITER-ROLLBACK check applies to `restore_state()`
+    // (src/runtime/iteration.cpp): `provides_snapshot[mi]`, captured
+    // above BEFORE this call, is exactly this member's own registered
+    // Provides storage at that point; reading it again NOW, before this
+    // function's own write just below ever touches it, is what the
+    // component's `evaluate_residual()` call itself left there. Anything
+    // but an exact match means the component mutated its own registered
+    // output as a side effect of computing a residual into a caller-
+    // supplied buffer, which no caller of Direct ever asked it to do.
+    {
+      std::size_t off = 0;
+      for (std::size_t k = 0; k < m.provides_blocks.size(); ++k) {
+        const detail::Slot& dst_slot = slots[m.provides_source_arcs[k]];
+        const std::size_t len = R.blocks[m.provides_blocks[k]].length;
+        if (dst_slot.data != nullptr && off + len <= provides_snapshot[mi].size()) {
+          const double* now = slot_host_read(dst_slot, len, block_host_scratch);
+          if (std::memcmp(now, provides_snapshot[mi].data() + off,
+                          len * sizeof(double)) != 0) {
+            eval_err = Failure{
+                "E-NEWTON-DIRECT-MUTATION",
+                "component '" + components.at(m.component_slot).name() +
+                    "' is a NewtonResidualPath::Direct member of iteration "
+                    "region '" + R.name + "', and its evaluate_residual() "
+                    "returned success -- but the Provides storage it "
+                    "registered does not hold the values it held before "
+                    "that call. evaluate_residual()'s own contract requires "
+                    "it to leave the component bit-identical to how it "
+                    "found it, writing only into the residual_out buffer "
+                    "the caller supplied; Direct never checkpoints a "
+                    "member, so a mutation here is never undone"};
+            break;
+          }
+        }
+        off += len;
+      }
+      if (!eval_err.ok()) break;
+    }
 
     std::size_t off = 0;
     for (std::size_t k = 0; k < m.provides_blocks.size(); ++k) {
