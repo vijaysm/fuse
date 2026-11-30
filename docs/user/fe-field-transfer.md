@@ -85,7 +85,9 @@ between the source field's own total integral and the transferred field's
 total integral on the target mesh, both by an exact-for-bilinear
 quadrature:
 
-![FE field transfer: consistent vs conservative vs Galerkin projection](figures/transfer-fe-methods.png)
+![FE field transfer: RMS error against source mesh spacing for consistent interpolation, row-lumped conservative transfer and Galerkin projection](figures/transfer-fe-methods.png)
+
+RMS error at the target vertices against source mesh spacing, from `fuse_driver_transfer_fe_methods` on four refinement levels. Fitted observed orders: 1.93 (consistent), 1.58 (row-lumped conservative), 1.92 (Galerkin projection).
 
 | Method | h=0.125 RMS | h=0.0208 RMS | Conservation error (all levels) |
 |---|---|---|---|
@@ -98,9 +100,8 @@ this problem, and the row-lumped conservative variant the least -- the
 price of lumping the mass matrix rather than solving against the full
 one.
 
-**The conservation panel does not actually separate the three methods on
-this test field, and that is worth understanding rather than skipping
-past.** The test field's own oscillatory term, `sin(2*pi*x)*sin(1.5*pi*y)`,
+**The conservation column does not separate the three methods on this
+test field, and is therefore not plotted.** The test field's own oscillatory term, `sin(2*pi*x)*sin(1.5*pi*y)`,
 completes exactly one period in `x` over `[0, 1]`; the driver's own
 quadrature (area times the mean of the four corner values) is the
 composite trapezoidal rule on a uniform grid, and the trapezoidal rule
