@@ -267,6 +267,7 @@ struct DnOutcome {
   bool ok = false;
   std::string error;
   std::vector<std::vector<double>> per_period_history;  // one residual_history per period
+  std::int64_t checkpoint_verifications = 0;  // cumulative over the whole run
 };
 
 DnOutcome run_dn(fuse::CouplingGraph graph, int periods) {
@@ -308,12 +309,13 @@ DnOutcome run_dn(fuse::CouplingGraph graph, int periods) {
       o.per_period_history.emplace_back();
     }
   }
+  o.checkpoint_verifications = runner.stats().checkpoint_verifications;
   o.ok = true;
   return o;
 }
 
 void run_predictor_compare(std::FILE* out) {
-  std::fprintf(out, "predictor,period,newton_steps\n");
+  std::fprintf(out, "predictor,period,newton_steps,checkpoint_verifications_total\n");
   const struct { const char* name; fuse::IterationPredictor predictor; int order; } cases[] = {
       {"AdvanceOnce", fuse::IterationPredictor::AdvanceOnce, 1},
       {"PreviousWindowValue", fuse::IterationPredictor::PreviousWindowValue, 1},
@@ -326,7 +328,8 @@ void run_predictor_compare(std::FILE* out) {
     const DnOutcome o = run_dn(graph, kPeriods);
     if (!o.ok) { std::fprintf(stderr, "%s: %s\n", c.name, o.error.c_str()); continue; }
     for (std::size_t p = 0; p < o.per_period_history.size(); ++p) {
-      std::fprintf(out, "%s,%zu,%zu\n", c.name, p, o.per_period_history[p].size());
+      std::fprintf(out, "%s,%zu,%zu,%lld\n", c.name, p, o.per_period_history[p].size(),
+                   static_cast<long long>(o.checkpoint_verifications));
     }
   }
 }
