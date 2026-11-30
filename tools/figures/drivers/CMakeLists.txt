@@ -17,3 +17,11 @@ if(FUSE_ENABLE_PHYSICS_KIT)
   add_executable(fuse_driver_transfer_fe_methods transfer_fe_methods.cpp)
   target_link_libraries(fuse_driver_transfer_fe_methods PRIVATE fuse::physics_kit fuse::backend)
 endif()
+
+# Restart at a different rank count (docs/user/restart.md). Needs the HDF5
+# restart writer with MPI-IO; links the build tree's fuse::restart_io, which
+# the installed package does not export.
+if(TARGET fuse::restart_io AND FUSE_ENABLE_MPI)
+  add_executable(runtime_restart_rank_change_driver runtime_restart_rank_change_driver.cpp)
+  target_link_libraries(runtime_restart_rank_change_driver PRIVATE fuse::restart_io MPI::MPI_CXX)
+endif()

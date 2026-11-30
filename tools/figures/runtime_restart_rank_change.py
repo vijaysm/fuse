@@ -2,9 +2,9 @@
 """docs/user/restart.md figure: restoring a restart point at a different rank count.
 
 Data: docs/user/figures/data/runtime-restart-rank-change.csv, produced by
-tools/figures/drivers/runtime_restart_rank_change_driver.cpp (a standalone driver linked
-against the fuse-coupler-restart-io/fuse-coupler-model build-tree libraries, not a change to
-any library source, test or example) run on Perlmutter as:
+tools/figures/drivers/runtime_restart_rank_change_driver.cpp (built in an MPI+HDF5 build with
+-DFUSE_BUILD_FIGURE_DRIVERS=ON; it links the build tree's fuse::restart_io, which the installed
+package does not export) run on Perlmutter as:
 
     srun -n <write_ranks> ./runtime_restart_rank_change_driver write <file> 240
     ./runtime_restart_rank_change_driver read <file> 240 <write_ranks> <csv_out> [append]
