@@ -43,6 +43,14 @@ execute_process(
           # <pkg>_DIR for every package this build's configure found, so the
           # consumer resolves the same ones (test/CMakeLists.txt, optional).
           ${FUSE_CONSUMER_DEP_ARGS}
+          # This build's own C/C++ (and Fortran, where enabled) compiler(s)
+          # (test/CMakeLists.txt, optional -- empty on a caller that
+          # predates this argument): without it, this nested configure
+          # falls back to CMake's own default compiler for the invoking
+          # shell rather than the one this build actually used, which
+          # fails the consumer's cxx_std_20 requirement on a host whose
+          # default c++ predates C++20.
+          ${FUSE_CONSUMER_COMPILER_ARGS}
   RESULT_VARIABLE _fuse_rc)
 if(NOT _fuse_rc EQUAL 0)
   message(FATAL_ERROR "configuring the install consumer failed (${_fuse_rc}) -- "
