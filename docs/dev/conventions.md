@@ -52,6 +52,16 @@ python3 tools/check-ascii.py
 
 `tools/ascii-fix.py` is the mechanical fix for a violation: it replaces each non-ASCII character with the meaning-preserving ASCII spelling recorded in its own docstring (a section sign becomes the word "Section ", an em dash becomes "--", and so on), except for the SI-unit separator in `include/fuse/base/units.hpp`, whose few call sites are listed there explicitly rather than matched by a general rule, because the same character (U+00B7 MIDDLE DOT) means two different things in this tree depending on where it appears. Re-run it whenever a new non-ASCII character lands in a tracked file; it is a no-op on an already-clean file.
 
+## Documentation figures
+
+A figure's `![caption](docs/user/figures/<name>.png)` markdown must be a single physical
+source line, caption included, even when that line is long. `tools/docs-to-wiki.py`'s own
+link detection (`Converter.inline()`/`LINK`) matches one physical line at a time; it also
+carries a `join_wrapped_link()` pass that joins a caption wrapped across several lines back
+into one before matching, as a safety net, but a wrapped caption still loses Sphinx's own
+line-oriented diagnostics (a build warning on a wrapped line points at its first line, not
+necessarily the one with the actual problem) and is harder to `grep` for. Write it on one line.
+
 ## Errors
 
 `FUSE_ASSERT` for invariants (checked in every build), `FUSE_THROW(Type, …)` for recoverable errors,
