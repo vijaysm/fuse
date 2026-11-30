@@ -6,9 +6,11 @@
 //
 // This is a standalone driver under tools/figures/drivers/ that links the built fuse-restart-io
 // library; it is not a change to any library source, test or example. It reuses the same
-// disjoint-range partition convention and deterministic per-id value function as
-// test/parallel/brusselator_restart_mpi_test.cpp, generalised to a driver that reports the
-// measured difference as data rather than a pass/fail assertion.
+// disjoint-range partition convention as test/parallel/brusselator_restart_mpi_test.cpp (the
+// same chunk-and-remainder rule read_and_verify()/disjoint_range() there use), with its own
+// deterministic per-id value function (a sine plus a linear term, chosen to be a visibly
+// non-trivial curve in the companion figure rather than the test's plain linear one) -- a
+// driver that reports the measured difference as data rather than a pass/fail assertion.
 //
 // Usage:
 //   write mode (run under an MPI launcher with W real ranks):
