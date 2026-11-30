@@ -437,6 +437,43 @@ Brusselator's Schur-decomposed solve) sums in an order that depends on the parti
 at a different rank count therefore differs from one that never changed count at the roughly 1e-13
 level. This is round-off, not a restart defect.
 
+## Figures
+
+![A straight-through pfuse run and the same run split by a write-at-period-10 restart, both
+plotted as the monitored quantity per period, and their difference below. The two trajectories
+overlap exactly; the measured difference is 0.0 at every period.](figures/runtime-restart-roundtrip.png)
+
+Data from `tools/figures/drivers/runtime_restart_roundtrip_driver.py`, run against a Perlmutter
+build (Cray `CC`/`cc`/`ftn`, cray-mpich, HDF5 1.14.3 parallel) configured with
+`-DFUSE_ENABLE_MPI=ON -DFUSE_ENABLE_HDF5=ON -DFUSE_ENABLE_PYTHON=ON`: a 20-period pfuse coupling
+between a Dirichlet-style producer and a recursive consumer, run straight through, and separately
+split at period 10 by `Session.write_restart_point()`/`restore_restart_point()` into a fresh
+`Session`. Measured result: `producer.out` and `consumer.state` are bit-identical to the
+reference run (`max_abs_diff_over_all_periods: 0.0`), confirming both the registered-field
+round trip and that the consumer's recursion (on `ctx` and its own prior state only, never on
+the channel's delivered value, per the limitation above) survives the restart exactly.
+
+![Maximum absolute difference between a restart point's written and restored values, for a
+field written collectively at 1-4 real MPI ranks and restored at 1-24 simulated read
+partitions of the same global id range. Every point measures exactly 0.0, well below the
+~1e-13 round-off level that applies only to continued computation after a rank-count
+change.](figures/runtime-restart-rank-change.png)
+
+Data from `tools/figures/drivers/runtime_restart_rank_change_driver.cpp`, a standalone driver
+linked against the build tree's `fuse-coupler-restart-io`/`fuse-coupler-model` libraries (not a
+change to any library source, test or example): `srun -n <write_ranks>
+runtime_restart_rank_change_driver write <file> 240` writes a 240-id field collectively
+(`fuse::restart_io::create_restart_point_collective()`) at `write_ranks` in `{1, 2, 3, 4}`; a
+second, single-process invocation then restores it, independently, through `read_ranks` in
+`{1, 2, 3, 4, 6, 8, 12, 16, 24}` differently sized partitions of the identical global id range
+(the same per-rank-independent `open_restart_point()`/`get_field()` path real reading processes
+would each use on their own). Measured result: `max_abs_diff` is exactly 0.0 for every
+`(write_ranks, read_ranks)` pair -- restoring by global id reproduces the written values bit for
+bit regardless of how many ranks wrote collectively or how many partitions later read the point
+back. This was run alongside the real multi-rank `parallel.brusselator_restart_mpi.2` and
+`parallel.brusselator_restart_mpi.3` ctest rows (`ctest -R BrusselatorRestartMpi`, both passed),
+which cover the identical property with the Brusselator's own field shape.
+
 ## Restart through the C and Fortran ABI
 
 A provider plugin (C or Fortran, through the `fuse_provider_abi_v1` table) implements Form B through
@@ -486,7 +523,7 @@ exactly one pending request, and a request made before `initialize()` has no eff
   itself. It does not affect a component read through an iteration-region channel (whose
   accelerator memory is restored) or one whose recursion never reads its delivered input; neither
   of the C++ restart tests (`dn_heat`, Brusselator) exercises the affected shape, because both are
-  of that kind. `python/examples/restart_roundtrip.py` measures it directly ([below](#figures)).
+  of that kind. `python/examples/restart_roundtrip.py` measures it directly ([above](#figures)).
 
 ## See also
 

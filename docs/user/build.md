@@ -297,7 +297,17 @@ target_link_libraries(my_coupling PRIVATE fuse::runtime fuse::backend)
 ```
 
 Link only the layers you use: `fuse::model` to describe a coupling, `fuse::runtime` to run one,
-`fuse::backend` for meshes and remap, `fuse::abi` for the C interface. The optional physics-kit
+`fuse::backend` for meshes and remap, `fuse::abi` for the C interface.
+
+:::{note}
+`fuse::restart_io` ([](restart.md)) is not currently among the targets `install(EXPORT)`s
+(`src/CMakeLists.txt`'s `FUSE_INSTALL_TARGETS` list): restart-to-disk is reachable from the build
+tree, but `find_package(fuse-coupler CONFIG REQUIRED)` against an installed prefix does not expose
+it. A consumer that needs restart-to-disk currently has to build against FUSE's own build tree
+rather than an install.
+:::
+
+The optional physics-kit
 component ([](physics-kit.md)) is requested by name, `find_package(fuse-coupler CONFIG REQUIRED COMPONENTS physics_kit)`,
 and linked as `fuse::physics_kit`; the request fails at configure time against an install built with
 `FUSE_ENABLE_PHYSICS_KIT=OFF`. Your project must find the same
