@@ -146,6 +146,27 @@ class Converter:
         body = lines[lo:hi]
         return ["```" + opts.get("language", "")] + body + ["```"]
 
+    def join_wrapped_link(self, lines, i):
+        """CommonMark allows a link/image's `[text]` and `(target)` to wrap across source
+        lines, but `inline()` below matches LINK against one physical line at a time -- so a
+        caption whose alt text wraps is never recognised as a link at all, and an image inside
+        it is silently never copied to images/ (measured: 0 images copied from a page whose
+        figure caption wrapped, until this joined it back into one line first). If `lines[i]`
+        opens a `[`/`![` construct with no complete link closed on that same line, join
+        enough of the following lines (space-separated) to complete it, capped at 20 lines as
+        a safety bound against a genuinely unmatched `[` elsewhere in the page. Returns
+        (possibly-joined line, index of the first line NOT consumed).
+        """
+        line = lines[i]
+        if not re.match(r"^\s*!?\[", line) or LINK.search(line):
+            return line, i + 1
+        j = i + 1
+        merged = line
+        while j < len(lines) and not LINK.search(merged) and (j - i) < 20:
+            merged = merged.rstrip() + " " + lines[j].strip()
+            j += 1
+        return merged, j
+
     def convert(self, src, lines):
         out = []
         i = 0
@@ -198,8 +219,8 @@ class Converter:
                 else:
                     out.extend(self.convert(src, body))
                 continue
+            line, i = self.join_wrapped_link(lines, i)
             out.append(self.inline(src, line))
-            i += 1
         return out
 
 
