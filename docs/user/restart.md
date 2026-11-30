@@ -438,9 +438,7 @@ level. This is round-off, not a restart defect.
 
 ## Figures
 
-![A straight-through pfuse run and the same run split by a write-at-period-10 restart, both
-plotted as the monitored quantity per period, and their difference below. The two trajectories
-overlap exactly; the measured difference is 0.0 at every period.](figures/runtime-restart-roundtrip.png)
+![A straight-through pfuse run and the same run split by a write-at-period-10 restart, both plotted as the monitored quantity per period, and their difference below. The two trajectories overlap exactly; the measured difference is 0.0 at every period.](figures/runtime-restart-roundtrip.png)
 
 Data from `tools/figures/drivers/runtime_restart_roundtrip_driver.py`, run against a Perlmutter
 build (Cray `CC`/`cc`/`ftn`, cray-mpich, HDF5 1.14.3 parallel) configured with
@@ -452,11 +450,7 @@ reference run (`max_abs_diff_over_all_periods: 0.0`), confirming both the regist
 round trip and that the consumer's recursion (on `ctx` and its own prior state only, never on
 the channel's delivered value, per the limitation above) survives the restart exactly.
 
-![Maximum absolute difference between a restart point's written and restored values, for a
-field written collectively at 1-4 real MPI ranks and restored at 1-24 simulated read
-partitions of the same global id range. Every point measures exactly 0.0, well below the
-~1e-13 round-off level that applies only to continued computation after a rank-count
-change.](figures/runtime-restart-rank-change.png)
+![Maximum absolute difference between a restart point's written and restored values, for a field written collectively at 1-4 real MPI ranks and restored at 1-24 simulated read partitions of the same global id range. Every point measures exactly 0.0, well below the ~1e-13 round-off level that applies only to continued computation after a rank-count change.](figures/runtime-restart-rank-change.png)
 
 Data from `tools/figures/drivers/runtime_restart_rank_change_driver.cpp`, a standalone driver
 linked against the build tree's `fuse-coupler-restart-io`/`fuse-coupler-model` libraries (not a
