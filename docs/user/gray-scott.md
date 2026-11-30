@@ -78,8 +78,8 @@ term's cross derivatives that the partitioned components never use. Its Jacobian
 so it cannot straddle a window. V may take a finer, possibly non-dividing step. Each species receives
 the other's mean over its own substep, as `fuse::WindowCoupler` computes it, iterated to convergence
 within the window. Every configuration here keeps both intervals within the window and has only one
-possible straddling member, so neither `E-RT-WINDOW-LONGSTEP` nor `E-RT-WINDOW-STRADDLE` fires. See
-[](coupling-windows.md) for what those mean.
+possible straddling member, so neither case this file discusses is exercised. See
+[](coupling-windows.md) for the straddle envelope `WindowCoupler` and the Runner now each support.
 
 ## How the graph is authored
 
