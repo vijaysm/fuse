@@ -124,6 +124,12 @@ endif()
 # recorded that trap and it applies here unchanged.
 add_subdirectory(examples)
 
+# Figure-data drivers for docs/user (tools/figures/drivers/CMakeLists.txt):
+# small standalone programs, not tests or examples, that link the built
+# library to produce real data for documentation figures. AFTER examples/
+# so its dn_heat headers already exist on disk.
+add_subdirectory(tools/figures/drivers)
+
 # pfuse (docs/dev/python-surface.md). FUSE_ENABLE_PYTHON is declared OFF by default in
 # cmake/FuseDependencies.cmake; AFTER test/ and examples/ for the same ctest-registration
 # reason as the comment above.
