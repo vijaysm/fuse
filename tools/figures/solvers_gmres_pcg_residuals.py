@@ -13,11 +13,15 @@ FUSE_ENABLE_PHYSICS_KIT=ON), at commit dde28707 (branch docs-solvers):
   srun -n 4 ./solvers_gmres_pcg_driver 240 gmres_pcg_4rank.csv
 
 (tools/figures/drivers/gmres_pcg_residuals.cpp, linked against the
-installed FUSE via find_package(fuse-coupler)). The three rank counts'
-own residual histories are bit-for-bit identical at every iteration (the
-distributed ghost-exchange gives the same reduction regardless of how the
-240 rows are partitioned), so this figure plots the 4-rank run and states
-that fact rather than drawing three indistinguishable sets of lines.
+installed FUSE via find_package(fuse-coupler)). gmres()'s own residual
+history is bit-for-bit identical at 1, 2 and 4 ranks (the Arnoldi
+recurrence reduces the same dot products in the same fixed order
+regardless of partition); pcg()'s own history is NOT identical across
+partitions (the Hestenes-Stiefel recurrence's cross-rank reduction sums
+each rank's own partial dot product in a different order as the row
+count per rank changes, so its rounding differs by partition), though it
+still converges in a comparable number of iterations at every rank count
+tried here. This figure plots the 4-rank run for both solvers.
 """
 import sys
 
