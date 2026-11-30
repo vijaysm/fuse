@@ -1,9 +1,8 @@
 # Figure-data drivers for docs/user, built with -DFUSE_BUILD_FIGURE_DRIVERS=ON.
 # Tools, not tests or examples: each is run by hand, and the matching script
 # under tools/figures/ turns the CSV it writes into the figure under
-# docs/user/figures/. No library source, test or example file is linked
-# into it beyond the public headers fuse::runtime/fuse::backend already
-# export, plus examples/dn_heat/dn_component.hpp (header-only, unmodified).
+# docs/user/figures/. They use only the libraries' public headers (the
+# coupling driver also includes examples/dn_heat/dn_component.hpp).
 
 add_executable(fuse_figure_driver_coupling coupling_data.cpp)
 target_link_libraries(fuse_figure_driver_coupling PRIVATE fuse::runtime fuse::backend)
@@ -24,4 +23,17 @@ endif()
 if(TARGET fuse::restart_io AND FUSE_ENABLE_MPI)
   add_executable(runtime_restart_rank_change_driver runtime_restart_rank_change_driver.cpp)
   target_link_libraries(runtime_restart_rank_change_driver PRIVATE fuse::restart_io MPI::MPI_CXX)
+endif()
+
+# Solver and physics-kit figures (docs/user/linear-algebra.md, integrators.md,
+# physics-kit.md).
+if(FUSE_ENABLE_PHYSICS_KIT)
+  add_executable(solvers_gmres_pcg_driver gmres_pcg_residuals.cpp)
+  add_executable(solvers_newton_krylov_driver newton_krylov_residuals.cpp)
+  add_executable(solvers_temporal_order_driver temporal_order.cpp)
+  add_executable(solvers_gray_scott_splitting_driver gray_scott_splitting.cpp)
+  foreach(t solvers_gmres_pcg_driver solvers_newton_krylov_driver
+            solvers_temporal_order_driver solvers_gray_scott_splitting_driver)
+    target_link_libraries(${t} PRIVATE fuse::physics_kit)
+  endforeach()
 endif()
