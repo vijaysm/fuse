@@ -170,11 +170,13 @@ The automated test suite verifies the model independently of this program:
 
 - The fluid domain is fixed (small displacement); large wall deflections are outside the model.
 - The example is single-rank. No MPI or MOAB is involved.
-- With `FUSE_ENABLE_CUSPARSE` the fluid solve uses `cusolverRf`, and the two `example.fsi_channel`
-  ctest rows are registered as disabled: the coupling is marginally stable at the step nearest the
-  beam's first natural period, and the tiny difference in that solver is enough to tip it. One
-  480-period case in `fsi_energy_diag_test.cpp` is skipped under the flag for the same reason (the
-  solve is not bitwise reproducible run to run).
+- With `FUSE_ENABLE_CUSPARSE` the fluid solve uses `cusolverRf` for the numeric refactorisation; the
+  two triangular solves themselves run on the host, against the refactored factors, so two runs of
+  the same case are bitwise identical (GitHub issue #13). The two `example.fsi_channel` ctest rows
+  are still registered as disabled: the coupling is marginally stable at the step nearest the beam's
+  first natural period, and even a correct, reproducible but DIFFERENT solver (a different pivot
+  order from Eigen's) is enough to tip it. The 480-period case in `fsi_energy_diag_test.cpp` now runs
+  under the flag and asserts bitwise agreement between two independent runs of the same case.
 
 ## What to try next
 
