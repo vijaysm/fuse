@@ -448,7 +448,7 @@ split at period 10 by `Session.write_restart_point()`/`restore_restart_point()` 
 `Session`. Measured result: `producer.out` and `consumer.state` are bit-identical to the
 reference run (`max_abs_diff_over_all_periods: 0.0`), confirming both the registered-field
 round trip and that the consumer's recursion (on `ctx` and its own prior state only, never on
-the channel's delivered value, per the limitation above) survives the restart exactly.
+the channel's delivered value, per the limitation below) survives the restart exactly.
 
 ![Maximum absolute difference between a restart point's written and restored values, for a field written collectively at 1-4 real MPI ranks and restored at 1-24 simulated read partitions of the same global id range. Every point measures exactly 0.0, well below the ~1e-13 round-off level that applies only to continued computation after a rank-count change.](figures/runtime-restart-rank-change.png)
 
@@ -464,7 +464,7 @@ would each use on their own). Measured result: `max_abs_diff` is exactly 0.0 for
 `(write_ranks, read_ranks)` pair -- restoring by global id reproduces the written values bit for
 bit regardless of how many ranks wrote collectively or how many partitions later read the point
 back. This was run alongside the real multi-rank `parallel.brusselator_restart_mpi.2` and
-`parallel.brusselator_restart_mpi.3` ctest rows (`ctest -R BrusselatorRestartMpi`, both passed),
+`parallel.brusselator_restart_mpi.3` ctest rows (`ctest -R brusselator_restart_mpi`, both passed),
 which cover the identical property with the Brusselator's own field shape.
 
 ## Restart through the C and Fortran ABI
