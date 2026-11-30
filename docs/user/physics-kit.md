@@ -337,6 +337,20 @@ mass operator. `physics.diffusion_reaction_transient` measures second order for 
 ROS22, and `physics.diffusion_reaction_steady_order` measures the spatial order of a nonlinear steady
 solve for bilinear and biquadratic quadrilaterals and trilinear hexahedra.
 
+`crank_nicolson_step()` (the same function the Gray-Scott species system below uses internally, one
+trapezoidal step per call, not through an `Integrator`) can also be driven directly on a plain,
+single-variable `DiffusionReactionSystem`. The figure below does that on a 4x4 mesh of the smooth
+manufactured problem `u = exp(-t)(1 + sin(pi x) sin(pi y))`
+(`diffusion_reaction_transient_test.cpp`'s own `smooth_problem()`), measured by self-convergence on
+that one mesh -- the difference between the `n`-step and `2n`-step states to the same final time,
+which isolates the temporal error from the mesh's own, step-independent spatial error -- and it
+shows the expected order 2:
+
+![Crank-Nicolson temporal order, physics-kit](figures/solvers-temporal-order.png)
+
+*crank_nicolson_step() on smooth_problem(), 4x4 Q1 mesh, self-convergence difference vs. step size;
+the same figure, alongside DIRK and Rosenbrock on a plain scalar ODE, is in [](integrators.md).*
+
 ## Transferring a field between non-matching meshes
 
 Two independently-built `Mesh`/`DofMap`/`Basis` triples -- a structural mesh and a fluid mesh, say,
@@ -512,6 +526,18 @@ temporal-order baseline (`physics.gray_scott_operator_split`). `coupling/gray_sc
 exposes the same two species through `include/fuse/abi/provider.h`'s plain-C provider ABI; mount either
 table into a real `fuse::Component` with `coupling/provider_component.hpp`'s `ProviderComponent`, which
 drives ANY `fuse_provider_abi_v1` table, not only these two.
+
+**Re-measured splitting order.** The figure below re-runs `physics.gray_scott_operator_split`'s own
+problem (the homogeneous-field reduction to the 0-D kinetics `u' = -u v^2`, `v' = u v^2`, against an
+RK4 reference) outside the test suite, over the same four macro steps. The measured rates -- Lie
+0.998-0.999, Strang 1.999-2.000 over the three step halvings -- agree with the same bounds measured
+previously.
+
+![Gray-Scott Lie vs. Strang splitting order](figures/solvers-gray-scott-splitting.png)
+
+*advance_operator_split() on the homogeneous-field reduction, u0=1, v0=0.2, against an RK4
+reference at step 1e-5: Lie order 1, Strang order 2, both within the thresholds
+physics.gray_scott_operator_split itself checks (0.85 and 1.8 respectively).*
 
 See docs/dev/physics-kit.md's own "Coupling (S8.2)" section for the full design and what remains open
 (a spatially resolved boundary trace, a real-MPI row, the Gray-Scott spatial MMS baseline).
