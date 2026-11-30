@@ -20,7 +20,6 @@
 /// (physics-kit/test/spatial_domain_test.cpp) actually triggering it --
 /// a refusal counts as verified only when a test makes it fire.
 
-#include <stdexcept>
 
 namespace fuse::physics::spatial {
 

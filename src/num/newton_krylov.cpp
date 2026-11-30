@@ -12,6 +12,8 @@
 
 namespace fuse::num {
 
+using fuse::linalg::BasicIdentityPreconditioner;
+using fuse::linalg::BasicMatrixFreeOperator;
 using fuse::linalg::GmresOptions;
 using fuse::linalg::IdentityPreconditioner;
 using fuse::linalg::MatrixFreeOperator;
@@ -21,19 +23,25 @@ using fuse::linalg::SolverReport;
 // 1. MFFD Jacobian action.
 // ===========================================================================
 
-MffdJacobianAction::MffdJacobianAction(ResidualFn f, MffdOptions opt)
+template <class T>
+BasicMffdJacobianAction<T>::BasicMffdJacobianAction(BasicResidualFn<T> f, MffdOptions opt)
     : f_(std::move(f)), opt_(opt) {}
 
-void MffdJacobianAction::set_point(const DistVector& x, const DistVector& fx) {
+template <class T>
+void BasicMffdJacobianAction<T>::set_point(const BasicDistVector<T>& x, const BasicDistVector<T>& fx) {
   x_ = x;
   fx_ = fx;
 }
 
-Result<void> MffdJacobianAction::apply(DistVector& v, DistVector& jv) {
+template <class T>
+Result<void> BasicMffdJacobianAction<T>::apply(BasicDistVector<T>& v, BasicDistVector<T>& jv) {
   if (!x_.has_value() || !fx_.has_value()) {
     return Failure{"E-NEWTON-MFFD-NO-POINT",
                   "MffdJacobianAction::apply: set_point() must be called before apply()"};
   }
+  // x_norm/v_norm are double for every T (BasicDistVector<T>::norm2(),
+  // dist_vector.hpp); h is double throughout and cast to T only where it
+  // multiplies a T vector (this file's own top comment).
   const double x_norm = x_->norm2();
   const double v_norm_raw = v.norm2();
   const double v_norm = std::max(v_norm_raw, opt_.min_direction_norm);
@@ -41,20 +49,43 @@ Result<void> MffdJacobianAction::apply(DistVector& v, DistVector& jv) {
 
   trace_.push_back(MffdRecord{h, x_norm, v_norm_raw});
 
-  // xhv <- x + h v
-  DistVector xhv(*x_);
-  xhv.axpy(h, v);
+  // xhv <- x + h v. When v is EXACTLY the zero vector (v_norm_raw == 0.0 --
+  // gmres's own bootstrapping call at the zero initial guess, the "reached
+  // routinely" case this file's own MffdOptions::min_direction_norm
+  // comment describes), h is computed from the FLOOR alone and can be
+  // enormous (opt_.min_direction_norm's own smallest-normal-double scale
+  // divides a double numerator that stays finite only because double's
+  // own exponent range is wide; T = float's much narrower range (max
+  // ~3.4e38) routinely cannot represent it at all). `static_cast<T>(h)`
+  // of a value that overflows T's range is undefined behaviour and, where
+  // it yields an infinity, turns the following axpy's own `a * x.storage_[i]`
+  // into `inf * 0.0 = NaN` for every entry -- NOT the `x + h*0 == x`
+  // identity this class's own apply() depends on. The axpy is SKIPPED
+  // entirely in exactly this case instead: `v` being exactly zero already
+  // means `h * v` is the zero vector ALGEBRAICALLY, for any h, so `xhv`
+  // (already a copy of `x`) needs no further mutation, and `h` itself is
+  // still computed and recorded in `double` exactly as before (positive,
+  // finite, matching `Mffd.ZeroDirectionIsSafeAndReturnsExactlyZero`'s own
+  // trace() checks) -- only the POTENTIALLY T-overflowing cast of it is
+  // avoided, never the value itself.
+  BasicDistVector<T> xhv(*x_);
+  if (v_norm_raw != 0.0) {
+    xhv.axpy(static_cast<T>(h), v);
+  }
 
-  DistVector fxhv(*fx_);
+  BasicDistVector<T> fxhv(*fx_);
   if (Result<void> r = f_(xhv, fxhv); !r.ok()) return r.error();
   ++evaluations_;
 
   // jv <- (F(x + h v) - F(x)) / h
   jv.copy_from(fxhv);
-  jv.axpy(-1.0, *fx_);
-  jv.scale(1.0 / h);
+  jv.axpy(static_cast<T>(-1.0), *fx_);
+  jv.scale(static_cast<T>(1.0 / h));
   return Result<void>::success();
 }
+
+template class BasicMffdJacobianAction<double>;
+template class BasicMffdJacobianAction<float>;
 
 // ===========================================================================
 // 3. Eisenstat-Walker forcing.
@@ -144,8 +175,9 @@ bool is_converged(NewtonStatus s) noexcept {
 // 6. Lagged, block-Jacobi preconditioner.
 // ===========================================================================
 
-Result<BlockJacobiPreconditioner> BlockJacobiPreconditioner::from_blocks(
-    std::vector<PreconditionerBlock> blocks, std::size_t n) {
+template <class T>
+Result<BasicBlockJacobiPreconditioner<T>> BasicBlockJacobiPreconditioner<T>::from_blocks(
+    std::vector<BasicPreconditionerBlock<T>> blocks, std::size_t n) {
   std::vector<std::pair<std::size_t, std::size_t>> spans;
   spans.reserve(blocks.size());
   for (const auto& b : blocks) spans.emplace_back(b.offset, b.offset + b.length);
@@ -168,10 +200,11 @@ Result<BlockJacobiPreconditioner> BlockJacobiPreconditioner::from_blocks(
                              "n={}",
                              cursor, n)};
   }
-  return BlockJacobiPreconditioner(std::move(blocks), n);
+  return BasicBlockJacobiPreconditioner<T>(std::move(blocks), n);
 }
 
-Result<void> BlockJacobiPreconditioner::apply(DistVector& x, DistVector& y) const {
+template <class T>
+Result<void> BasicBlockJacobiPreconditioner<T>::apply(BasicDistVector<T>& x, BasicDistVector<T>& y) const {
   if (x.owned_size() != n_ || y.owned_size() != n_) {
     return Failure{"E-NEWTON-PRECOND-SHAPE",
                   fmt::format("BlockJacobiPreconditioner::apply: x/y owned sizes {}/{} disagree "
@@ -179,12 +212,15 @@ Result<void> BlockJacobiPreconditioner::apply(DistVector& x, DistVector& y) cons
                              x.owned_size(), y.owned_size(), n_)};
   }
   for (const auto& b : blocks_) {
-    std::span<const double> r(x.data() + b.offset, b.length);
-    std::span<double> z(y.data() + b.offset, b.length);
+    std::span<const T> r(x.data() + b.offset, b.length);
+    std::span<T> z(y.data() + b.offset, b.length);
     if (Result<void> s = b.apply(r, z); !s.ok()) return s.error();
   }
   return Result<void>::success();
 }
+
+template class BasicBlockJacobiPreconditioner<double>;
+template class BasicBlockJacobiPreconditioner<float>;
 
 // ===========================================================================
 // The driver.
@@ -193,21 +229,23 @@ Result<void> BlockJacobiPreconditioner::apply(DistVector& x, DistVector& y) cons
 namespace {
 
 /// `0.5 * ||v||_2^2`, the Newton merit function at whatever vector `v`
-/// already is.
-double half_norm_sq(const DistVector& v) {
+/// already is. Always double: BasicDistVector<T>::norm2() already is.
+template <class T>
+double half_norm_sq(const BasicDistVector<T>& v) {
   const double n = v.norm2();
   return 0.5 * n * n;
 }
 
 }  // namespace
 
-Result<NewtonResult> solve(const ResidualFn& f, DistVector& x,
-                           const PreconditionerApplyFn& precond_apply,
-                           const RefreshPreconditionerFn& refresh_precond,
+template <class T>
+Result<NewtonResult> solve(const NonDeduced<BasicResidualFn<T>>& f, BasicDistVector<T>& x,
+                           const NonDeduced<BasicPreconditionerApplyFn<T>>& precond_apply,
+                           const NonDeduced<BasicRefreshPreconditionerFn<T>>& refresh_precond,
                            const NewtonKrylovOptions& opt) {
   NewtonResult result;
 
-  DistVector fx(x);
+  BasicDistVector<T> fx(x);
   fx.set_zero();
   if (Result<void> r = f(x, fx); !r.ok()) {
     result.status = NewtonStatus::DivergedFunctionError;
@@ -228,7 +266,7 @@ Result<NewtonResult> solve(const ResidualFn& f, DistVector& x,
 
   if (norm_f0 <= opt.atol) return finish(NewtonStatus::ConvergedAbsolute);
 
-  MffdJacobianAction mffd(f, opt.mffd);
+  BasicMffdJacobianAction<T> mffd(f, opt.mffd);
   double eta_prev = opt.forcing.eta_initial;
   double linear_residual_prev = -1.0;
   double norm_f_prev = norm_f0;
@@ -255,23 +293,29 @@ Result<NewtonResult> solve(const ResidualFn& f, DistVector& x,
     //    preconditioned.
     mffd.set_point(x, fx);
     mffd.clear_trace();
-    MatrixFreeOperator jac_op(
-        [&mffd](DistVector& v, DistVector& jv) { return mffd.apply(v, jv); });
+    BasicMatrixFreeOperator<T> jac_op(
+        [&mffd](BasicDistVector<T>& v, BasicDistVector<T>& jv) { return mffd.apply(v, jv); });
 
-    DistVector neg_fx(fx);
-    neg_fx.scale(-1.0);
-    DistVector d(x);
+    BasicDistVector<T> neg_fx(fx);
+    neg_fx.scale(static_cast<T>(-1.0));
+    BasicDistVector<T> d(x);
     d.set_zero();
 
     GmresOptions gmres_opt = opt.gmres;
     gmres_opt.rel_tol = eta;
+    // The Jacobian action is differenced, so a forcing term can ask for
+    // more than the linear solve can deliver. gmres then returns the best
+    // verified iterate, and this loop judges the step by the nonlinear
+    // residual (newton_krylov.hpp, "ATTAINABLE ACCURACY OF THE LINEAR
+    // SOLVE").
+    gmres_opt.return_at_attainable_accuracy = true;
 
     Result<SolverReport> gmres_result{Failure{"", ""}};
     if (precond_apply) {
-      MatrixFreeOperator precond_op(precond_apply);
+      BasicMatrixFreeOperator<T> precond_op(precond_apply);
       gmres_result = fuse::linalg::gmres(jac_op, precond_op, d, neg_fx, gmres_opt);
     } else {
-      gmres_result = fuse::linalg::gmres(jac_op, IdentityPreconditioner{}, d, neg_fx, gmres_opt);
+      gmres_result = fuse::linalg::gmres(jac_op, BasicIdentityPreconditioner<T>{}, d, neg_fx, gmres_opt);
     }
     function_evaluations += mffd.evaluations();
     rec.mffd_steps = mffd.trace();
@@ -293,6 +337,18 @@ Result<NewtonResult> solve(const ResidualFn& f, DistVector& x,
     const SolverReport& report = gmres_result.value();
     rec.gmres_iterations = report.iterations;
     rec.gmres_residual_norm = report.residual_norm;
+    rec.linear_solve_at_attainable_accuracy = report.at_attainable_accuracy;
+
+    // A linear solve that stopped at its attainable accuracy is an inexact
+    // Newton step only if it reduced the linear residual at all, that is,
+    // if its effective forcing term ||F + J d|| / ||F|| is below 1 (Dembo,
+    // Eisenstat and Steihaug 1982). Otherwise d carries no information
+    // (it is the zero initial guess when the first cycle already failed,
+    // whose residual is ||F|| itself), and x is left where it is.
+    if (report.at_attainable_accuracy && !(report.residual_norm < norm_f)) {
+      result.trace.push_back(rec);
+      return finish(NewtonStatus::DivergedLinearSolve);
+    }
 
     if (function_evaluations > opt.max_function_evaluations) {
       result.trace.push_back(rec);
@@ -301,11 +357,11 @@ Result<NewtonResult> solve(const ResidualFn& f, DistVector& x,
 
     // -- Line search along d.
     const double f0_merit = half_norm_sq(fx);
-    DistVector x_trial(x);
-    DistVector fx_trial(fx);
-    auto eval_at = [&](double lambda, DistVector& xt, DistVector& ft) -> Result<void> {
+    BasicDistVector<T> x_trial(x);
+    BasicDistVector<T> fx_trial(fx);
+    auto eval_at = [&](double lambda, BasicDistVector<T>& xt, BasicDistVector<T>& ft) -> Result<void> {
       xt.copy_from(x);
-      xt.axpy(lambda, d);
+      xt.axpy(static_cast<T>(lambda), d);
       if (Result<void> r = f(xt, ft); !r.ok()) return r.error();
       ++function_evaluations;
       return Result<void>::success();
@@ -323,7 +379,7 @@ Result<NewtonResult> solve(const ResidualFn& f, DistVector& x,
       if (Result<void> r = eval_at(lambda, x_trial, fx_trial); !r.ok()) function_errored = true;
     } else if (opt.line_search.kind == LineSearchKind::BT) {
       MeritFn merit = [&](double lmb) -> Result<double> {
-        DistVector xt(x), ft(fx);
+        BasicDistVector<T> xt(x), ft(fx);
         if (Result<void> r = eval_at(lmb, xt, ft); !r.ok()) return r.error();
         // Keep the most recent trial around: backtracking_line_search()
         // returns immediately after accepting one, so whatever this left
@@ -350,10 +406,10 @@ Result<NewtonResult> solve(const ResidualFn& f, DistVector& x,
         }
       }
     } else {  // CP
-      DistVector d_copy(d);
+      BasicDistVector<T> d_copy(d);
       const double g0 = fx.dot(d_copy);
       DirectionalFn directional = [&](double lmb) -> Result<double> {
-        DistVector xt(x), ft(fx);
+        BasicDistVector<T> xt(x), ft(fx);
         if (Result<void> r = eval_at(lmb, xt, ft); !r.ok()) return r.error();
         x_trial.copy_from(xt);
         fx_trial.copy_from(ft);
@@ -388,8 +444,8 @@ Result<NewtonResult> solve(const ResidualFn& f, DistVector& x,
     }
 
     const double x_norm_prev = x.norm2();
-    DistVector step(d);
-    step.scale(lambda);
+    BasicDistVector<T> step(d);
+    step.scale(static_cast<T>(lambda));
     const double dx_norm = step.norm2();
     const double norm_f_this_step = norm_f;  // the pre-step ||F_k||, for norm_f_prev below
 
@@ -407,6 +463,14 @@ Result<NewtonResult> solve(const ResidualFn& f, DistVector& x,
     norm_f = norm_f_new;
     if (norm_f_new <= opt.atol) return finish(NewtonStatus::ConvergedAbsolute);
     if (norm_f_new <= opt.rtol * norm_f0) return finish(NewtonStatus::ConvergedRelative);
+    // The step came from a linear solve that could not meet its forcing
+    // term, and it did not reduce ||F||: asking again cannot do better (a
+    // later forcing term is met no more closely than this one was), and a
+    // short step here is not evidence of convergence, so this is tested
+    // before the step-length test.
+    if (report.at_attainable_accuracy && !(norm_f_new < norm_f_this_step)) {
+      return finish(NewtonStatus::DivergedLinearSolve);
+    }
     if (dx_norm <= opt.stol * x_norm_prev) return finish(NewtonStatus::ConvergedStep);
     if (norm_f_new > opt.divergence_tolerance * norm_f0) {
       return finish(NewtonStatus::DivergedResidualGrowth);
@@ -420,6 +484,15 @@ Result<NewtonResult> solve(const ResidualFn& f, DistVector& x,
   return finish(NewtonStatus::DivergedMaxIterations);
 }
 
+template Result<NewtonResult> solve<double>(const ResidualFn&, DistVector&,
+                                            const PreconditionerApplyFn&,
+                                            const RefreshPreconditionerFn&,
+                                            const NewtonKrylovOptions&);
+template Result<NewtonResult> solve<float>(const BasicResidualFn<float>&, BasicDistVector<float>&,
+                                           const BasicPreconditionerApplyFn<float>&,
+                                           const BasicRefreshPreconditionerFn<float>&,
+                                           const NewtonKrylovOptions&);
+
 // ===========================================================================
 // The Newton substrate registry.
 // ===========================================================================
@@ -431,10 +504,10 @@ namespace {
 /// this function (`register_newton_substrate()` or `newton_substrate()`
 /// below, both of which call this first), never a static initialiser in
 /// this translation unit that depends on link order. The lambda it seeds
-/// the map with is a trivial adapter onto `fuse::num::solve()` itself,
-/// already defined above in this same file -- Native therefore never
-/// needs an explicit `register_newton_substrate(NewtonSubstrate::Native,
-/// ...)` call from anywhere.
+/// the map with is a trivial adapter onto `fuse::num::solve<double>()`
+/// itself, already defined above in this same file -- Native therefore
+/// never needs an explicit `register_newton_substrate(NewtonSubstrate::
+/// Native, ...)` call from anywhere.
 std::unordered_map<NewtonSubstrate, NewtonSolveFn>& newton_substrate_registry() {
   static std::unordered_map<NewtonSubstrate, NewtonSolveFn> registry = [] {
     std::unordered_map<NewtonSubstrate, NewtonSolveFn> m;
@@ -447,7 +520,7 @@ std::unordered_map<NewtonSubstrate, NewtonSolveFn>& newton_substrate_registry() 
           // (newton_krylov.hpp) for why the Native substrate has no use
           // for it -- its own reduction already goes through `x`'s own
           // `Reducer`.
-          return solve(f, x, precond_apply, refresh_precond, opt);
+          return solve<double>(f, x, precond_apply, refresh_precond, opt);
         };
     return m;
   }();

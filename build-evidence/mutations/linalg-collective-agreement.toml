@@ -1,0 +1,58 @@
+[[mutation]]
+id = "linalg-collective-agreement-no-refusal-short-circuit-disabled"
+area = "linalg"
+describes = "agree_outcome's early return when no rank refused (refusing_ranks == 0) is disabled, which would run the broadcast phase even on a clean agreement and, since no rank's own payload is populated as the origin (origin_rank computed from a max_candidate of 0 degenerates to rank size(), out of range), corrupts the origin slice lookup. SingleRankSuccessAgreesToSuccess exercises the no-refusal path directly."
+file = "src/linalg/collective_agreement.cpp"
+old = "  if (refusing_ranks == 0) return Result<void>::success();"
+new = "  if (false && refusing_ranks == 0) return Result<void>::success();"
+target = "fuse_linalg_collective_agreement_test"
+test = "linalg.collective_agreement"
+
+
+[[mutation]]
+id = "linalg-collective-agreement-message-drops-refusing-rank-count"
+area = "linalg"
+describes = "format_agreed_refusal's message is built without the refusing-rank count, which would silently drop provenance a caller reading the message (rather than the structured Failure fields) depends on. MessageCarriesRankCountOriginCodeAndOriginTextVerbatim pins the message text exactly."
+file = "src/linalg/collective_agreement.cpp"
+old = '''  return std::string(phase) + ": rank " + std::to_string(origin_rank) + " of " +
+         std::to_string(communicator_size) + " refused (" + std::to_string(refusing_ranks) +
+         " refusing rank(s); the lowest-numbered is reported) with " + std::string(origin_code) + ": " +
+         std::string(origin_message);'''
+new = '''  return std::string(phase) + ": rank " + std::to_string(origin_rank) + " of " +
+         std::to_string(communicator_size) + " refused with " + std::string(origin_code) + ": " +
+         std::string(origin_message);'''
+target = "fuse_linalg_collective_agreement_test"
+test = "linalg.collective_agreement"
+
+[[mutation]]
+id = "linalg-collective-agreement-reports-the-highest-numbered-refusing-rank"
+area = "linalg"
+describes = "The candidate reduced with max() grows with the rank, so the highest-numbered refusing rank is reported and the payload is read from the wrong slice."
+file = "src/linalg/collective_agreement.cpp"
+old = '''reducer->max(refused * static_cast<double>(size - rank))'''
+new = '''reducer->max(refused * static_cast<double>(rank + 1))'''
+target = "fuse_linalg_collective_agreement_test"
+test = "linalg.collective_agreement"
+# ARefusalOnOneRankReachesEveryRankWithItsOrigin and TheLowestNumberedRefusingRankIsReportedWithTheCount fail.
+
+[[mutation]]
+id = "linalg-collective-agreement-every-refusing-rank-sends-a-payload"
+area = "linalg"
+describes = "Every refusing rank contributes its payload, so the common width is that of the longest one and the origin's message arrives padded with NUL bytes."
+file = "src/linalg/collective_agreement.cpp"
+old = '''  if (rank == origin_rank) {'''
+new = '''  if (!local.ok()) {'''
+target = "fuse_linalg_collective_agreement_test"
+test = "linalg.collective_agreement"
+# TheLowestNumberedRefusingRankIsReportedWithTheCount fails on the message.
+
+[[mutation]]
+id = "linalg-collective-agreement-refusing-rank-count-not-summed"
+area = "linalg"
+describes = "The number of refusing ranks is reduced with max() and is reported as 1 however many ranks refused."
+file = "src/linalg/collective_agreement.cpp"
+old = '''const int refusing_ranks = static_cast<int>(reducer->sum(refused));'''
+new = '''const int refusing_ranks = static_cast<int>(reducer->max(refused));'''
+target = "fuse_linalg_collective_agreement_test"
+test = "linalg.collective_agreement"
+# TheLowestNumberedRefusingRankIsReportedWithTheCount fails on the count.

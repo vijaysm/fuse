@@ -19,6 +19,8 @@
 
 #include <gtest/gtest.h>
 
+#include "fuse/base/error.hpp"
+
 #include "fuse_physics/fe/basis.hpp"
 #include "fuse_physics/spatial/mesh.hpp"
 
@@ -132,7 +134,7 @@ TEST(FEBaseTest, MismatchedBasisCellRefuses) {
   EXPECT_THROW(FEBase(mesh, GeometryVariant::Hex8,
                        registry.create({CellFamily::Tetrahedron, FieldBasisFamily::LagrangeNodal, 1, BasisContinuity::cG}),
                        2),
-               std::invalid_argument);
+               fuse::InvalidArgument);
 }
 
 // physics.fe_test.PhiSumsToOneAndGradientsSumToZeroOnPrismAndPyramid --

@@ -21,6 +21,7 @@ import sys
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 TEST = ROOT / "test"
+PHYSICS_TEST = ROOT / "physics-kit" / "test"
 THROW_PATTERN = re.compile(
     r"EXPECT_THROW|ASSERT_THROW|EXPECT_ANY_THROW|ASSERT_ANY_THROW"
     r"|catch \(const fuse::(Refusal|InvalidArgument)")
@@ -54,9 +55,19 @@ def main() -> int:
     for path in sorted(TEST.rglob("*_test.cpp")):
         rel = path.relative_to(TEST).as_posix()
         if rel in plain and rel not in throws and THROW_PATTERN.search(path.read_text()):
-            bad.append(rel)
+            bad.append(f"test/{rel}")
+    # physics-kit registers its tests with fuse_add_gtest(physics <name> SRC_DIR .),
+    # from physics-kit/test/CMakeLists.txt, for sources in that directory.
+    if PHYSICS_TEST.is_dir():
+        p_throws, p_plain = registrations((PHYSICS_TEST / "CMakeLists.txt").read_text())
+        throws |= p_throws
+        plain |= p_plain
+        for path in sorted(PHYSICS_TEST.glob("*_test.cpp")):
+            rel = f"physics/{path.name}"
+            if rel in p_plain and rel not in p_throws and THROW_PATTERN.search(path.read_text()):
+                bad.append(f"physics-kit/test/{path.name}")
     for rel in bad:
-        print(f"error: test/{rel} asserts an exception but is registered without THROWS")
+        print(f"error: {rel} asserts an exception but is registered without THROWS")
     print(f"check-throws-labels: {len(bad)} unlabelled throwing test(s) of "
           f"{len(throws) + len(plain)} registered")
     return 1 if bad else 0
