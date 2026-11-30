@@ -604,6 +604,21 @@ machinery); either one declaring a `predictor` other than `AdvanceOnce` is
 refused at setup with `E-ITER-PREDICTOR-UNSUPPORTED`. The full derivation is
 in [](../dev/newton-krylov.md).
 
+![Newton iterations per coupling period on dn_heat's graph, by predictor](figures/coupling-predictor-iterations.png)
+
+The three predictors measured on `dn_heat`'s own graph (`residual_path: Direct`, 20 coupling
+periods, `rtol = 1e-8`): every predictor takes exactly 4 Newton steps in every period. On this
+problem the predictor choice does not change the iteration count -- the forcing `T1(t)`, `T2(t)`
+varies slowly enough, and Newton's basin wide enough, that a cold `AdvanceOnce` seed costs nothing
+over seeding from the previous period's value or an extrapolation of it. What the predictor
+changes here is not speed but the capability a region demands: with `PreviousWindowValue` or
+`Extrapolate`, `DirichletSlab` and `NeumannSlab` need no `kCapabilityRollback` at all for this
+region, where `AdvanceOnce` still needs the one rollback described above (observed directly:
+`Runner::stats().checkpoint_verifications` is 0 under `residual_path: Direct` for all three,
+because that counter instruments the Picard sweep loop's own restore path, which `Direct` never
+takes regardless of predictor). Data and driver: `tools/figures/drivers/coupling_data.cpp`'s
+`predictor-compare` mode.
+
 ## See also
 
 - [](coupling-windows.md) for convergence across a time window and waveform iteration
