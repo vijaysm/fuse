@@ -33,14 +33,23 @@ def main():
     v = np.zeros((n_j, n_i))
     v[df.j.to_numpy(), df.i.to_numpy()] = df.v.to_numpy()
 
-    fig, ax = fs.plt.subplots(figsize=(5.2, 4.4))
-    im = ax.imshow(v, origin="lower", cmap="viridis", extent=[0, 2.5, 0, 2.5])
-    cbar = fig.colorbar(im, ax=ax, shrink=0.85)
+    fig, axes = fs.plt.subplots(1, 2, figsize=(9.6, 4.2))
+    zoom = (0.95, 1.55)
+    for ax, lim in ((axes[0], (0.0, 2.5)), (axes[1], zoom)):
+        im = ax.imshow(v, origin="lower", cmap="viridis", extent=[0, 2.5, 0, 2.5],
+                       vmin=0.0, vmax=float(df.v.max()), interpolation="nearest")
+        ax.set_xlim(*lim)
+        ax.set_ylim(*lim)
+        ax.set_xlabel("x")
+        ax.set_ylabel("y")
+        ax.grid(False)
+    axes[0].add_patch(fs.plt.Rectangle((zoom[0], zoom[0]), zoom[1] - zoom[0], zoom[1] - zoom[0],
+                                       fill=False, edgecolor="white", linewidth=0.8))
+    axes[0].set_title("full domain")
+    axes[1].set_title("centre (white box), one square per grid cell")
+    cbar = fig.colorbar(im, ax=axes, shrink=0.85)
     cbar.set_label("v")
-    ax.set_xlabel("x")
-    ax.set_ylabel("y")
-    ax.set_title(f"Gray-Scott V field, t=400, 48x48 grid (max v={df.v.max():.3f})")
-    fig.tight_layout()
+    fig.suptitle(f"Gray-Scott V field, t=400, 48x48 grid (max v={df.v.max():.3f})")
     fs.save(fig, "solvers-gray-scott-pattern.png")
 
 
