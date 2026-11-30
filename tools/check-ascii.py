@@ -51,6 +51,7 @@ EXCLUDE_SUFFIXES = [
 BINARY_FIXTURE_GLOBS = [
     "test/golden/*.bin",
     "python/tests/golden/*.bin",
+    "docs/user/figures/*.png",
 ]
 
 

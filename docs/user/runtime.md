@@ -348,6 +348,15 @@ are its own ([](convergence.md)). A region whose `window_scope` is set runs as a
 state and its inputs; a component that keeps unregistered state must save and restore it too, and
 declares `kCapabilityHiddenState` if it cannot.
 
+The generic entry above -- step 1's checkpoint save, followed by one real `advance()` over the new
+interval to seed `x_0` -- is itself `IterationRegionDecl::predictor`'s default,
+`IterationPredictor::AdvanceOnce`. An ordinary (non-window) Newton region may instead declare
+`PreviousWindowValue` or `Extrapolate`, which skip that generic first tick and seed `x_0` from data
+already on hand; combined with `NewtonConfig::residual_path = Direct`, no member of such a region
+needs `kCapabilityRollback` at all. [](convergence.md#the-predictor-and-when-rollback-is-required)
+has the full derivation, the error codes, and a measurement of Newton iterations per period under
+all three predictors on `dn_heat`'s own graph.
+
 ## Choose the execution space
 
 `RunnerConfig::execution_space` selects where the Runner's elementwise kernels (interpolation,
