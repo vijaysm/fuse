@@ -1058,6 +1058,25 @@ why, when the variable is absent.
   (`GrowingFile` refuses `E-RESTART-COLLECTIVE-LAYOUT-UNSUPPORTED`), and scalars, rationals and
   blobs refuse with `E-RESTART-COLLECTIVE-SCALAR-UNSUPPORTED`, because HDF5 metadata operations
   are collective even for a single-rank-hosted scalar.
+  - **Consequence for `fuse::write_restart_point()`: it cannot be called collectively AT ALL.**
+    Measured directly while wiring `pfuse`'s own collective binding (docs/dev/python-surface.md,
+    "Restart"): `write_restart_point()`'s own orchestration (`src/runtime/restart.cpp`)
+    unconditionally writes `@time_numerator`/`@time_denominator`/`@period_index` as scalars
+    BEFORE calling `Runner::write_restart_fields()`, so handing it a collective writer refuses
+    immediately with `E-RESTART-COLLECTIVE-SCALAR-UNSUPPORTED` on the very first call, for a
+    C++ caller exactly as much as a Python one. No existing C++ test calls
+    `write_restart_point()` with a collective writer end to end for this reason --
+    `test/parallel/restart_collective_mpi_test.cpp` exercises
+    `collective_duplicate_and_coverage_check()` directly, not through that entry point. A
+    caller that wants a collective restart point today must call `Runner::
+    write_restart_fields()`/`restore_restart_fields()` directly (skipping the scalar
+    read/write and `set_current_period_index()` call `write_restart_point()`/
+    `restore_restart_point()` otherwise provide) and track the period index itself -- which is
+    exactly what `pfuse.Session.write_restart_point(collective=True)` does, returning
+    `(None, None, any_accelerator_reset)` from the matching restore rather than a real
+    `(time, period_index, ...)`. A real fix (a replicated-scalar path for the collective
+    writer, written once by rank 0 under the SAME collective HDF5 calls everyone else makes,
+    or carrying time/period as a global-size-1 field) is future work, not attempted here.
 - **Mesh and provenance replication.** The rank-0-writes, others-zero-size pattern of Section 4.3
   is not implemented; Brusselator restart uses the `mesh_checksum = 0` sentinel.
 - **Multi-rank execution.** The collective writer and the parallel tests have been compiled
@@ -1071,16 +1090,39 @@ why, when the variable is absent.
   a `std::uint8_t` element-type tag after the existing `byte_size`/`components` pair, append-only.
   There is no fault-injection provider variant in which `save_restart_blob`/`load_restart_blob`
   returns an error.
-- **Python.** No binding code exists for restart. `ForwardingComponent` infers
-  `kCapabilityRollback` from `hasattr(obj_, "save_state")`/`"restore_state"`
-  (`python/src/component_bindings.cpp`); restart would need the same hasattr-gated pattern, new
-  pybind11 `RestartWriter`/`RestartReader` wrappers over NumPy arrays (ids as `int64`, values as
-  `float64`), and registration in `python/src/module.cpp`. Accelerators are never subclassed in
-  Python, so they need no binding work. `fuse::bfloat16` has no standard numpy dtype: a binding
-  would need `ml_dtypes` or a `uint16` view with a documented reinterpretation contract.
-  `LongDouble` maps to numpy's `longdouble` only when both platforms' extended formats agree.
+- **Python.** Bound (issue #11): `Session.write_restart_point()`/`restore_restart_point()`,
+  `pfuse.RestartWriter`/`RestartReader`, Form A (`write_restart`/`read_restart`) and Form B
+  (`save_restart_blob`/`load_restart_blob`) inferred on `ForwardingComponent` the same
+  hasattr-gated way `kCapabilityRollback` already is -- see `docs/dev/python-surface.md`,
+  "Restart," for the design and `python/src/restart_bindings.cpp`/`component_bindings.cpp` for
+  the code. Scoped to `float64`/`int64` only: `fuse::bfloat16` has no standard numpy dtype (a
+  binding would need `ml_dtypes` or a documented `uint16`-view reinterpretation contract) and
+  `LongDouble`'s numpy equivalent is platform-dependent, so neither is bound; every other
+  `ElementType` needs the C++ API. Accelerators are never subclassed in Python, so they need no
+  binding work -- the accelerator half of a restart point round-trips through `pfuse` exactly as
+  it does through a native driver, with no Python-side code of its own.
 - **Type conversion.** Integer narrowing under `AllowNarrowing` reports no measured change (a value
   either fits exactly or refuses). `int` to `float` is allowed only as an exact `Widening`; a
   narrowing int-to-float conversion does not exist. `Bool` interconverts only with itself.
 - **Not yet built.** The XDMF sidecar (Section 5) and the NetCDF-UGRID writer (Section 6) are
   designed but not implemented.
+- **An ordinary explicit channel's one-period delivery lag does not survive a restart.**
+  Measured directly while building the `pfuse` restart example (`python/examples/
+  restart_roundtrip.py`): an unlagged, unaccelerated `add_channel()` between two components on
+  the SAME clock delivers "what the previous period produced" (docs/user/python.md's own
+  phrasing), which is a Runner-owned staging value, not the registered `Provides` array
+  itself -- `Transport`/`Epoch`'s own intermediate, the same class of state Section 1's
+  inventory already flags for iteration regions and window couplers, just not previously
+  measured for a PLAIN channel. A restored Runner starts that buffer exactly as a brand-new
+  one does (empty/zero, the same value period 0 of any fresh run delivers), regardless of
+  what `write_restart_point()`/`restore_restart_point()` already correctly restored into the
+  registered field. Consequence: a component whose recursive private state is fed by THIS
+  KIND of delivered value (rather than only by `ctx` and its own prior state) is not proven
+  to restart bit-identically, and should not be assumed to -- the gap is in `fuse::Runner`
+  itself, identical for a C++ driver, not introduced or fixable by the Python binding. No
+  existing C++ restart test (dn_heat, Brusselator) exercises this shape, because every one
+  uses either an iteration region (whose accelerator memory IS restored) or a component whose
+  own recursion does not read its delivered input. Filed here as a design gap for a future
+  fix (priming the delivery buffer from the registered Provides array at `initialize()` time
+  when a restored run is detected, or saving it as part of `write_restart_fields()`), not
+  attempted in this revision.

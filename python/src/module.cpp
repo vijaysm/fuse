@@ -52,6 +52,7 @@ namespace pfuse_py {
 void bind_base(py::module_& m);
 void bind_model(py::module_& m);
 void bind_field(py::module_& m);
+void bind_restart(py::module_& m);
 void bind_component(py::module_& m);
 
 // ---------------------------------------------------------------------------------------
@@ -259,5 +260,6 @@ PYBIND11_MODULE(_pfuse, m) {
   bind_base(m);
   bind_model(m);
   bind_field(m);
+  bind_restart(m);
   bind_component(m);
 }
