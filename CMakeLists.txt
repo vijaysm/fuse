@@ -118,6 +118,19 @@ if(FUSE_ENABLE_PHYSICS_KIT)
   add_subdirectory(physics-kit)
 endif()
 
+# Figure drivers (docs/user/*.md's own figure policy): small, standalone
+# programs that link the real library and write the CSV data a
+# tools/figures/*.py script turns into a PNG -- never a test, never
+# linked into ctest, so they are built unconditionally once their own
+# dependencies exist rather than gated by FUSE_ENABLE_TESTS.
+add_executable(fuse_driver_transfer_supermesh_study tools/figures/drivers/transfer_supermesh_study.cpp)
+target_link_libraries(fuse_driver_transfer_supermesh_study PRIVATE fuse::backend)
+
+if(FUSE_ENABLE_PHYSICS_KIT)
+  add_executable(fuse_driver_transfer_fe_methods tools/figures/drivers/transfer_fe_methods.cpp)
+  target_link_libraries(fuse_driver_transfer_fe_methods PRIVATE fuse::physics_kit fuse::backend)
+endif()
+
 # AFTER enable_testing() and after test/, because the examples register ctest
 # entries of their own: added earlier, no CTestTestfile.cmake is generated for
 # that directory and the examples would build but never run. The parent
