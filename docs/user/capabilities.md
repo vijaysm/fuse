@@ -93,9 +93,9 @@ resuming gives a trajectory bit-identical to the straight-through run at every p
 
 ## Known limits
 
-- The device (GPU) supermesh clip is experimental: its tests fail on a CPU build (segmentation
-  fault and a hang in the contained-tetrahedron case), so it is not a supported path yet. The host
-  path is unaffected.
+- The device supermesh clip (issue #15) is verified on an NVIDIA A100 and on a CPU build's device
+  execution space; HIP and SYCL builds have not been run. Its weights agree with the host path to a
+  few ulps, not bitwise (geometry.md, "The device clip").
 - Time integrators address their state through spans in one process; the transient
   diffusion-reaction system in physics-kit refuses more than one rank
   (`E-PHYSICS-DRS-SPAN-MPI-NOT-SUPPORTED`).
