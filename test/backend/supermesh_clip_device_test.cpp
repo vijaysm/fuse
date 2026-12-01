@@ -138,6 +138,29 @@ TEST(SupermeshClipDevice3D, GenuinePartialOverlapMatchesClosedForm) {
   }
 }
 
+// The same pair moved far from the origin. Volume is translation invariant,
+// but a fan volume formed in absolute coordinates is a difference of triple
+// products of size |x|^3: without the vertex-centroid shift r3d_reduce
+// applies (SHIFT_POLY), the relative error at this offset is about 1.6e-7;
+// with it, about 2e-13.
+TEST(SupermeshClipDevice3D, TranslatedPartialOverlapKeepsItsAccuracy) {
+  double A[4][3] = {{0, 0, 0}, {1, 0, 0}, {0, 1, 0}, {0, 0, 1}};
+  double B[4][3] = {{0.3, 0, 0}, {1.3, 0, 0}, {0.3, 1, 0}, {0.3, 0, 1}};
+  const double shift[3] = {1000.0, -2000.0, 500.0};
+  for (int v = 0; v < 4; ++v) {
+    for (int k = 0; k < 3; ++k) {
+      A[v][k] += shift[k];
+      B[v][k] += shift[k];
+    }
+  }
+  const double expected = 343.0 / 6000.0;
+  EXPECT_NEAR(fuse::device::pair_measure(A, B, 3), expected, 1e-10 * expected);
+  EXPECT_NEAR(device_pair_measure<Kokkos::HostSpace>(A, B, 3), expected, 1e-10 * expected);
+  if (kHasDeviceBackend) {
+    EXPECT_NEAR(device_pair_measure<DeviceMemSpace>(A, B, 3), expected, 1e-10 * expected);
+  }
+}
+
 // --- 2D: triangle-triangle ---------------------------------------------
 
 TEST(SupermeshClipDevice2D, IdenticalTriangleGivesItsOwnArea) {
