@@ -186,14 +186,27 @@ MOAB-backed meshes stay host-resident; their weights are built on the host and m
   `polyorder == 0` (volume/area only -- the only order this builder ever asks for), included from
   `supermesh.cpp` itself (a translation unit nvcc_wrapper already compiles as CUDA C++ on a
   Kokkos-CUDA build). Every operation is the same operation, in the same order, as the corresponding
-  vendored line, so Host mode is bitwise unaffected (the host branch never includes this header) and
-  Device mode agrees with Host to `1e-12` relative -- the gap is nvcc's default FMA contraction
-  folding a multiply-add the host compiler leaves as two roundings, a codegen difference, not an
-  algorithmic one. Tests: `supermesh_clip_device_test.cpp` (the kernel itself, against closed-form
+  vendored line, so Host mode is bitwise unaffected (the host branch never includes this header).
+  That includes the vertex-centroid shift in `r3d_reduce`: r3d's generated `r3d-config.h` always
+  defines `SHIFT_POLY`, so the 3D volume is summed relative to the centroid; r2d does not see that
+  header and the 2D area is not shifted. An earlier port summed the 3D fan volumes in absolute
+  coordinates, which lost accuracy away from the origin (5.0e-14 against the closed form on a unit
+  cube pair, 6.4e-13 under an affine map with translation (-2.5, 7.25, 0.125), against 4.2e-15 and
+  8.0e-15 on the host). Device mode agrees with Host to a few ulps (about 5e-15 relative; the tests
+  allow `1e-12`): the vendored r3d.c/r2d.c are built with the system C compiler's default
+  contraction (invariant I8 keeps FUSE's `-ffp-contract=off` out of them) and FUSE's kernel without
+  it (`--fmad=false` for `supermesh.cpp` under nvcc, `src/CMakeLists.txt`), a codegen difference,
+  not an algorithmic one. Tests: `supermesh_clip_device_test.cpp` (the kernel itself, against closed-form
   references independent of `supermesh.cpp`'s own private `intersect()`),
   `SupermeshDevice.ThreeDimensionalDeviceClipMatchesHostWithinTolerance` and
   `SupermeshDevice.TwoDimensionalDeviceClipMatchesHostWithinTolerance` (the full builder, against the
-  real host path), and a `backend.supermesh_clip_device` ctest row.
+  real host path), and a `backend.supermesh_clip_device` ctest row. The port clears every `clipped`
+  flag before each plane, as the vendored `memset` does: clearing only the flags of the vertices that
+  existed before the plane left the flags of the vertices inserted on it to whatever the stack held, so
+  a stale `true` dropped a live vertex and corrupted the neighbour links (a segmentation fault or an
+  endless neighbour walk on the contained-tetrahedron case).
+  `SupermeshClipDevice.ResultDoesNotDependOnStaleStackContents` fills the stack with `true` bytes
+  before each call, so that class of defect fails deterministically.
 - **Halo and migration.** Pack (`fuse::native::device::pack_to`/`pack_fanout`), exchange
   (`exchange_migration_buffers<Space>`) and the receive-side merge (`dedup_by_gid`, the renumbering
   pass, face-CSR gather) run on the device end to end with a self-describing wire format; a full halo
