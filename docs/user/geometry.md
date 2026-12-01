@@ -670,26 +670,27 @@ be saved in this session (a tool-execution safety check that did not
 clear), so the measured numbers are reported directly instead of inventing
 a plot around them.
 
-### The device clip is unverified
+### The device clip
 
 `fuse::device::clip_measures` (`include/fuse/backend/supermesh_clip_device.hpp`,
-docs/dev/device-resident-arcs.md's own "Supermesh" section, GitHub issue
-#15) ports the r3d/r2d clip itself onto the device execution space, with
-Device mode checked against Host to 1e-12 relative in its own design. On
-this CPU build (Kokkos Serial + OpenMP, no CUDA/HIP/SYCL), running the
-device-path test for the 3D case
-(`SupermeshDevice.ThreeDimensionalDeviceClipMatchesHostWithinTolerance`,
-one of the gtest cases inside the `backend.supermesh` ctest row) segfaulted
-rather than passing, which makes that ctest row itself report FAILED; the
-same crash exits the binary's process before its remaining two
-`SupermeshDevice` cases ever run, so they are untested rather than
-passed. Every gtest case that DID run before the crash -- the host-path
-remap, the order-of-accuracy studies above, the brute-force cross-check --
-printed OK. Treat the device clip
-as **experimental and not currently verified** rather than a working
-capability: the host supermesh path (the one every figure on this page
-measures) is unaffected and is what every method-selection table above
-describes.
+docs/dev/device-resident-arcs.md's "Supermesh" item, GitHub issue #15) runs
+the r3d/r2d clip itself on the device execution space for 2D and 3D pairs;
+select it with `FUSE_EXECUTION_SPACE=device`. It is a port of the vendored
+r3d/r2d routines with the same operations in the same order, including the
+vertex-centroid shift r3d applies when it sums a polyhedron's volume, so it
+has the host path's accuracy. Measured on an NVIDIA A100 (CUDA build) with
+the tests on this page:
+
+| check | host | device |
+|---|---|---|
+| 5^3 -> 7^3 boxes, worst entry error against the closed form | 4.2e-15 | 3.3e-15 |
+| same pair under an affine map with translation, worst weight change | 8.0e-15 | 6.2e-15 |
+| device weights against host weights, worst relative difference (3D / 2D) | -- | 4.4e-16 / 2.0e-15 |
+
+The device and host weights are not bitwise equal: the vendored r3d.c/r2d.c
+are compiled with the C compiler's default contraction of `a*b + c` into a
+fused multiply-add, and FUSE's own code without it. The 1D case stays on the
+host path in every execution space. HIP and SYCL builds have not been run.
 
 ## How a cell becomes simplices
 

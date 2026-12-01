@@ -360,8 +360,8 @@ they have not been re-measured with the device-direct Transport path.
 
 ## Open items
 
-- The supermesh (r3d/r2d) clip stays host-only; the device feasibility measurement is blocked on the
-  three build-system items above, not on the algorithm.
+- The 1D supermesh case stays on the host brute-force loop in every execution space: the device
+  box test has no `axis1d` parameter (see the Supermesh item above).
 - `MeshView::measure()` has no device-callable form: the distributed nodal remap's H^T input gather
   runs on the host regardless of `Space`.
 - `DistVector`, the accelerators (Aitken, IQN-ILS, IQN-IMVJ) and the Newton solves are host-only:
