@@ -35,14 +35,18 @@
 /// host build never includes this header -- `supermesh.cpp`'s host branch is
 /// untouched) and "device results match host within a stated tolerance"
 /// something stronger than a coincidence: IEEE-754 double arithmetic is
-/// itself deterministic given a fixed operation sequence, so the only
-/// remaining source of a host/device difference is COMPILER CODEGEN, not
-/// algorithm -- specifically, nvcc's default fused-multiply-add (FMA)
-/// contraction, which can fold an `a*b+c` sequence into one rounding step on
-/// the device where the host compiler (no `-ffp-contract=fast` here; see
-/// `FuseDependencies.cmake`'s own compiler flags) performs two. Measured
-/// tolerance and the test that checks it: see `supermesh_test.cpp`'s
-/// `SupermeshClipDevice` suite and `docs/dev/device-resident-arcs.md`.
+/// itself deterministic given a fixed operation sequence. That includes the
+/// vertex-centroid shift in `r3d_reduce`: r3d's generated r3d-config.h always
+/// defines `SHIFT_POLY`, so the host 3D reduce takes it, while r2d.c never
+/// sees that header and the host 2D reduce does not. The one remaining
+/// host/device difference is contraction: FUSE compiles this kernel without
+/// fused multiply-adds (`-ffp-contract=off`, and `--fmad=false` under nvcc,
+/// src/CMakeLists.txt), but the vendored r3d.c/r2d.c are built with the
+/// system C compiler's default (invariant I8 keeps FUSE's flags out of them),
+/// which contracts where the target has FMA. Compiled without contraction on
+/// both sides the two paths agree bitwise; as built, to a few ulps. Tests:
+/// `supermesh_clip_device_test.cpp` and `supermesh_test.cpp`'s
+/// `SupermeshDevice` suite; see also `docs/dev/device-resident-arcs.md`.
 ///
 /// `MaxVerts` bounds the clip polygon's vertex buffer, exactly like
 /// `R3D_MAX_VERTS` bounds the vendored one -- but the vendored bound (512,
@@ -81,6 +85,10 @@ namespace fuse::device {
 /// R3D_MAX_VERTS/R2D_MAX_VERTS (512), which is sized for a different,
 /// unbounded-plane-count use this builder never exercises.
 inline constexpr int kClipMaxVerts = 32;
+
+/// r3d.c's ONE_SIXTH literal, so the volume is accumulated with the same
+/// multiplication as the vendored reduce rather than a division by 6.
+inline constexpr double kOneSixth = 0.16666666666666666666666666666666666666666666666666666667;
 
 /// A doubly-linked vertex exactly like r3d_vertex/r2d_vertex: `nbrs[k]` is
 /// the index of the k-th neighbour in the SAME buffer. `nbrs` always has
@@ -233,9 +241,22 @@ KOKKOS_INLINE_FUNCTION bool clip_3d(ClipPoly& poly, const double plane_n[][3],
 /// tetrahedral fan triangle at a time, over EVERY face exactly once (the
 /// `emarks` visited-half-edge bookkeeping below is the same mechanism the
 /// vendored function uses to avoid visiting a face's edges more than once).
+///
+/// The fan volumes are formed relative to the vertex centroid `vc`, as the
+/// vendored function does under `SHIFT_POLY`. r3d's generated r3d-config.h
+/// always contains `#define SHIFT_POLY` (with an empty value), so the
+/// `#ifdef SHIFT_POLY` blocks are compiled in. In absolute coordinates each
+/// `sixv` is a difference of triple products of the coordinate magnitude,
+/// so the rounding error grows with the distance from the origin; relative
+/// to `vc` it scales with the polyhedron size instead. The volume moment is
+/// not shifted back (r3d_shift_moments starts at m = 1).
 KOKKOS_INLINE_FUNCTION double reduce_volume_3d(const ClipPoly& poly) {
   const int nverts = poly.nverts;
   if (nverts <= 0) return 0.0;
+  double vc[3] = {0.0, 0.0, 0.0};
+  for (int v = 0; v < nverts; ++v)
+    for (int k = 0; k < 3; ++k) vc[k] += poly.verts[v].pos[k];
+  for (int k = 0; k < 3; ++k) vc[k] /= nverts;
   bool emarks[kClipMaxVerts][3];
   for (int v = 0; v < nverts; ++v)
     for (int k = 0; k < 3; ++k) emarks[v][k] = false;
@@ -248,7 +269,8 @@ KOKKOS_INLINE_FUNCTION double reduce_volume_3d(const ClipPoly& poly) {
       int vcur = vstart;
       emarks[vcur][pnext] = true;
       int vnext = poly.verts[vcur].nbrs[pnext];
-      const double v0[3] = {poly.verts[vcur].pos[0], poly.verts[vcur].pos[1], poly.verts[vcur].pos[2]};
+      const double v0[3] = {poly.verts[vcur].pos[0] - vc[0], poly.verts[vcur].pos[1] - vc[1],
+                            poly.verts[vcur].pos[2] - vc[2]};
 
       int np = 0;
       for (np = 0; np < 3; ++np) {
@@ -260,11 +282,13 @@ KOKKOS_INLINE_FUNCTION double reduce_volume_3d(const ClipPoly& poly) {
       vnext = poly.verts[vcur].nbrs[pnext];
 
       while (vnext != vstart) {
-        const double v2[3] = {poly.verts[vcur].pos[0], poly.verts[vcur].pos[1], poly.verts[vcur].pos[2]};
-        const double v1[3] = {poly.verts[vnext].pos[0], poly.verts[vnext].pos[1], poly.verts[vnext].pos[2]};
+        const double v2[3] = {poly.verts[vcur].pos[0] - vc[0], poly.verts[vcur].pos[1] - vc[1],
+                              poly.verts[vcur].pos[2] - vc[2]};
+        const double v1[3] = {poly.verts[vnext].pos[0] - vc[0], poly.verts[vnext].pos[1] - vc[1],
+                              poly.verts[vnext].pos[2] - vc[2]};
         const double sixv = (-v2[0] * v1[1] * v0[2] + v1[0] * v2[1] * v0[2] + v2[0] * v0[1] * v1[2] -
                              v0[0] * v2[1] * v1[2] - v1[0] * v0[1] * v2[2] + v0[0] * v1[1] * v2[2]);
-        moment += sixv / 6.0;
+        moment += kOneSixth * sixv;
 
         for (np = 0; np < 3; ++np) {
           if (poly.verts[vnext].nbrs[np] == vcur) break;
@@ -374,7 +398,10 @@ KOKKOS_INLINE_FUNCTION bool clip_2d(ClipPoly& poly, const double plane_n[][3],
 /// Port of r2d_reduce specialised to `polyorder == 0`: one half of the
 /// signed area, summed edge by edge around the polygon boundary (`pnbrs[0]`
 /// is "next" -- no fan/emarks bookkeeping needed in 2D, matching the
-/// vendored function's own simpler polyorder-0 loop).
+/// vendored function's own simpler polyorder-0 loop). Unlike
+/// `reduce_volume_3d`, no centroid shift: r2d.c does not include
+/// r3d-config.h, so its `#ifdef SHIFT_POLY` blocks are not compiled and the
+/// host path forms each edge term in absolute coordinates.
 KOKKOS_INLINE_FUNCTION double reduce_area_2d(const ClipPoly& poly) {
   const int nverts = poly.nverts;
   if (nverts <= 0) return 0.0;
