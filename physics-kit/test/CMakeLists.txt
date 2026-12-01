@@ -27,24 +27,68 @@ fuse_add_gtest(physics skeleton SRC_DIR . NO_LAYER_LIB LIBS fuse::physics_kit)
 # layer's own domain/mesh tests. Same NO_LAYER_LIB + explicit LIBS pattern
 # as physics.skeleton above, for the same reason (fuse::physics_kit is the
 # CMake target; fuse::physics is only the C++ namespace).
-fuse_add_gtest(physics fe_reference_topology SRC_DIR . NO_LAYER_LIB LIBS fuse::physics_kit)
-fuse_add_gtest(physics fe_quadrature SRC_DIR . NO_LAYER_LIB LIBS fuse::physics_kit)
-fuse_add_gtest(physics fe_basis SRC_DIR . NO_LAYER_LIB LIBS fuse::physics_kit)
-fuse_add_gtest(physics fe_geometry_map SRC_DIR . NO_LAYER_LIB LIBS fuse::physics_kit)
-fuse_add_gtest(physics fe SRC_DIR . NO_LAYER_LIB LIBS fuse::physics_kit)
-fuse_add_gtest(physics fe_face SRC_DIR . NO_LAYER_LIB LIBS fuse::physics_kit)
-fuse_add_gtest(physics spatial_mesh SRC_DIR . NO_LAYER_LIB LIBS fuse::physics_kit)
-fuse_add_gtest(physics spatial_domain SRC_DIR . NO_LAYER_LIB LIBS fuse::physics_kit)
+fuse_add_gtest(physics fe_reference_topology SRC_DIR . NO_LAYER_LIB LIBS fuse::physics_kit THROWS)
+fuse_add_gtest(physics fe_quadrature SRC_DIR . NO_LAYER_LIB LIBS fuse::physics_kit THROWS)
+fuse_add_gtest(physics fe_basis SRC_DIR . NO_LAYER_LIB LIBS fuse::physics_kit THROWS)
+fuse_add_gtest(physics fe_geometry_map SRC_DIR . NO_LAYER_LIB LIBS fuse::physics_kit THROWS)
+fuse_add_gtest(physics fe SRC_DIR . NO_LAYER_LIB LIBS fuse::physics_kit THROWS)
+fuse_add_gtest(physics fe_face SRC_DIR . NO_LAYER_LIB LIBS fuse::physics_kit THROWS)
+fuse_add_gtest(physics spatial_mesh SRC_DIR . NO_LAYER_LIB LIBS fuse::physics_kit THROWS)
+fuse_add_gtest(physics spatial_domain SRC_DIR . NO_LAYER_LIB LIBS fuse::physics_kit THROWS)
 
 # numerics/fe's dof map: see docs/dev/physics-kit.md's own
 # tolerance-provenance table for this test's assertions.
-fuse_add_gtest(physics dof_map SRC_DIR . NO_LAYER_LIB LIBS fuse::physics_kit)
-fuse_add_gtest(physics algebraic_system SRC_DIR . NO_LAYER_LIB LIBS fuse::physics_kit)
+fuse_add_gtest(physics dof_map SRC_DIR . NO_LAYER_LIB LIBS fuse::physics_kit THROWS)
+fuse_add_gtest(physics dof_map_emulated_ranks SRC_DIR . NO_LAYER_LIB LIBS fuse::physics_kit THROWS)
+fuse_add_gtest(physics box_partition SRC_DIR . NO_LAYER_LIB LIBS fuse::physics_kit)
+fuse_add_gtest(physics multirank_assembly_emulated_ranks SRC_DIR . NO_LAYER_LIB LIBS fuse::physics_kit)
+fuse_add_gtest(physics dof_map_ghost_elements SRC_DIR . NO_LAYER_LIB LIBS fuse::physics_kit)
+fuse_add_gtest(physics algebraic_system SRC_DIR . NO_LAYER_LIB LIBS fuse::physics_kit THROWS)
 fuse_add_gtest(physics mass_assembly SRC_DIR . NO_LAYER_LIB LIBS fuse::physics_kit)
 fuse_add_gtest(physics diffusion_assembly SRC_DIR . NO_LAYER_LIB LIBS fuse::physics_kit)
 fuse_add_gtest(physics transient_reaction_diffusion_assembly SRC_DIR . NO_LAYER_LIB LIBS fuse::physics_kit)
 fuse_add_gtest(physics linear_layer SRC_DIR . NO_LAYER_LIB LIBS fuse::physics_kit)
 fuse_add_gtest(physics steady_reaction_diffusion_mms SRC_DIR . NO_LAYER_LIB LIBS fuse::physics_kit)
+fuse_add_gtest(physics boundary_condition SRC_DIR . NO_LAYER_LIB LIBS fuse::physics_kit THROWS)
+fuse_add_gtest(physics boundary_condition_emulated_ranks SRC_DIR . NO_LAYER_LIB LIBS fuse::physics_kit THROWS)
+fuse_add_gtest(physics diffusion_reaction_system_emulated_ranks SRC_DIR . NO_LAYER_LIB LIBS fuse::physics_kit THROWS)
+fuse_add_gtest(physics diffusion_reaction_system SRC_DIR . NO_LAYER_LIB LIBS fuse::physics_kit THROWS)
+fuse_add_gtest(physics diffusion_reaction_transient SRC_DIR . NO_LAYER_LIB LIBS fuse::physics_kit)
+fuse_add_gtest(physics diffusion_reaction_steady_order SRC_DIR . NO_LAYER_LIB LIBS fuse::physics_kit)
+fuse_add_gtest(physics diffusion_reaction_steady_order_fine SRC_DIR . NO_LAYER_LIB LIBS fuse::physics_kit)
+
+# S8.1/S8.2 FE transfer: the point locator, the consistent/conservative/
+# Galerkin-projection transfer builders (fe_transfer.hpp), their
+# convergence under mesh refinement, and partition independence on 2 and
+# 3 EMULATED ranks (all three variants, round-2: the conservative and
+# Galerkin rows previously had none).
+fuse_add_gtest(physics fe_point_locator SRC_DIR . NO_LAYER_LIB LIBS fuse::physics_kit)
+fuse_add_gtest(physics fe_transfer SRC_DIR . NO_LAYER_LIB LIBS fuse::physics_kit)
+fuse_add_gtest(physics fe_transfer_convergence SRC_DIR . NO_LAYER_LIB LIBS fuse::physics_kit)
+fuse_add_gtest(physics fe_transfer_galerkin SRC_DIR . NO_LAYER_LIB LIBS fuse::physics_kit)
+fuse_add_gtest(physics fe_transfer_emulated_ranks SRC_DIR . NO_LAYER_LIB LIBS fuse::physics_kit)
+
+# S8.2: the Component/ImplicitComponent adapter (coupling/
+# diffusion_reaction_participant.hpp) and the Gray-Scott reference
+# participants through the provider ABI (coupling/gray_scott_provider.hpp,
+# coupling/operator_split.hpp). fuse::runtime is needed directly here (the
+# Component/CouplingGraph/FieldRegistry types), on top of fuse::physics_kit.
+fuse_add_gtest(physics diffusion_reaction_participant SRC_DIR . NO_LAYER_LIB LIBS fuse::physics_kit fuse::runtime THROWS)
+fuse_add_gtest(physics diffusion_reaction_participant_emulated_ranks SRC_DIR . NO_LAYER_LIB LIBS fuse::physics_kit fuse::runtime)
+fuse_add_gtest(physics gray_scott_operator_split SRC_DIR . NO_LAYER_LIB LIBS fuse::physics_kit)
+fuse_add_gtest(physics provider_abi_participant SRC_DIR . NO_LAYER_LIB LIBS fuse::physics_kit fuse::runtime)
+
+# The REAL multi-rank row for DiffusionReactionParticipant::evaluate_residual
+# and save_state()/restore_state() -- the SAME shared body (diffusion_
+# reaction_participant_shared_body.hpp) diffusion_reaction_participant_
+# emulated_ranks_test.cpp runs on emulated ranks, now under an ACTUAL
+# communicator. Same gating convention as physics_mesh_mpi_test.cpp above;
+# never run in this environment.
+fuse_tests_gated_by(FUSE_ENABLE_MPI diffusion_reaction_participant_mpi_test.cpp)
+if(FUSE_ENABLE_MPI)
+  fuse_add_mpi_test(parallel diffusion_reaction_participant_mpi SRC_DIR . RANKS 2 3
+                    LIBS fuse::physics_kit fuse::runtime fuse::field)
+endif()
 
 # The collective mesh contract over a real communicator: owned
 # counts sum to the global total and a ghost vertex's global id agrees with its
@@ -74,6 +118,15 @@ if(FUSE_ENABLE_MPI)
   fuse_add_mpi_test(parallel physics_dof_map_mpi SRC_DIR . RANKS 2 3 LIBS fuse::physics_kit fuse::field)
 endif()
 
+# fe_transfer's own partition independence over a real communicator -- the
+# same body (fe_transfer_shared_bodies.hpp) fe_transfer_emulated_ranks_
+# test.cpp runs on emulated ranks at tier 0. Same gating convention as
+# physics_mesh_mpi_test.cpp above; never run in this environment.
+fuse_tests_gated_by(FUSE_ENABLE_MPI physics_fe_transfer_mpi_test.cpp)
+if(FUSE_ENABLE_MPI)
+  fuse_add_mpi_test(parallel physics_fe_transfer_mpi SRC_DIR . RANKS 2 3 LIBS fuse::physics_kit fuse::field)
+endif()
+
 # The same audit test/CMakeLists.txt runs over test/<layer>/: a *_test.cpp in
 # this directory that is neither registered above nor declared gated would
 # run nowhere, silently. fuse_add_gtest / fuse_add_mpi_test record the
@@ -101,3 +154,7 @@ endif()
 list(LENGTH _fuse_physics_test_files _n_physics_files)
 message(STATUS "fuse physics-kit: ${_n_physics_files} test source(s) on disk, every one registered or gated")
 
+# The `slow` label is a directory-scoped test property (cmake/
+# FuseSlowTests.cmake), so it is applied here for the rows this directory
+# registers.
+fuse_label_slow_tests()

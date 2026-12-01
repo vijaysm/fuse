@@ -1,0 +1,22 @@
+# Mutation rows for how physics-kit raises an error (fuse_physics/refuse.hpp).
+
+[[mutation]]
+id = "physics-refuse-locates-the-helper-not-the-caller"
+area = "physics-kit"
+describes = "fuse::physics::refuse records its own source location instead of the location of the refusing call, so every physics-kit error points at refuse.hpp."
+file = "physics-kit/include/fuse_physics/refuse.hpp"
+old = '''  ::fuse::detail::raise<::fuse::InvalidArgument>("InvalidArgument", message, where);'''
+new = '''  ::fuse::detail::raise<::fuse::InvalidArgument>("InvalidArgument", message, std::source_location::current());'''
+target = "fuse_physics_fe_quadrature_test"
+test = "physics.fe_quadrature"
+
+[[mutation]]
+id = "physics-refuse-bypasses-the-error-path"
+area = "physics-kit"
+describes = "fuse::physics::refuse throws a standard-library exception directly, so the on-error policy does not run and the error carries no code, location or rank."
+file = "physics-kit/include/fuse_physics/refuse.hpp"
+old = '''  ::fuse::detail::raise<::fuse::InvalidArgument>("InvalidArgument", message, where);'''
+new = '''  (void)where;
+  throw std::runtime_error(message);'''
+target = "fuse_physics_fe_quadrature_test"
+test = "physics.fe_quadrature"

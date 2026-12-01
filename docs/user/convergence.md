@@ -29,15 +29,15 @@ g.iterate({flux, temp})
 Each exchanged field is judged by one `ConvergenceMeasure`: a `MeasureKind`, a
 tolerance and the name of what it measures. The four factories in
 `fuse::Converged` build one each. In every formula `r` is the coupling
-residual of that field over one sweep (`x_new - x_old`) and ‖·‖ is the
+residual of that field over one sweep (`x_new - x_old`) and ||*|| is the
 Euclidean norm over its entries.
 
 | Factory | Test | Use it when |
 |---|---|---|
-| `Converged::Relative(tol, name)` | ‖r‖ / ‖x‖ ≤ tol, with ‖x‖ the norm of the current coupling value | the field's magnitude is not known in advance; the usual choice |
-| `Converged::Absolute(tol, name)` | ‖r‖ ≤ tol | the field has a known scale, or passes through zero (a relative test divides by a vanishing ‖x‖) |
+| `Converged::Relative(tol, name)` | ||r|| / ||x|| <= tol, with ||x|| the norm of the current coupling value | the field's magnitude is not known in advance; the usual choice |
+| `Converged::Absolute(tol, name)` | ||r|| <= tol | the field has a known scale, or passes through zero (a relative test divides by a vanishing ||x||) |
 | `Converged::AbsoluteOrRelative(tol, name)` | either of the two above | a field that is sometimes near zero and sometimes not |
-| `Converged::ResidualRelative(tol, name)` | ‖r_k‖ / ‖r_0‖ ≤ tol, with r_0 the first residual of the current window | you want a stated reduction of the residual, not a size relative to the solution |
+| `Converged::ResidualRelative(tol, name)` | ||r_k|| / ||r_0|| <= tol, with r_0 the first residual of the current window | you want a stated reduction of the residual, not a size relative to the solution |
 
 ```cpp
 auto m1 = fuse::Converged::Relative(1e-6, "u_wall");
@@ -486,6 +486,9 @@ for byte against the checkpoint (`E-ITER-ROLLBACK` if they differ). A member
 declaring `DeterminismLevel::Nondeterministic` is refused with
 `E-ITER-NONDETERMINISTIC`, because noise in its output is indistinguishable,
 in the convergence test, from a residual that has not converged.
+An ordinary Newton-accelerated region with `residual_path: Direct` and a
+`predictor` other than `AdvanceOnce` is the one exception -- see "The
+predictor" below.
 
 ## Newton at a glance
 
@@ -558,6 +561,63 @@ rank, the norm is agreed across exactly that region's participant ranks; rank
 count changes who contributes to the norm, never which norm or tolerance
 applies. The solver itself, its codes and its derivation are in
 [](../dev/newton-krylov.md).
+
+### The predictor, and when rollback is required
+
+`IterationRegionDecl::predictor` declares how the region's own `x_0` seed is
+obtained, independently of `residual_path` -- deliberately so: the nonlinear
+method should not dictate how temporal coupling is done.
+
+```cpp
+g.iterate({flux, temp})
+    .until(fuse::Converged::Relative(1e-6, "u_wall") &
+           fuse::Converged::Relative(1e-6, "q_wall"))
+    .newton({.residual_path = fuse::NewtonResidualPath::Direct})
+    .predictor(fuse::IterationPredictor::PreviousWindowValue);
+```
+
+| `predictor` | Seed `x_0` from | Member advanced before the solve? |
+|---|---|---|
+| `AdvanceOnce` (default) | What one real `advance()` call over the new interval delivers | Yes, once, then undone (rollback required) |
+| `PreviousWindowValue` | The interface value the previous period left behind | No |
+| `Extrapolate` | A degree-`predictor_extrapolation_order` polynomial fit through past converged period values | No |
+
+Rollback is required exactly when it is needed somewhere: `residual_path:
+Advance` re-advances every checkpointed member on every evaluation regardless
+of the predictor, so it always needs rollback. `residual_path: Direct` never
+re-advances a member during the solve at all; combined with `AdvanceOnce` it
+still needs rollback once, to undo the one advance the predictor itself asked
+for, but combined with `PreviousWindowValue`/`Extrapolate` nothing advances the
+member until the single committing evaluation at the converged iterate, so no
+member of the region needs `kCapabilityRollback` at all. In that combination,
+`evaluate_residual()`'s own contract -- leave the component bit-identical to
+how it found it -- is checked directly instead: a component that writes into
+its own registered `Provides` storage as a side effect of `evaluate_residual()`
+is refused with `E-NEWTON-DIRECT-MUTATION`.
+
+`PreviousWindowValue`/`Extrapolate` is implemented only for an ordinary
+(non-window) region selecting `AccelKind::Newton`: a Picard sweep always
+re-advances every checkpointed member every sweep regardless of what seeded
+the first one, and a window-scoped region already has its own, separate
+predictor ([](coupling-windows.md)'s own lagged-import/extrapolation
+machinery); either one declaring a `predictor` other than `AdvanceOnce` is
+refused at setup with `E-ITER-PREDICTOR-UNSUPPORTED`. The full derivation is
+in [](../dev/newton-krylov.md).
+
+![Newton iterations per coupling period on dn_heat's graph, by predictor](figures/coupling-predictor-iterations.png)
+
+The three predictors measured on `dn_heat`'s own graph (`residual_path: Direct`, 20 coupling
+periods, `rtol = 1e-8`): every predictor takes exactly 4 Newton steps in every period. On this
+problem the predictor choice does not change the iteration count -- the forcing `T1(t)`, `T2(t)`
+varies slowly enough, and Newton's basin wide enough, that a cold `AdvanceOnce` seed costs nothing
+over seeding from the previous period's value or an extrapolation of it. What the predictor
+changes here is not speed but the capability a region demands: with `PreviousWindowValue` or
+`Extrapolate`, `DirichletSlab` and `NeumannSlab` need no `kCapabilityRollback` at all for this
+region, where `AdvanceOnce` still needs the one rollback described above (observed directly:
+`Runner::stats().checkpoint_verifications` is 0 under `residual_path: Direct` for all three,
+because that counter instruments the Picard sweep loop's own restore path, which `Direct` never
+takes regardless of predictor). Data and driver: `tools/figures/drivers/coupling_data.cpp`'s
+`predictor-compare` mode.
 
 ## See also
 

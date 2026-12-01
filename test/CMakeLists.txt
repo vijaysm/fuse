@@ -513,6 +513,13 @@ fuse_add_gtest(num continuous_extension)
 # Clang toolchain need no separate -lpthread for <thread>.
 fuse_add_gtest(num line_search)
 fuse_add_gtest(num newton_krylov LIBS fuse::linalg)
+# fuse::num::solve<T> at T = float (the X5 stage of the S8 linalg track):
+# a diagonal quadratic system, the block-Jacobi preconditioner applied
+# directly, and the default_newton_atol/rtol/stol<T>() derivations
+# (including why rtol/stol use sqrt(u_T), not the same linear rescaling
+# default_newton_atol<T>()/krylov_defaults.hpp's rel_tol use).
+fuse_add_gtest(num newton_krylov_float LIBS fuse::linalg THROWS)
+fuse_add_gtest(num newton_attainable_accuracy LIBS fuse::linalg)
 # Dense Anderson
 # Type-II reference, checked against QuasiNewtonAccel's own IQN_ILS
 # path. Needs Eigen directly (ColPivHouseholderQR/JacobiSVD), same
@@ -951,7 +958,8 @@ target_include_directories(fuse_runtime_fixed_point_residual_test PRIVATE
 # (fuse_tests_gated_by below, mirroring the `if(FUSE_ENABLE_MOAB)` block
 # elsewhere in this file), because test/runtime/restart_test.cpp names
 # <fuse/restart_io/hdf5_restart_io.hpp>, built only under that option.
-fuse_tests_gated_by(FUSE_ENABLE_HDF5 runtime/restart_test.cpp runtime/typed_restart_hdf5_test.cpp)
+fuse_tests_gated_by(FUSE_ENABLE_HDF5 runtime/restart_test.cpp runtime/typed_restart_hdf5_test.cpp
+  runtime/restart_suspended_test.cpp)
 if(FUSE_ENABLE_HDF5)
   fuse_add_gtest(runtime restart LIBS fuse::runtime fuse::backend fuse::restart_io)
   target_include_directories(fuse_runtime_restart_test PRIVATE
@@ -962,6 +970,10 @@ if(FUSE_ENABLE_HDF5)
   # fuse_runtime_restart_test so that file's own includes never need
   # HDF5's own headers for the ordinary public-API tests.
   fuse_add_gtest(runtime typed_restart_hdf5 LIBS fuse::runtime fuse::restart_io ${FUSE_RESTART_HDF5_TARGET} MPI::MPI_C)
+  # Issue #17: the mid-period collective refusal (docs/dev/restart.md Section
+  # 1.1) -- a SELF-CONTAINED two-component graph (no examples/ header needed),
+  # so no extra include path beyond the default.
+  fuse_add_gtest(runtime restart_suspended LIBS fuse::runtime fuse::backend fuse::restart_io)
 endif()
 # Proves the graph-level trigger -- IterationBuilder::accelerate()/
 # ::newton() setting requires_residual_capability/requires_linearization_
@@ -1068,6 +1080,8 @@ fuse_tests_gated_by(FUSE_ENABLE_MPI
   parallel/nodal_remap_runner_test.cpp parallel/window_runner_mpi_test.cpp
   parallel/window_newton_mpi_test.cpp
   parallel/linalg_mpi_test.cpp parallel/brusselator_grid_mpi_test.cpp
+  parallel/basic_dist_vector_mpi_test.cpp parallel/basic_dist_vector_algebra_mpi_test.cpp
+  parallel/gmres_float_mpi_test.cpp parallel/dist_sparse_matrix_float_mpi_test.cpp
   parallel/schur_slab_mpi_test.cpp parallel/krylov_mpi_test.cpp
   parallel/derivative_gate_mpi_test.cpp parallel/participant_reducer_mpi_test.cpp
   parallel/restart_collective_mpi_test.cpp parallel/device_ghost_exchange_test.cpp
@@ -1092,6 +1106,21 @@ if(FUSE_ENABLE_MPI)
   # DistVector/DistSparseMatrix operations built on them, over a real
   # MPI_COMM_WORLD. RANKS 2 only: built here, run on the host.
   fuse_add_mpi_test(parallel linalg_mpi LIBS fuse::linalg RANKS 2 LABELS linalg)
+  # BasicDistVector<std::int64_t>'s byte-path ghost exchange
+  # (GhostExchanger::update_bytes), over a real MPI_COMM_WORLD. RANKS 2 3:
+  # built here, run on the host.
+  fuse_add_mpi_test(parallel basic_dist_vector_mpi LIBS fuse::linalg RANKS 2 3 LABELS linalg)
+  # BasicDistVector<float>'s reductions (dot/norm2/norm_inf, widened to
+  # double), over a real MPI_COMM_WORLD. RANKS 2 3: built here, run on the
+  # host.
+  fuse_add_mpi_test(parallel basic_dist_vector_algebra_mpi LIBS fuse::linalg RANKS 2 3 LABELS linalg)
+  # gmres() over BasicDistVector<float>, over a real MPI_COMM_WORLD.
+  # RANKS 2 3: built here, run on the host.
+  fuse_add_mpi_test(parallel gmres_float_mpi LIBS fuse::linalg RANKS 2 3 LABELS linalg)
+  # BasicDistSparseMatrix<float> (the X4 stage of the S8 linalg track):
+  # the periodic 1-D Laplacian, SSOR-preconditioned PCG, over a real
+  # MPI_COMM_WORLD. RANKS 2 3: built here, run on the host.
+  fuse_add_mpi_test(parallel dist_sparse_matrix_float_mpi LIBS fuse::linalg RANKS 2 3 LABELS linalg)
   # fuse::linalg::make_participant_set_reducer(),
   # over a REAL MPI_COMM_WORLD -- the Reducer window-/ordinary-Newton
   # regions build when RegionRuntime::participants is a proper subset of
@@ -1439,9 +1468,34 @@ fuse_add_gtest(linalg least_squares THROWS)
 # mismatches (DistVector::check_same_distribution,
 # DistSparseMatrix::apply/diagonal) as caller mistakes.
 fuse_add_gtest(linalg dist_vector THROWS)
+# BasicDistVector<T> for T other than double: storage and ghost
+# exchange only (dist_vector.hpp's own "TWO LEVELS" comment) -- on 1
+# rank (serial exchanger) and on 2/3 emulated ranks.
+fuse_add_gtest(linalg basic_dist_vector)
+# BasicDistVector<T> vector algebra: double (unchanged, against fixed
+# data) and float (reductions widened to double, a derived bound on 1/2/3
+# emulated ranks; axpy/scale elementwise in float, exact data).
+fuse_add_gtest(linalg basic_dist_vector_algebra)
 fuse_add_gtest(linalg dist_sparse_matrix THROWS)
+# BasicDistSparseMatrix<T> at T = float (the X4 stage of the S8 linalg
+# track): a genuinely distributed, non-diagonal SPD operator (the
+# periodic 1-D discrete Laplacian), built and applied natively in float
+# with a real GhostPattern, on 1/2/3 emulated ranks -- paired with
+# BasicJacobiPreconditioner<float>/BasicSsorPreconditioner<float> built
+# directly from this matrix, not from a double one.
+fuse_add_gtest(linalg dist_sparse_matrix_float)
 fuse_add_gtest(linalg comm)
+fuse_add_gtest(linalg collective_agreement)
+fuse_add_gtest(linalg emulated_ranks)
 fuse_add_gtest(linalg preconditioner THROWS)
+fuse_add_gtest(linalg gmres_attainable_accuracy)
+# gmres()/pcg() templated on the element type T (double, float):
+# double stays bit-for-bit unchanged (recorded from HEAD); float solves a
+# power-of-two diagonal SPD problem (kappa known exactly) with every
+# bound derived; the three preconditioners; attainable accuracy below
+# what float can certify; the type-dependent default tolerances; and
+# partition independence on 1/2/3 emulated ranks.
+fuse_add_gtest(linalg gmres_pcg_float)
 # Native preconditioned conjugate gradient and restarted,
 # right-preconditioned GMRES(m) (include/fuse/linalg/{pcg,gmres}.hpp),
 # checked one rank against Eigen::ConjugateGradient and Eigen's unsupported
@@ -1599,8 +1653,9 @@ if(FUSE_ENABLE_MPI)
 endif()
 fuse_add_gtest(backend supermesh THROWS)
 # Device-resident arcs: build_supermesh_weights' broad phase dispatches to
-# fuse::device::candidate_pairs for dim >= 2 when FUSE_EXECUTION_SPACE=device
-# (read via fuse::search::resolve_execution_space()); the clip stays host-only.
+# fuse::device::candidate_pairs, and (GitHub issue #15) the clip itself to
+# fuse::device::clip_measures, for dim >= 2 when FUSE_EXECUTION_SPACE=device
+# (read via fuse::search::resolve_execution_space()).
 # The SupermeshDevice.* rows (supermesh_test.cpp) set/restore the variable
 # themselves, so this twin additionally re-exercises every PRE-EXISTING row
 # in the file under the device interpreter.
@@ -1625,6 +1680,12 @@ target_include_directories(fuse_backend_supermesh_test PRIVATE ${CMAKE_SOURCE_DI
 # build_supermesh_weights, not wired into it -- see this header's own comment
 # for the r3d/r2d device-feasibility finding.
 fuse_add_gtest(backend supermesh_candidates_device)
+# GitHub issue #15: the hand-ported r3d/r2d clip kernel
+# (supermesh_clip_device.hpp) checked directly on Host and Device spaces
+# against a from-scratch host reference (not against supermesh.cpp's own
+# private intersect(), which is translation-unit-local -- same reasoning as
+# supermesh_candidates_device above).
+fuse_add_gtest(backend supermesh_clip_device)
 
 # Soma-import port (docs/dev/soma-import.md, RemapApply.* rows): fuse::apply_weights()'s
 # own E-REMAP-ARG/E-REMAP-COO contract, exercised directly -- see the file's own header
@@ -1792,6 +1853,70 @@ endif()
 # device. nvcc-specific, so registered only when Kokkos has the CUDA backend.
 # The pair has the same shape as field.compile_fail.dangling_span: the control
 # is the same kernel calling a KOKKOS_INLINE_FUNCTION and MUST build.
+# dist_vector.hpp's own VectorAlgebraElement concept and trivially-
+# copyable static_assert, both refusals a virtual-function-deletion-
+# style rule cannot express and so can only be tested by failing to
+# compile -- the SAME pairing shape field.compile_fail.dangling_span
+# uses above: a WILL_FAIL target and a same-shape control that MUST
+# build, so the failure is known to be about the element type, not a
+# typo or a missing include.
+foreach(case compile_fail_int64_vector_algebra compile_ok_double_vector_algebra
+             compile_ok_float_vector_algebra
+             compile_fail_non_trivial_element compile_ok_trivial_element)
+  add_executable(fuse_linalg_${case} EXCLUDE_FROM_ALL linalg/${case}.cpp)
+  target_link_libraries(fuse_linalg_${case} PRIVATE fuse::linalg)
+endforeach()
+
+add_test(NAME linalg.compile_fail.int64_vector_algebra
+  COMMAND ${CMAKE_COMMAND} --build ${CMAKE_BINARY_DIR}
+          --target fuse_linalg_compile_fail_int64_vector_algebra)
+set_tests_properties(linalg.compile_fail.int64_vector_algebra PROPERTIES
+  WILL_FAIL TRUE LABELS "compile_fail" RESOURCE_LOCK fuse_build_tree)
+if(_fuse_nested_build_env_mods)
+  set_tests_properties(linalg.compile_fail.int64_vector_algebra PROPERTIES
+    ENVIRONMENT_MODIFICATION "${_fuse_nested_build_env_mods}")
+endif()
+
+add_test(NAME linalg.compile_ok.double_vector_algebra
+  COMMAND ${CMAKE_COMMAND} --build ${CMAKE_BINARY_DIR}
+          --target fuse_linalg_compile_ok_double_vector_algebra)
+set_tests_properties(linalg.compile_ok.double_vector_algebra PROPERTIES
+  LABELS "compile_fail" RESOURCE_LOCK fuse_build_tree)
+if(_fuse_nested_build_env_mods)
+  set_tests_properties(linalg.compile_ok.double_vector_algebra PROPERTIES
+    ENVIRONMENT_MODIFICATION "${_fuse_nested_build_env_mods}")
+endif()
+
+add_test(NAME linalg.compile_ok.float_vector_algebra
+  COMMAND ${CMAKE_COMMAND} --build ${CMAKE_BINARY_DIR}
+          --target fuse_linalg_compile_ok_float_vector_algebra)
+set_tests_properties(linalg.compile_ok.float_vector_algebra PROPERTIES
+  LABELS "compile_fail" RESOURCE_LOCK fuse_build_tree)
+if(_fuse_nested_build_env_mods)
+  set_tests_properties(linalg.compile_ok.float_vector_algebra PROPERTIES
+    ENVIRONMENT_MODIFICATION "${_fuse_nested_build_env_mods}")
+endif()
+
+add_test(NAME linalg.compile_fail.non_trivial_element
+  COMMAND ${CMAKE_COMMAND} --build ${CMAKE_BINARY_DIR}
+          --target fuse_linalg_compile_fail_non_trivial_element)
+set_tests_properties(linalg.compile_fail.non_trivial_element PROPERTIES
+  WILL_FAIL TRUE LABELS "compile_fail" RESOURCE_LOCK fuse_build_tree)
+if(_fuse_nested_build_env_mods)
+  set_tests_properties(linalg.compile_fail.non_trivial_element PROPERTIES
+    ENVIRONMENT_MODIFICATION "${_fuse_nested_build_env_mods}")
+endif()
+
+add_test(NAME linalg.compile_ok.trivial_element
+  COMMAND ${CMAKE_COMMAND} --build ${CMAKE_BINARY_DIR}
+          --target fuse_linalg_compile_ok_trivial_element)
+set_tests_properties(linalg.compile_ok.trivial_element PROPERTIES
+  LABELS "compile_fail" RESOURCE_LOCK fuse_build_tree)
+if(_fuse_nested_build_env_mods)
+  set_tests_properties(linalg.compile_ok.trivial_element PROPERTIES
+    ENVIRONMENT_MODIFICATION "${_fuse_nested_build_env_mods}")
+endif()
+
 if(TARGET Kokkos::CUDA)
   foreach(case compile_fail_device_host_call compile_ok_device_host_call)
     add_executable(fuse_base_${case} EXCLUDE_FROM_ALL base/${case}.cpp)
@@ -2358,6 +2483,27 @@ foreach(_fuse_dep IN ITEMS Kokkos fmt Eigen3 yaml-cpp)
   endif()
 endforeach()
 
+# This configure's own C/C++ (and Fortran, where enabled) compilers,
+# forwarded to run-smoke-test.cmake's nested consumer configure the same
+# way CMAKE_PREFIX_PATH already is, just below. Without this, that nested
+# `cmake -S ... -B ...` call picks CMake's own default compiler for the
+# invoking shell's environment rather than the one this build actually
+# used -- on a host whose default `c++` predates C++20 (perlmutter's
+# /usr/bin/c++, GCC 7.5, when this configure itself used the Cray `CC`
+# wrapper), the consumer's `cxx_std_20` requirement then fails to compile
+# even though the installed package it is linking is fine. CMAKE_Fortran_
+# COMPILER is only ever defined when Fortran is an enabled language of
+# THIS configure (FUSE_ENABLE_FORTRAN and a working compiler found); the
+# consumer project here is C++-only, so forwarding it is harmless either
+# way, but guarded rather than forwarded unconditionally so an empty
+# string is never passed as a compiler override.
+set(_fuse_consumer_compiler_args
+  "-DCMAKE_C_COMPILER=${CMAKE_C_COMPILER}"
+  "-DCMAKE_CXX_COMPILER=${CMAKE_CXX_COMPILER}")
+if(CMAKE_Fortran_COMPILER)
+  list(APPEND _fuse_consumer_compiler_args "-DCMAKE_Fortran_COMPILER=${CMAKE_Fortran_COMPILER}")
+endif()
+
 add_test(NAME install.consumer_find_package
   # -D arguments MUST precede -P: cmake only honours -D definitions that
   # appear before the script argument on its command line.
@@ -2370,7 +2516,9 @@ add_test(NAME install.consumer_find_package
           -DCMAKE_GENERATOR=${CMAKE_GENERATOR}
           "-DCMAKE_PREFIX_PATH=${CMAKE_PREFIX_PATH}"
           "-DFUSE_CONSUMER_DEP_ARGS=${_fuse_consumer_dep_args}"
+          "-DFUSE_CONSUMER_COMPILER_ARGS=${_fuse_consumer_compiler_args}"
           "-DFUSE_WITH_PHYSICS_KIT=${FUSE_ENABLE_PHYSICS_KIT}"
+          "-DFUSE_WITH_PETSC=${FUSE_ENABLE_PETSC}"
           -P ${CMAKE_CURRENT_SOURCE_DIR}/install_consumer/run-smoke-test.cmake
 )
 set_tests_properties(install.consumer_find_package PROPERTIES

@@ -1,6 +1,6 @@
 # Brusselator: multirate implicit coupling and separately built executables
 
-`examples/brusselator/` couples a multirate 2D Brusselator reaction–diffusion model on two
+`examples/brusselator/` couples a multirate 2D Brusselator reaction--diffusion model on two
 independent native meshes. Read this page if you want a worked example of a multirate implicit
 (Picard, Aitken, quasi-Newton or Newton) coupling with conservative remap between non-matching
 meshes, of a grid-decomposed participant with a pluggable diffusion solver, or of a coupling split
@@ -34,7 +34,7 @@ at `(0.3, 0.6)` for `t >= 1.1`, and zero elsewhere and before. Defaults: `nx_u=n
 
 U and V each run their own backward-Euler time loop at their own step size on their own mesh. They
 exchange one shared reaction rate `q` once per coupling window, through the conservative
-(area-overlap, mean-preserving) supermesh remap `P[T,S] = area(T∩S)/area(T)`.
+(area-overlap, mean-preserving) supermesh remap `P[T,S] = area(T intersect S)/area(T)`.
 
 ## Run it in one process
 
@@ -135,10 +135,10 @@ U's and V's components each run on however many ranks the graph gives them.
 ## Newton acceleration
 
 `--accel newton` (with `--driver runner` only; `--driver window` refuses it with `E-ACCEL-KIND`)
-solves each coupling window as one Newton–Krylov problem instead of a Picard/Aitken/IQN sweep.
+solves each coupling window as one Newton--Krylov problem instead of a Picard/Aitken/IQN sweep.
 `--iteration-mode gauss-seidel` and `--no-block-jacobi` (the per-species physics-based
 preconditioner, on by default) are available under every `--accel` value. For this example
-`NewtonConfig::eta_min` is set to `1e-4`; without a floor on the Eisenstat–Walker forcing term the
+`NewtonConfig::eta_min` is set to `1e-4`; without a floor on the Eisenstat--Walker forcing term the
 first window's linear solve can stall once the requested accuracy falls below the noise of the
 finite-difference Jacobian action.
 
@@ -164,7 +164,7 @@ participant is refused.
 ### PETSc substrate
 
 `--substrate petsc` (read only under `--accel newton`) solves the identical window problem with
-PETSc's `SNESNEWTONLS` (`fuse::petsc::solve()`) instead of the native Jacobian-free Newton–Krylov
+PETSc's `SNESNEWTONLS` (`fuse::petsc::solve()`) instead of the native Jacobian-free Newton--Krylov
 coupler. It needs a build configured with `-DFUSE_ENABLE_PETSC=ON`; without it the flag is refused
 with `E-NEWTON-PETSC-UNAVAILABLE`. The PETSc solve always runs on `MPI_COMM_SELF`.
 
@@ -264,7 +264,7 @@ implementation of the same model with its own mesh and remap.
 
 | Category | Quantity | Value |
 |---|---|---:|
-| Weights vs. an independent oracle | max\|FUSE − oracle\|, V→U / U→V | 4.707e-14 / 1.061e-13 |
+| Weights vs. an independent oracle | max\|FUSE - oracle\|, V->U / U->V | 4.707e-14 / 1.061e-13 |
 | | `P.1=1` and `area_target^T.P=area_source^T` | hold in both directions |
 | Defaults, `--end 0.1` | `final_mean_u`: FUSE / reference / \|diff\| | 1.52801298656 / 1.5280505999004665 / 3.761e-5 |
 | | `final_mean_v`: FUSE / reference / \|diff\| | 2.02340201528 / 2.0233654055333425 / 3.661e-5 |

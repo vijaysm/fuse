@@ -1,6 +1,6 @@
 # FUSE
 
-**F**lexible, **U**nified, **S**calable **E**xchange — a C++20 library for coupling multiphysics
+**F**lexible, **U**nified, **S**calable **E**xchange -- a C++20 library for coupling multiphysics
 and multiscale simulations. Portable by construction, performant by measurement.
 
 You describe a coupled simulation as a graph of components, the fields they exchange and the
@@ -13,6 +13,7 @@ many MPI ranks, in one executable or several.
 :maxdepth: 2
 
 user/index
+user/capabilities
 user/getting-started
 user/concepts
 user/cookbook
@@ -53,6 +54,7 @@ user/linear-algebra
 user/integrators
 user/physics-kit
 user/interface-transfer
+user/fe-field-transfer
 user/gray-scott
 user/brusselator
 user/fsi-channel

@@ -46,7 +46,17 @@ rank and on many.
 
 ## `DistVector`
 
-A row-distributed vector: owned entries first, ghosts after.
+A row-distributed vector: owned entries first, ghosts after. `DistVector`
+is `fuse::linalg::BasicDistVector<double>` -- the template parameter is
+open to any trivially copyable element type for storage and ghost
+exchange (construction, `data()`, `update_ghosts()`, `copy_from()`,
+`set_zero()`), but the arithmetic below (`axpy`, `scale`, `dot`, `norm2`,
+`norm_inf`) is defined only for element types with a working cross-rank
+reduction, which is `double` and `float` -- a `BasicDistVector<
+std::int64_t>` compiles and exchanges ghosts; calling `.dot()` on one does
+not. For `float`, `dot`/`norm2`/`norm_inf` widen every element to `double`
+before any arithmetic (exact, for the reason `docs/dev/linalg-distributed.md`
+derives) and return `double`; `axpy`/`scale` stay in `float`.
 
 ```cpp
 const std::size_t n = 8;
@@ -96,25 +106,38 @@ computes y = A x (refreshing `x`'s ghosts first), `diagonal(d)` extracts the dia
 
 ## Operators and preconditioners
 
-The solvers are templates over two concepts, so a matrix, a lambda or your own class all fit:
+The solvers, `LinearOperator`, and `Preconditioner` are templates on an element type `T` (`double` or
+`float`), deduced from the `BasicDistVector<T>&` arguments -- a matrix, a lambda, or your own class
+all fit, for either `T`:
 
 ```cpp
-template <class T>
-concept LinearOperator = requires(const T& op, DistVector& x, DistVector& y) {
+template <class Op, class T>
+concept LinearOperator = requires(const Op& op, BasicDistVector<T>& x, BasicDistVector<T>& y) {
   { op.apply(x, y) } -> std::same_as<Result<void>>;
 };
 ```
 
-`Preconditioner` has the same shape. Ready-made implementations:
+`Preconditioner<P, T>` has the same shape. `DistVector` is the `T = double` alias, and so are
+`MatrixFreeOperator`, `IdentityPreconditioner`, `JacobiPreconditioner`, and `SsorPreconditioner` below
+-- an existing `double` call site needs no change. Ready-made implementations:
 
 | Type | Use |
 |---|---|
-| `MatrixFreeOperator(std::function<Result<void>(DistVector&, DistVector&)>)` | wrap any action as an operator |
-| `IdentityPreconditioner{}` | no preconditioning |
-| `JacobiPreconditioner::from_matrix(a)` | inverse diagonal; a zero diagonal entry is `E-LINALG-ZERO-DIAGONAL` |
+| `BasicMatrixFreeOperator<T>(std::function<Result<void>(BasicDistVector<T>&, BasicDistVector<T>&)>)`, alias `MatrixFreeOperator = BasicMatrixFreeOperator<double>` | wrap any action as an operator, in either `T` |
+| `BasicIdentityPreconditioner<T>{}`, alias `IdentityPreconditioner` | no preconditioning |
+| `BasicJacobiPreconditioner<T>::from_matrix(a)`, alias `JacobiPreconditioner` | inverse diagonal; a zero diagonal entry is `E-LINALG-ZERO-DIAGONAL` |
+| `BasicSsorPreconditioner<T>::from_matrix(a, omega)`, alias `SsorPreconditioner` | symmetric Gauss-Seidel sweep with relaxation `omega` |
 | `fuse::num::BlockJacobiPreconditioner::from_blocks(blocks, n)` | block-diagonal from `PreconditionerBlock{offset, length, apply}` entries that must tile `[0, n)` exactly (`E-NEWTON-PRECOND-COVERAGE`) |
 
-Every solver returns a `SolverReport{iterations, residual_norm, converged}`.
+`DistSparseMatrix` is itself `BasicDistSparseMatrix<double>`: the matrix is a template on the CSR
+value type `T` too (`double` or `float`), with assembly (`Triplet::value`, always `double`) and the
+ghost pattern unchanged for either `T` (`docs/dev/linalg-distributed.md`). `a` above is a
+`BasicDistSparseMatrix<T>` matching the preconditioner's own `T`; a float Jacobi or SSOR
+preconditioner widens `a`'s already-`T` entries to `double` for the division/zero-check and casts the
+result to `T` once, at `from_matrix()`, not on every `apply()` (both are numerically identical; see
+`docs/dev/linalg-distributed.md`). Every solver returns a
+`SolverReport{iterations, residual_norm, converged}`; `residual_norm` is always `double`, for either
+`T`.
 
 ## Krylov solvers: `pcg` and `gmres`
 
@@ -154,19 +177,65 @@ gmres: 4 iterations, x[0] = 4
 | | `pcg` | `gmres` |
 |---|---|---|
 | Signature | `pcg(op, precond, x, b, PcgOptions = {})` | `gmres(op, precond, x, b, GmresOptions = {})` |
-| Options | `rel_tol = 1e-10`, `max_iterations = 1000`, `monitor` | the same plus `restart = 30` |
-| Requires | symmetric positive definite operator, symmetric preconditioner | any operator; right-preconditioned (z = M⁻¹v, w = Az) |
-| Convergence | relative to ‖b‖; the true residual is recomputed before convergence is accepted | the same; `restart < 1` is `E-LINALG-OPTIONS` |
-| Failure | `E-LINALG-NO-CONVERGENCE` after `max_iterations`, with the last relative residual in the message | the same |
+| Options | `rel_tol`, `max_iterations = 1000`, `monitor` | the same plus `restart = 30` |
+| Requires | symmetric positive definite operator, symmetric preconditioner | any operator; right-preconditioned (z = M^-1 v, w = Az) |
+| Convergence | relative to ||b||; the true residual is recomputed before convergence is accepted | the same; `restart < 1` is `E-LINALG-OPTIONS` |
+| Failure | `E-LINALG-NO-CONVERGENCE` after `max_iterations`, with the last relative residual in the message | the same; `E-LINALG-ATTAINABLE-ACCURACY` when the operator's own error prevents the tolerance from being reached (below) |
+
+Both `T = double` and `T = float` are supported, `T` deduced from `x`/`b`'s own element type; a
+restated member default on `PcgOptions`/`GmresOptions` cannot see the caller's `T` (a struct's default
+member initialiser cannot depend on the calling function's template parameter), so the member default
+shown above is only ever the `double` value, `1e-10`. Omitting `opt` entirely gets
+`default_rel_tol<T>()` (`krylov_defaults.hpp`) instead -- `1e-10` for `double`, `5.3687091200e-04` for
+`float` (both scale `T`'s own unit roundoff against the same anchor; see `docs/dev/
+linalg-distributed.md` for the formula). Writing `opt.rel_tol` explicitly always means exactly that
+`double` value, for every `T`. `gmres`'s breakdown threshold follows the same pattern:
+`default_gmres_breakdown_threshold<T>()` is `1e-14` for `double`, `5.3687091200e-06` for `float`.
 
 A zero right-hand side returns immediately with x = 0 and `converged = true`. `monitor(iteration,
 residual_norm)` is called at every iteration when set.
 
+**Attainable accuracy.** An operator that is applied inexactly -- a finite-differenced Jacobian
+action, a reduced-precision kernel -- limits how small the true residual `b - A x` can become. `gmres`
+detects this instead of iterating to `max_iterations`: when its recurrence reports a reduction over a
+restart cycle but the recomputed residual is no smaller than the one that cycle began from, it stops
+and leaves `x` at that cycle-start iterate. By default this is a failure,
+`E-LINALG-ATTAINABLE-ACCURACY`, with both residuals in the message; ask for a looser tolerance or a
+more accurate operator. A caller with its own convergence test on an outer residual sets
+`GmresOptions::return_at_attainable_accuracy = true` and receives a report with `converged = false`
+and `at_attainable_accuracy = true` instead. Stagnation of a short restart cycle on a hard problem is
+a different condition and still ends in `E-LINALG-NO-CONVERGENCE`; increase `restart`.
+
+**Residual histories, `T = double` and `T = float`, at several rank counts.** The figure below is from
+`gmres()` (Jacobi-preconditioned) and `pcg()` (SSOR-preconditioned) on the row-distributed periodic
+1-D Laplacian built the same way as the `DistSparseMatrix` section above, `global_n = 240`, run at 1, 2
+and 4 MPI ranks with `opt.rel_tol = default_rel_tol<T>()` (the previous section's own default). The
+float solves stop several iterations earlier than the double ones, at float's own looser default
+tolerance, not because the solver treats `T = float` any differently. `gmres`'s own residual history
+is bit for bit the same at 1, 2 and 4 ranks (the Jacobi preconditioner it uses scales each owned row
+by its own reciprocal diagonal, needing no cross-rank communication at all, and the Arnoldi
+recurrence itself reduces the same dot products regardless of partition), so the plot below shows
+that single curve. `pcg`'s own history is NOT close across partitions -- `SsorPreconditioner` reads
+only its own rank's local diagonal block, so at more than one rank it is BLOCK-JACOBI ACROSS RANKS
+with SSOR WITHIN each block, a genuinely different (still symmetric positive definite)
+preconditioner from the single-rank SSOR it reduces to at one rank, not an approximation of it (the
+Limitations section of [](physics-kit.md) states the same fact about the same preconditioner). The
+relative residual after one iteration differs by close to a factor of 10 between 1 and 4 ranks here,
+though PCG still converges in a comparable number of iterations at every rank count tried (9 for
+double; 3 or 4 for float); the plot shows its own 4-rank run.
+
+![GMRES and PCG relative residual vs. iteration, double vs. float](figures/solvers-gmres-pcg-residuals.png)
+
+*gmres() (Jacobi, rank-independent to round-off) and pcg() (SSOR, shown at 4 ranks; SSOR itself is
+a different, partition-dependent preconditioner at more than one rank) on the periodic 1-D
+Laplacian, global_n=240: double reaches rel_tol=1e-10 in 21 (gmres) and 9 (pcg) iterations, float
+reaches its own rel_tol=5.37e-04 in 5 (gmres) and 4 (pcg) iterations.*
+
 ## Schur slab solver
 
 `fuse::linalg::SchurSlabSolver` (`fuse/linalg/schur_slab.hpp`) is an exact distributed direct
-solver for one specific operator: `A = I − coefficient · L_h` with `L_h` the periodic five-point
-Laplacian on an `nx × ny` cell grid, rows partitioned into contiguous row bands of `j`. Each rank
+solver for one specific operator: `A = I - coefficient * L_h` with `L_h` the periodic five-point
+Laplacian on an `nx x ny` cell grid, rows partitioned into contiguous row bands of `j`. Each rank
 calls `SchurSlabSolver::factor(nx, ny, j_lo, j_hi, coefficient, RowOwnership, reducer)` once and
 `solve(rhs_owned, x_owned)` per right-hand side. It needs the Eigen linear-algebra backend: with
 `FUSE_LINALG_BACKEND=builtin`, `factor()` refuses:
@@ -186,8 +255,8 @@ makes it converge to the wrong place. `fuse/linalg/derivative_gate.hpp` holds th
 you can run on your own operator in a unit test. They work on plain `std::span<double>` /
 `std::vector<double>` through `HostApplyFn`, `HostVectorFn` and `HostJacobianActionFn`.
 
-**Adjoint identity.** Checks ⟨A x, y⟩ = ⟨x, Aᵀ y⟩ to within c · ε · ‖A‖ · ‖x‖ · ‖y‖, with c =
-`kAdjointGateConstant` (50) by default and ‖A‖ estimated by power iteration on AᵀA
+**Adjoint identity.** Checks <A x, y> = <x, A^T y> to within c * eps * ||A|| * ||x|| * ||y||, with c =
+`kAdjointGateConstant` (50) by default and ||A|| estimated by power iteration on A^TA
 (`estimate_operator_norm`):
 
 ```cpp
@@ -215,7 +284,7 @@ adjoint gate: defect 0 <= bound 1.83511e-13 -> passed
 `AdjointGateResult` carries `defect`, `bound`, `norm_est`, `x_norm`, `y_norm` and `passed`. A
 shape mismatch is `E-GATE-ADJOINT-SHAPE` (`E-GATE-NORM-SHAPE` for the norm estimate).
 
-**Taylor remainder.** Measures the order of ‖F(x + h v) − F(x) − h J v‖ over `ndecades` decades of
+**Taylor remainder.** Measures the order of ||F(x + h v) - F(x) - h J v|| over `ndecades` decades of
 h starting at `h0`. A correct Jacobian action gives order 2 until round-off takes over; a wrong one
 gives order 1. The round-off plateau is detected (`plateau_drop`) and excluded from the fit:
 
@@ -238,7 +307,7 @@ taylor remainder: observed order 2.0323 from 8 points, round-off floor 1.57967e-
 
 **Matrix-free agreement.** `matrix_free_agreement(rows, cols, a, b, n_vectors, norm_est, c, seed)`
 applies two operators that should be equal (an assembled matrix and a matrix-free action, say) to
-`n_vectors` random vectors and reports the worst defect against c · ε · ‖A‖ · ‖x‖, with c =
+`n_vectors` random vectors and reports the worst defect against c * eps * ||A|| * ||x||, with c =
 `kMatrixFreeAgreementConstant` (20). Shape mismatch is `E-GATE-AGREE-SHAPE`.
 
 :::{tip}
@@ -250,7 +319,7 @@ wrong Jacobians that measure order 1.
 
 ## Newton-Krylov: `fuse::num::solve`
 
-The native solver is Jacobian-free Newton-Krylov: each Newton step solves J δ = −F with GMRES, where
+The native solver is Jacobian-free Newton-Krylov: each Newton step solves J delta = -F with GMRES, where
 J v is approximated by a finite difference of F (`MffdJacobianAction`), the GMRES tolerance follows
 an Eisenstat-Walker forcing sequence, and the step length comes from a line search.
 
@@ -294,36 +363,68 @@ newton: ConvergedAbsolute in 21 steps, 1006 F evaluations, |F| 3.88603 -> 5.0758
 ```
 
 The arctangent from a starting point of 20 is the classic case where the full Newton step
-overshoots: the line search takes short steps (λ ≈ 0.02–0.3) for a dozen iterations, then the
+overshoots: the line search takes short steps (lambda ~ 0.02-0.3) for a dozen iterations, then the
 quadratic phase takes over and `eta` drops to its floor.
+
+**`T = double` and `T = float`, same starting point, every tolerance at its default.** The figure
+below runs the identical arctangent system with `opt` omitted entirely, so `atol`/`rtol`/`stol` and
+`gmres.rel_tol` come from `default_newton_atol<T>()` and its siblings rather than the tight,
+explicitly-written values above. `float` tracks `double` closely while `|F|` is still well above
+either type's own unit roundoff, then stops several iterations earlier, at its own looser default
+tolerance -- the same point the "Omitting `opt`" paragraph above makes for `pcg`/`gmres`, carried
+through the whole nonlinear solve.
+
+![Newton-Krylov residual history, double vs. float](figures/solvers-newton-krylov-residuals.png)
+
+*fuse::num::solve() on the arctangent system, starting point 20, opt omitted: double converges
+(ConvergedRelative) in 20 steps, |F| 3.886 -> 5.95e-10; float also reaches ConvergedRelative, in
+18 steps, at its own looser default rtol, |F| 3.886 -> 2.41e-04.*
 
 ### The call
 
 ```cpp
-Result<NewtonResult> solve(const ResidualFn& f, DistVector& x,
+template <class T>
+Result<NewtonResult> solve(const ResidualFn& f, BasicDistVector<T>& x,
                            const PreconditionerApplyFn& precond_apply,
                            const RefreshPreconditionerFn& refresh_precond,
                            const NewtonKrylovOptions& opt = {});
 ```
 
-- `ResidualFn` is `std::function<Result<void>(DistVector& x, DistVector& Fx)>`. An error from it
-  ends the solve with `NewtonStatus::DivergedFunctionError`.
-- `precond_apply` (`Result<void>(DistVector& r, DistVector& z)`) and `refresh_precond`
-  (`Result<void>(const DistVector& x, const DistVector& fx)`) may both be `nullptr` for
+- `solve` is templated on the element type `T` (`double` or `float`), deduced from `x` alone --
+  `BasicResidualFn<T>`, `BasicPreconditionerApplyFn<T>` and `BasicRefreshPreconditionerFn<T>` are the
+  `T`-templated callable aliases; `ResidualFn`, `PreconditionerApplyFn` and `RefreshPreconditionerFn`
+  are their `T = double` instantiations, so an existing `double` call site needs no change (a raw
+  lambda or `nullptr` for `precond_apply`/`refresh_precond` still works at either `T`). The MFFD
+  Jacobian action and the block-Jacobi preconditioner run in `T`; every reduction, norm, forcing term
+  and tolerance test (`atol`/`rtol`/`stol`/`divergence_tolerance`) stays `double`, since
+  `BasicDistVector<T>::norm2()`/`dot()` already return `double` for either `T`.
+- `BasicResidualFn<T>` is `std::function<Result<void>(BasicDistVector<T>& x, BasicDistVector<T>& Fx)>`.
+  An error from it ends the solve with `NewtonStatus::DivergedFunctionError`.
+- `precond_apply` (`Result<void>(BasicDistVector<T>& r, BasicDistVector<T>& z)`) and `refresh_precond`
+  (`Result<void>(const BasicDistVector<T>& x, const BasicDistVector<T>& fx)`) may both be `nullptr` for
   unpreconditioned JFNK. The refresh runs before the first step and every
   `preconditioner_lag` steps after.
 - On return `x` is always a point at which F was evaluated. Divergence is reported in `status`,
   not as an error.
+- When a caller omits `opt`, `atol`/`rtol`/`stol` and `gmres.rel_tol` come from
+  `default_newton_atol<T>()`/`default_newton_rtol<T>()`/`default_newton_stol<T>()`/
+  `fuse::linalg::default_rel_tol<T>()`: `double` keeps the historical literals below unchanged;
+  `float`'s `atol` is that same literal rescaled by the ratio of unit roundoffs
+  (`docs/dev/linalg-distributed.md`'s own derivation), while `rtol`/`stol` use `sqrt(u_float)`
+  instead -- the historical `1e-8` is already a "sqrt(eps)"-scale heuristic, not an
+  epsilon-anchored one, so the same linear rescaling would put a `float` default ABOVE 1 (see
+  `docs/dev/newton-krylov.md` for the full argument). A caller that names `opt` explicitly always
+  gets exactly the values written there, for either `T`.
 
 ### `NewtonKrylovOptions`
 
 | Field | Default | Meaning |
 |---|---|---|
-| `atol`, `rtol`, `stol` | `1e-50`, `1e-8`, `1e-8` | stop on ‖F‖ ≤ atol, ‖F‖ ≤ rtol ‖F₀‖, or a step shorter than stol relative to ‖x‖ |
-| `divergence_tolerance` | `1e4` | `DivergedResidualGrowth` when ‖F‖ exceeds this multiple of ‖F₀‖ |
+| `atol`, `rtol`, `stol` | `1e-50`, `1e-8`, `1e-8` | stop on ||F|| <= atol, ||F|| <= rtol ||F_0||, or a step shorter than stol relative to ||x|| |
+| `divergence_tolerance` | `1e4` | `DivergedResidualGrowth` when ||F|| exceeds this multiple of ||F_0|| |
 | `max_nonlinear_iterations` | `50` | `DivergedMaxIterations` |
 | `max_function_evaluations` | `10000` | `DivergedFunctionCount`; MFFD evaluations count |
-| `mffd` | `MffdOptions{}` | `error_rel` (√ε) and `min_direction_norm` for the finite-difference step h |
+| `mffd` | `MffdOptions{}` | `error_rel` (sqrt(eps)) and `min_direction_norm` for the finite-difference step h |
 | `forcing` | `EisenstatWalkerOptions{}` | see below |
 | `gmres` | `GmresOptions{}` | the inner solver's restart and iteration budget; `rel_tol` is overridden by the forcing term |
 | `line_search` | `LineSearchOptions{}` | see below |
@@ -331,28 +432,36 @@ Result<NewtonResult> solve(const ResidualFn& f, DistVector& x,
 
 `NewtonResult` carries `status`, `iterations`, `function_evaluations`, `initial_residual_norm`,
 `final_residual_norm` and a `trace` of `NewtonIterationRecord`s (`norm_f`, `eta`,
-`gmres_iterations`, `gmres_residual_norm`, `mffd_steps`, `line_search_status`,
-`line_search_lambda`, `preconditioner_refreshed`). `is_converged(status)` and
+`gmres_iterations`, `gmres_residual_norm`, `linear_solve_at_attainable_accuracy`, `mffd_steps`,
+`line_search_status`, `line_search_lambda`, `preconditioner_refreshed`). `is_converged(status)` and
 `is_diverged(status)` classify the `NewtonStatus` values `ConvergedAbsolute`, `ConvergedRelative`,
 `ConvergedStep`, `DivergedFunctionCount`, `DivergedLineSearch`, `DivergedResidualGrowth`,
 `DivergedLinearSolve`, `DivergedMaxIterations` and `DivergedFunctionError`.
 
 ### Eisenstat-Walker forcing
 
-The GMRES relative tolerance η_k at step k is chosen from the nonlinear progress rather than fixed:
+The GMRES relative tolerance eta_k at step k is chosen from the nonlinear progress rather than fixed:
 
-| `EisenstatWalkerChoice` | η_k |
+| `EisenstatWalkerChoice` | eta_k |
 |---|---|
 | `Constant` | `eta_constant` (0.1) every step |
-| `Choice1` | `|‖F_k‖ − ‖F_{k−1} + J_{k−1} d_{k−1}‖| / ‖F_{k−1}‖`, how well the last linear model predicted the new residual |
-| `Choice2` (default) | `gamma · (‖F_k‖ / ‖F_{k−1}‖)^alpha`, with `gamma = 0.9`, `alpha = 2` |
+| `Choice1` | `|||F_k|| - ||F_{k-1} + J_{k-1} d_{k-1}||| / ||F_{k-1}||`, how well the last linear model predicted the new residual |
+| `Choice2` (default) | `gamma * (||F_k|| / ||F_{k-1}||)^alpha`, with `gamma = 0.9`, `alpha = 2` |
 
 `eta_initial = 0.3` starts the sequence, `eta_max = 0.9` caps it and `eta_min = 0` floors it. The
-over-solving safeguard raises η_k to at least `gamma · η_{k−1}^alpha` whenever that value exceeds
+over-solving safeguard raises eta_k to at least `gamma * eta_{k-1}^alpha` whenever that value exceeds
 `safeguard_threshold = 0.1`, so one lucky step cannot demand an unreasonably tight linear solve on
-the next. A floor of
-`eta_min = 1e-4` keeps GMRES from chasing the noise floor of the finite-difference Jacobian; the
-Brusselator and PETSc reaction-diffusion examples both set it. `eisenstat_walker_eta(opt, k,
+the next.
+
+A forcing term can fall below the accuracy of the finite-difference Jacobian action. The linear solve
+then stops at its attainable accuracy (above) and `solve` takes the step it returns, an inexact Newton
+step whose effective forcing term is `gmres_residual_norm / norm_f`; convergence is judged on `||F||`
+as for any other step, and the trace records it in `linear_solve_at_attainable_accuracy`. The result
+is `DivergedLinearSolve` only if that linear solve did not reduce the linear residual at all, or its
+step did not reduce `||F||`. No floor is needed for convergence. A floor of `eta_min = 1e-4` is still
+worth setting where a residual evaluation is expensive, because it stops GMRES from spending restart
+cycles on a tolerance it cannot reach: the Brusselator example converges to the same result without
+it in about twice the time. `eisenstat_walker_eta(opt, k,
 eta_prev, norm_fk, norm_fkm1, linear_residual_prev)` computes one value if you want the formula on
 its own.
 
@@ -362,11 +471,11 @@ its own.
 
 | `LineSearchKind` | Function | Behaviour |
 |---|---|---|
-| `BT` (default) | `backtracking_line_search(f0, MeritFn, opts)` | Armijo backtracking on f(λ) = ½‖F(x + λd)‖²; `armijo_alpha = 1e-4`, `lambda_min = 1e-12`, `max_backtracks = 40`, safeguarded quadratic/cubic interpolation within `[safeguard_low, safeguard_high]` = [0.1, 0.5] |
-| `CP` | `critical_point_line_search(g0, DirectionalFn, opts)` | secant iteration on ⟨F(x + λd), d⟩ = 0; `secant_tol = 1e-10`, `max_secant_steps = 40` |
-| `Basic` | `basic_line_search(opts)` | no evaluation: λ = `damping` (1.0) |
+| `BT` (default) | `backtracking_line_search(f0, MeritFn, opts)` | Armijo backtracking on f(lambda) = (1/2)||F(x + lambdad)||^2; `armijo_alpha = 1e-4`, `lambda_min = 1e-12`, `max_backtracks = 40`, safeguarded quadratic/cubic interpolation within `[safeguard_low, safeguard_high]` = [0.1, 0.5] |
+| `CP` | `critical_point_line_search(g0, DirectionalFn, opts)` | secant iteration on <F(x + lambdad), d> = 0; `secant_tol = 1e-10`, `max_secant_steps = 40` |
+| `Basic` | `basic_line_search(opts)` | no evaluation: lambda = `damping` (1.0) |
 
-A `MeritFn` returns `Result<double>` for a given λ, already reduced across ranks. The result
+A `MeritFn` returns `Result<double>` for a given lambda, already reduced across ranks. The result
 `LineSearchResult{lambda, steps, status, trials}` has a `LineSearchStatus` of `FullStep`,
 `Converged`, `MaxStepsReached` or `Failed`.
 
@@ -447,7 +556,7 @@ GMRES iteration counts of a region's most recent solve.
 When a region is declared with `.newton(cfg)` ([](convergence.md#newton-at-a-glance)), the Runner:
 
 1. Stacks every exchanged field in the region into one interface vector x, one block per channel,
-   and builds a `ResidualFn` that evaluates F(x) = x − G(x) by delivering x to the members,
+   and builds a `ResidualFn` that evaluates F(x) = x - G(x) by delivering x to the members,
    advancing each one under `save_state()` / `restore_state()` (or calling `evaluate_residual()`
    directly when `NewtonConfig::residual_path = Direct`), and reading back what they provide.
 2. Translates `NewtonConfig` field by field into `NewtonKrylovOptions` (`line_search_kind`,

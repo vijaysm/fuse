@@ -559,6 +559,62 @@ AccelOutcome run_one_period(FsiCase c) {
   return out;
 }
 
+/// Marches `n_steps` windows (dt = `c.dt` each, from rest) through ONE live
+/// `with_fsi_case` instance, recording each window's own sweep count and
+/// convergence flag -- the per-step record `examples/fsi_channel/main.cpp`'s
+/// own CSV writes, reused here instead of re-reading a CSV file. Unlike
+/// `run_one_period` (one window only), this reaches the step nearest the
+/// beam's first natural period that GitHub issue #12 reports.
+std::vector<AccelOutcome> run_many_periods(FsiCase c, std::size_t n_steps) {
+  std::vector<AccelOutcome> out;
+  out.reserve(n_steps);
+  with_fsi_case(c, [&](fuse::Runner& runner, fsi::BeamComponent&,
+                      fsi::FluidComponent&, fuse::ComponentSet& components) {
+    for (std::size_t step = 0; step < n_steps; ++step) {
+      const auto r = runner.run_period(components);
+      if (!r.ok()) throw std::runtime_error("run_period: " + r.error().message);
+      const auto& istats = runner.iteration_stats();
+      if (istats.empty()) throw std::runtime_error("no iteration stats recorded");
+      AccelOutcome o;
+      o.converged = istats.front().converged;
+      o.sweeps = istats.front().iterations;
+      out.push_back(o);
+    }
+  });
+  return out;
+}
+
+/// Like `run_many_periods`, but for a configuration EXPECTED to diverge
+/// outright (not merely fail to converge within `max_iterations`): this
+/// problem's QR2 filter blows up to a non-finite value partway through,
+/// which `Runner::run_period` reports as an error rather than an
+/// unconverged-but-finite result. A thrown error here is recorded as one
+/// more "did not converge" outcome and the march stops there (the
+/// backend's state past a non-finite blowup is not something to keep
+/// advancing) -- so this helper's result can be SHORTER than `n_steps`.
+std::vector<AccelOutcome> run_many_periods_tolerating_blowup(FsiCase c, std::size_t n_steps) {
+  std::vector<AccelOutcome> out;
+  out.reserve(n_steps);
+  with_fsi_case(c, [&](fuse::Runner& runner, fsi::BeamComponent&,
+                      fsi::FluidComponent&, fuse::ComponentSet& components) {
+    for (std::size_t step = 0; step < n_steps; ++step) {
+      const auto r = runner.run_period(components);
+      if (!r.ok()) {
+        out.push_back(AccelOutcome{.converged = false,
+                                    .sweeps = static_cast<std::int64_t>(c.max_iterations)});
+        return;
+      }
+      const auto& istats = runner.iteration_stats();
+      if (istats.empty()) throw std::runtime_error("no iteration stats recorded");
+      AccelOutcome o;
+      o.converged = istats.front().converged;
+      o.sweeps = istats.front().iterations;
+      out.push_back(o);
+    }
+  });
+  return out;
+}
+
 // The classical added-mass instability, at the headline mass ratio
 // rho_s h_s / (rho_f H) = 1: Gauss-Seidel (no acceleration) diverges (its
 // residual GROWS, not merely converges too slowly); IQN-ILS's quasi-Newton
@@ -678,4 +734,207 @@ TEST(FsiCoupled, AitkenDivergesAtLowMassRatioButConvergesAtHigh) {
   // max_iterations having diverged), so "sweeps" there is just the
   // budget, not a meaningful difficulty measure -- the residual_grew
   // check above is the actual claim this test makes about mass_ratio=1.
+}
+
+// ===========================================================================
+// GitHub issue #12: example.fsi_channel's IQN-ILS coupling is marginally
+// stable near the beam's first natural period (step ~7-8 of the default
+// --dt 0.01 --t-end 0.1 run needs 41-46 sweeps, about twice the 14-23 of
+// other steps) and the issue's own text reports the coupling flips from
+// converging to diverging under a roughly 1e-12 perturbation of the fluid
+// solve (the cusolverRf-vs-Eigen divergence it names).
+//
+// THE OBVIOUS FIX WAS TRIED AND IS WRONG. `examples/fsi_channel/main.cpp`'s
+// `accel_config()` sets `FilterKind::None`, overriding the library's own
+// default (`FilterKind::QR2`, `limit = 1e-2` -- `AccelConfig::filter`'s own
+// doc, include/fuse/model/iteration.hpp), which looked like the natural
+// candidate: a resonance-induced near-collinearity of secant columns,
+// caught by the library's own rank-revealing QR filter. Measured directly
+// below (perlmutter, Eigen backend): re-enabling QR2 at its documented
+// default limit does NOT fix the spike -- it makes every window diverge to
+// non-finite values within a handful of sweeps, from the very first window,
+// not just near the resonance. The same divergence was measured at every
+// QR1/QR2 threshold tried from 1e-2 to 1e-8 (not reproduced as a test here,
+// to keep this row's own runtime bounded; see docs/user/fsi-channel.md).
+// `AccelConfig::filter`'s own doc already documents the opposite risk too
+// (examples/dn_heat gets WORSE under the default filter, 4233 sweeps
+// against 211 unfiltered) -- this problem turns out to be a second,
+// different example of filtering actively hurting a small-DOF interface,
+// not merely failing to help it. `filter=None` is therefore kept, and the
+// spike recorded here for IQN-ILS is removed by the shipped quasi-Newton
+// variant instead (IQN-IMVJ; see ShippedIqnImvjRemovesTheNearResonanceSpike
+// below).
+TEST(FsiChannel, FilterNoneSpikesSweepsNearTheNaturalPeriodAndQR2DivergesEntirely) {
+  FsiCase base;
+  base.dt = 0.01;
+  base.max_iterations = 200;
+  base.tol = 1e-7;  // matches examples/fsi_channel/main.cpp's own criterion
+  // Match examples/fsi_channel/main.cpp's own defaults exactly (nx_beam=16,
+  // nx_fluid=24, ny_fluid=12, mass_ratio=1 => h_s = mass_ratio * rho_f * H /
+  // rho_s = 1*1*0.2/1 = 0.2). FsiCase's own struct default (h_s=1.0) is a
+  // different, stiffer-relative-to-fluid problem whose first natural period
+  // does not land near this test's sampled steps; only h_s=0.2 reproduces
+  // the issue's measured near-resonance step (beam first natural frequency
+  // ~70.75 rad/s, period ~0.08881s, landing inside step 7 at dt=0.01).
+  base.nx_beam = 16;
+  base.nx_fluid = 24;
+  base.ny_fluid = 12;
+  base.h_s = 0.2;
+
+  FsiCase none_cfg = base;
+  none_cfg.accel = fuse::AccelConfig{.kind = fuse::AccelKind::IQN_ILS,
+                                     .initial_relaxation = 0.5, .reuse = 8,
+                                     .filter = fuse::FilterKind::None};
+  const std::vector<AccelOutcome> none_runs = run_many_periods(none_cfg, 10);
+
+  FsiCase qr2_cfg = base;
+  qr2_cfg.accel = fuse::AccelConfig{.kind = fuse::AccelKind::IQN_ILS,
+                                    .initial_relaxation = 0.5, .reuse = 8,
+                                    .filter = fuse::FilterKind::QR2, .limit = 1e-2};
+  // QR2 blows up to a non-finite value partway through this problem (an
+  // actual floating-point divergence, not just slow convergence), so this
+  // march uses the tolerant helper and may stop before 10 windows -- see
+  // that helper's own comment.
+  const std::vector<AccelOutcome> qr2_runs =
+      run_many_periods_tolerating_blowup(qr2_cfg, 10);
+
+  std::int64_t none_max = 0;
+  bool qr2_ever_converged = false;
+  for (std::size_t s = 0; s < none_runs.size(); ++s) {
+    const bool have_qr2 = s < qr2_runs.size();
+    std::printf(
+        "[ fsi iqn  ] step %zu: filter=None sweeps=%lld converged=%d, "
+        "filter=QR2 %s\n",
+        s, static_cast<long long>(none_runs[s].sweeps), none_runs[s].converged,
+        have_qr2 ? ("sweeps=" + std::to_string(qr2_runs[s].sweeps) +
+                    " converged=" + std::to_string(qr2_runs[s].converged))
+                       .c_str()
+                 : "(march stopped earlier: a prior window blew up to a "
+                   "non-finite value)");
+    EXPECT_TRUE(none_runs[s].converged) << "filter=None step " << s;
+    none_max = std::max(none_max, none_runs[s].sweeps);
+    if (have_qr2) qr2_ever_converged = qr2_ever_converged || qr2_runs[s].converged;
+  }
+  std::printf("[ fsi iqn  ] worst-window sweeps under filter=None: %lld\n",
+              static_cast<long long>(none_max));
+  // QR2's march must not have run to completion: either it never converged
+  // in the windows it did complete, or it blew up to a non-finite value
+  // before reaching the end -- either way is "diverges", just like the
+  // issue's own report.
+  EXPECT_TRUE(qr2_runs.size() < none_runs.size() || !qr2_ever_converged)
+      << "QR2 completed all " << qr2_runs.size()
+      << " windows without ever blowing up to a non-finite value; expected "
+         "it to either stall or blow up on this near-resonance problem";
+  // The spike this issue reports is real under the shipped filter=None
+  // default (every window still converges, just some take much longer).
+  EXPECT_GT(none_max, 30)
+      << "expected the documented near-resonance spike (41-46 sweeps) to "
+         "still be present under the shipped filter=None configuration";
+  // QR2 is not a silent regression risk here: it is confirmed to diverge
+  // on every window of this exact problem, not merely to under-perform.
+  EXPECT_FALSE(qr2_ever_converged)
+      << "QR2 was expected to diverge on every window of this problem "
+         "(measured on perlmutter); if it now converges somewhere, the "
+         "accel_config()/filter interaction changed and this comment block "
+         "needs re-checking before QR2 is reconsidered as a fix";
+}
+
+// GitHub issue #12, the fix: the example ships IQN-IMVJ (same initial
+// relaxation, history and filter=None as the IQN-ILS configuration above).
+// Both variants converge to the same solution; IQN-IMVJ carries the inverse
+// Jacobian estimate across windows, so the window nearest the beam's first
+// natural period is no longer a sweep-count outlier. Measured on perlmutter
+// (Eigen backend): 33 sweeps at that step under IQN-ILS against 6 under
+// IQN-IMVJ, and a worst window of 38 against 18 over 180 steps. Asserted as
+// ratios between the two runs of this test, so the row does not depend on
+// the absolute sweep counts of one platform.
+TEST(FsiChannel, ShippedIqnImvjRemovesTheNearResonanceSpike) {
+  FsiCase base;
+  base.dt = 0.01;
+  base.max_iterations = 200;
+  base.tol = 1e-7;
+  base.nx_beam = 16;
+  base.nx_fluid = 24;
+  base.ny_fluid = 12;
+  base.h_s = 0.2;
+
+  FsiCase ils_cfg = base;
+  ils_cfg.accel = fuse::AccelConfig{.kind = fuse::AccelKind::IQN_ILS,
+                                    .initial_relaxation = 0.5, .reuse = 8,
+                                    .filter = fuse::FilterKind::None};
+  FsiCase imvj_cfg = base;
+  imvj_cfg.accel = fuse::AccelConfig{.kind = fuse::AccelKind::IQN_IMVJ,
+                                     .initial_relaxation = 0.5, .reuse = 8,
+                                     .filter = fuse::FilterKind::None};
+  const std::vector<AccelOutcome> ils = run_many_periods(ils_cfg, 10);
+  const std::vector<AccelOutcome> imvj = run_many_periods(imvj_cfg, 10);
+  ASSERT_EQ(ils.size(), imvj.size());
+
+  std::size_t spike_step = 0;
+  std::int64_t ils_max = 0;
+  std::int64_t imvj_max = 0;
+  for (std::size_t s = 0; s < ils.size(); ++s) {
+    std::printf("[ fsi imvj ] step %zu: iqn-ils sweeps=%lld, iqn-imvj sweeps=%lld\n", s,
+                static_cast<long long>(ils[s].sweeps),
+                static_cast<long long>(imvj[s].sweeps));
+    EXPECT_TRUE(ils[s].converged) << "iqn-ils step " << s;
+    EXPECT_TRUE(imvj[s].converged) << "iqn-imvj step " << s;
+    if (ils[s].sweeps > ils_max) {
+      ils_max = ils[s].sweeps;
+      spike_step = s;
+    }
+    imvj_max = std::max(imvj_max, imvj[s].sweeps);
+  }
+  // At the IQN-ILS spike, IQN-IMVJ needs at most a third of the sweeps.
+  EXPECT_LE(3 * imvj[spike_step].sweeps, ils[spike_step].sweeps)
+      << "iqn-imvj does not remove the near-resonance spike at step " << spike_step;
+  // And no IQN-IMVJ window comes close to the IQN-ILS worst window.
+  EXPECT_LT(3 * imvj_max, 2 * ils_max)
+      << "iqn-imvj worst window " << imvj_max << " against iqn-ils " << ils_max;
+}
+
+// Acceptance-criterion #3 of issue #12 ("a 1e-12 perturbation of the fluid
+// solve does not change convergence"), tested on the CPU/Eigen backend this
+// test suite can reach (the issue's own cusolverRf-vs-Eigen divergence needs
+// the reference GPU, which is not available to this verification -- see
+// docs/user/fsi-channel.md's open items). The perturbation stands in for the
+// solver-backend difference: a solver-noise-sized input change must not
+// flip convergence under the SHIPPED configuration (filter=None).
+TEST(FsiChannel, ShippedConfigurationIsStableUnderATinyFluidSolvePerturbation) {
+  FsiCase base;
+  base.dt = 0.01;
+  base.max_iterations = 200;
+  base.tol = 1e-7;
+  // Same correction as the spike test above: match
+  // examples/fsi_channel/main.cpp's defaults (mass_ratio=1 => h_s=0.2) so
+  // this perturbation check runs on the same near-resonance problem the
+  // issue reports, not a different, better-conditioned one.
+  base.nx_beam = 16;
+  base.nx_fluid = 24;
+  base.ny_fluid = 12;
+  base.h_s = 0.2;
+  // The shipped accelerator (examples/fsi_channel/main.cpp's default).
+  base.accel = fuse::AccelConfig{.kind = fuse::AccelKind::IQN_IMVJ,
+                                 .initial_relaxation = 0.5, .reuse = 8,
+                                 .filter = fuse::FilterKind::None};
+
+  FsiCase perturbed = base;
+  perturbed.U_max *= (1.0 + 1e-12);
+
+  const std::vector<AccelOutcome> base_runs = run_many_periods(base, 10);
+  const std::vector<AccelOutcome> perturbed_runs = run_many_periods(perturbed, 10);
+
+  ASSERT_EQ(base_runs.size(), perturbed_runs.size());
+  for (std::size_t s = 0; s < base_runs.size(); ++s) {
+    std::printf("[ fsi pert ] step %zu: base sweeps=%lld converged=%d, "
+               "perturbed sweeps=%lld converged=%d\n",
+               s, static_cast<long long>(base_runs[s].sweeps),
+               base_runs[s].converged,
+               static_cast<long long>(perturbed_runs[s].sweeps),
+               perturbed_runs[s].converged);
+    EXPECT_TRUE(base_runs[s].converged) << "unperturbed step " << s;
+    EXPECT_TRUE(perturbed_runs[s].converged)
+        << "a 1e-12 relative perturbation of the fluid's driving velocity "
+           "flipped convergence at step " << s;
+  }
 }

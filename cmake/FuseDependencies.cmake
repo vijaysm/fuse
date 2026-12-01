@@ -652,7 +652,18 @@ macro(fuse_resolve_dependencies)
   # Kokkos::kokkoscore can be Fortran too (the Brusselator participants'
   # v_loop.f90), and gfortran rejects these nvcc-only flags outright.
   if(TARGET Kokkos::CUDA)
-    target_compile_options(Kokkos::kokkoscore INTERFACE
+    # target_compile_options() refuses an ALIAS target outright ("target_compile_options
+    # can not be used on an ALIAS target") -- measured building this project's first
+    # Kokkos::CUDA configure, where this Kokkos build's own Kokkos::kokkoscore is an
+    # ALIAS (of a differently-named real target CMake's ALIASED_TARGET property reports).
+    # A plain, non-alias Kokkos::kokkoscore (the common case elsewhere) has no
+    # ALIASED_TARGET, so _fuse_kokkoscore_real stays Kokkos::kokkoscore unchanged there.
+    set(_fuse_kokkoscore_real Kokkos::kokkoscore)
+    get_target_property(_fuse_kokkoscore_alias Kokkos::kokkoscore ALIASED_TARGET)
+    if(_fuse_kokkoscore_alias)
+      set(_fuse_kokkoscore_real ${_fuse_kokkoscore_alias})
+    endif()
+    target_compile_options(${_fuse_kokkoscore_real} INTERFACE
       $<$<COMPILE_LANGUAGE:CXX>:-extended-lambda -Wext-lambda-captures-this -expt-relaxed-constexpr>)
     # nvcc reports a host function called from device code (diagnostics
     # #20011 and #20014, nvcc's "cross-execution-space-call" class) as a
@@ -665,7 +676,7 @@ macro(fuse_resolve_dependencies)
     # forwards `--Werror=<kind>` to nvcc (a plain `--diag-error` would be
     # handed to the host compiler instead). base.compile_fail.device_host_call
     # is the test that this is in force.
-    target_compile_options(Kokkos::kokkoscore INTERFACE
+    target_compile_options(${_fuse_kokkoscore_real} INTERFACE
       $<$<COMPILE_LANGUAGE:CXX>:--Werror=cross-execution-space-call>)
     # Same gap, same reason, for the GPU architecture itself: a project using
     # CMake's native CUDA language gets -arch=sm_NN from CMAKE_CUDA_ARCHITECTURES
@@ -693,7 +704,7 @@ macro(fuse_resolve_dependencies)
     # Kokkos_CUDA_ARCHITECTURES where this if() can actually see it.
     find_package(Kokkos CONFIG QUIET)
     if(DEFINED Kokkos_CUDA_ARCHITECTURES)
-      target_compile_options(Kokkos::kokkoscore INTERFACE
+      target_compile_options(${_fuse_kokkoscore_real} INTERFACE
         $<$<COMPILE_LANGUAGE:CXX>:-arch=sm_${Kokkos_CUDA_ARCHITECTURES}>)
     else()
       message(WARNING "fuse: Kokkos::CUDA exists but Kokkos_CUDA_ARCHITECTURES "
@@ -1243,6 +1254,28 @@ macro(fuse_resolve_dependencies)
     if(NOT TARGET MPI::MPI_C)
       find_package(MPI REQUIRED COMPONENTS C)
     endif()
+    # Baked into the installed package config (cmake/fuse-couplerConfig.cmake.in).
+    # fuse::petsc links PkgConfig::PETSc and MPI::MPI_C privately, and the
+    # exported link interface of a static library still names both targets
+    # ($<LINK_ONLY:...>), so a consumer's find_package(fuse-coupler) must
+    # find them defined. They are recreated there from these properties,
+    # as absolute paths, for the reason the MOAB target is: a consumer need
+    # not have pkg-config, PETSc's .pc file on its search path, or the C
+    # language enabled.
+    foreach(_fuse_prop INCLUDE_DIRECTORIES LINK_LIBRARIES LINK_OPTIONS COMPILE_OPTIONS)
+      get_target_property(_fuse_value PkgConfig::PETSc INTERFACE_${_fuse_prop})
+      if(NOT _fuse_value)
+        set(_fuse_value "")
+      endif()
+      set(FUSE_PETSC_INTERFACE_${_fuse_prop} "${_fuse_value}")
+      get_target_property(_fuse_value MPI::MPI_C INTERFACE_${_fuse_prop})
+      if(NOT _fuse_value)
+        set(_fuse_value "")
+      endif()
+      set(FUSE_PETSC_MPI_C_INTERFACE_${_fuse_prop} "${_fuse_value}")
+    endforeach()
+    unset(_fuse_prop)
+    unset(_fuse_value)
   endif()
   if(FUSE_ENABLE_HDF5 OR FUSE_ENABLE_LOWFIVE)
     # ------------------------------------------------------- shared HDF5

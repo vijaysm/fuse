@@ -213,7 +213,7 @@ struct FieldSpec {
   pressure); `None` when neither applies. Both ends of a channel must agree.
 - `units`: SI dimension exponents plus an exact scale and offset. Constants in
   `fuse/base/units.hpp`: `units::kDimensionless`, `kMetre`, `kKilogram`, `kSecond`, `kKelvin`
-  (`kTemperature`), `kNewton`, `kJoule`, `kWatt`, `kPascal`, `kHeatFluxDensity` (W/m²). Any
+  (`kTemperature`), `kNewton`, `kJoule`, `kWatt`, `kPascal`, `kHeatFluxDensity` (W/m^2). Any
   other unit is a `fuse::Units` value:
 
 ```cpp
@@ -337,12 +337,30 @@ highlights of `NewtonConfig`: `line_search_kind` (`BT`, `CP`, `Basic`), `forcing
 capability), `substrate` (`Native` or `Petsc`), `norm` (`Plain` or `MeasureWeighted`) and
 `residual_path` (`Advance` or `Direct`). [](convergence.md) explains the choices.
 
+**The predictor.** `.predictor(p, order = 1)` declares, independently of `residual_path`, how the
+region's own `x_0` seed is obtained: `AdvanceOnce` (the default -- every checkpointed member is
+advanced once, under `save_state()`/`restore_state()`, before the solve begins), `PreviousWindowValue`
+(seed from the interface value the previous period left behind; no member is advanced before the
+solve), or `Extrapolate` (seed by a degree-`order` polynomial fit through the region's own past
+converged period values). This is a property of the region's own temporal coupling, not of the
+nonlinear method: a Picard sweep re-advances every checkpointed member every sweep regardless of
+the predictor, so `PreviousWindowValue`/`Extrapolate` is implemented only for an ordinary (non-window)
+Newton-accelerated region today -- anything else declaring a predictor other than `AdvanceOnce` is
+refused with `E-ITER-PREDICTOR-UNSUPPORTED`. Paired with `residual_path: Direct`, a non-`AdvanceOnce`
+predictor additionally means no member of the region needs `kCapabilityRollback` at all: nothing
+ever advances a member except the one committing evaluation, at the converged iterate, once per
+period. [](convergence.md) has the full account, including the rollback-requirement derivation and
+the mutation check (`E-NEWTON-DIRECT-MUTATION`) that stands in for rollback verification when it is
+not required.
+
 A region's own consistency is not checked by `validate()`. `lower()` refuses a region that covers no
 nodes (`E-IR-REGION-EMPTY`); `Runner::initialize()` refuses an empty criterion
 (`E-ITER-NOCONVERGE`), `max_iterations < 1` (`E-ITER-MAXITER`), an unmeasured or ambiguously
-measured channel (`E-ITER-MEASURE`), a member without rollback (`E-ITER-NOROLLBACK`) or with
-undeclared determinism (`E-ITER-NONDETERMINISTIC`), and a Newton region whose members lack the
-capability (`E-NEWTON-CAPABILITY`). `schedule()` refuses a region whose channels sit on two clocks
+measured channel (`E-ITER-MEASURE`), a member without rollback when one is required
+(`E-ITER-NOROLLBACK`) or with undeclared determinism (`E-ITER-NONDETERMINISTIC`), a predictor other
+than `AdvanceOnce` outside an ordinary Newton-accelerated region (`E-ITER-PREDICTOR-UNSUPPORTED`),
+and a Newton region whose members lack the capability (`E-NEWTON-CAPABILITY`). `schedule()` refuses
+a region whose channels sit on two clocks
 with no window (`E-SCHED-REGION`).
 
 ### Coupling windows
@@ -480,7 +498,7 @@ names something FUSE did that you did not write, or a declaration that has no ef
 | `E-CHANNEL-REMAP-METHOD` | `remap_method` is not a string a weight builder recognises | Use `""`, `"intx"`, `"conservative"`, `"tempest"`, `"consistent"`, `"consistent-transpose"`, `"mls"` or `"mls:..."` ([](geometry.md#method-override-strings)) |
 | `E-CHANNEL-REMAP-ON` | `remap_on` names neither a coupler nor an endpoint | Name a coupler, the source or the target |
 | `W-CHANNEL-REMAP-ON-UNUSED` | No `Remap` would be emitted, so `remap_on` does nothing | Remove it, or add the flags that need it |
-| `E-LAG` | `abs(lag) × source interval` exceeds the window the value must survive (the target's step, or the region's window) | Lag the faster channel, or lag fewer steps |
+| `E-LAG` | `abs(lag) x source interval` exceeds the window the value must survive (the target's step, or the region's window) | Lag the faster channel, or lag fewer steps |
 | `W-MISMATCH-OK` | A time-level mismatch was authorised | Expected with `lag()`; the message carries your reason |
 | **Merges** | | |
 | `E-MULTI-WRITER` | Several channels target one field and no `merge()` says how | Declare `merge(field, op)`, or retarget all but one |
@@ -493,7 +511,7 @@ Iteration regions and windows are checked later, by `lower()`, `schedule()` and
 
 ### Pitfalls the checker will tell you about
 
-**Lag runs the wrong way.** `E-LAG` measures `lag × source interval` against the *target's* step.
+**Lag runs the wrong way.** `E-LAG` measures `lag x source interval` against the *target's* step.
 In the complete example above, lagging `wall_temperature` (a slow source, step 1) into the fluid
 (step 1/4) is refused: `lag spans 1 but the coupling window is 1/4`. Lagging `heat_flux` (step 1/4
 into step 1) is fine. Put the lag on the channel whose source is faster, or lag inside a window
@@ -598,7 +616,7 @@ const auto hub = g.add_coupler({.name = "hub", .ranks = fuse::RankSet{8, 4}});
 g.channel(flux).conservative().remap_on(hub);
 ```
 
-The value moves source → coupler → target, with a rank-agreement `Epoch` after each move
+The value moves source -> coupler -> target, with a rank-agreement `Epoch` after each move
 ([](placement.md#a-separately-placed-coupler)).
 
 ### Units: declare them and let FUSE scale

@@ -40,10 +40,10 @@ area = "linalg"
 describes = "DistSparseMatrix::apply's off-diagonal (ghost-column) CSR product loop is given an upper bound equal to its own lower bound, so it runs zero iterations and every off-process contribution to y = A x is silently dropped -- the 'off-diagonal product dropped' mutation row. A one-partition matrix has an empty off-diagonal block already, so only a genuinely two-partition case can kill this; both DistSparseMatrixApply two-partition cases do, at tier 0, with no MPI."
 file = "src/linalg/dist_sparse_matrix.cpp"
 old = """    for (std::size_t k = off_row_ptr_[i]; k < off_row_ptr_[i + 1]; ++k) {
-      acc += off_val_[k] * xd[local_rows_ + off_col_idx_[k]];
+      acc += static_cast<double>(off_val_[k]) * static_cast<double>(xd[local_rows_ + off_col_idx_[k]]);
     }"""
 new = """    for (std::size_t k = off_row_ptr_[i]; k < off_row_ptr_[i]; ++k) {
-      acc += off_val_[k] * xd[local_rows_ + off_col_idx_[k]];
+      acc += static_cast<double>(off_val_[k]) * static_cast<double>(xd[local_rows_ + off_col_idx_[k]]);
     }"""
 target = "fuse_linalg_dist_sparse_matrix_test"
 test = "linalg.dist_sparse_matrix"
@@ -57,12 +57,14 @@ test = "linalg.dist_sparse_matrix"
 [[mutation]]
 id = "linalg-dot-reduction-skipped"
 area = "linalg"
-describes = "DistVector::dot returns the owned-block LOCAL partial sum directly, never calling the injected Reducer -- the 'dot reduction skipped' mutation, which the in-process two-partition test (not only an MPI one) must kill. It does: on one rank the local partial already IS the global answer (SerialReducer::sum is the identity), so DistVectorOneRank's own case cannot tell the difference and still passes -- but DistVectorTwoPartitionFake.DotAndNorm2EqualTheGatheredSerialReduction bakes in a nonzero peer contribution via its own Reducer test double, and a dot()/norm2() that never adds it disagrees with the gathered serial answer."
-file = "src/linalg/dist_vector.cpp"
-old = """  for (std::size_t i = 0; i < owned_n_; ++i) local += storage_[i] * other.storage_[i];
-  return reducer_->sum(local);"""
-new = """  for (std::size_t i = 0; i < owned_n_; ++i) local += storage_[i] * other.storage_[i];
-  return local;"""
+describes = "BasicDistVector<T>::dot returns the owned-block LOCAL partial sum directly, never calling the injected Reducer -- the 'dot reduction skipped' mutation, which the in-process two-partition test (not only an MPI one) must kill. It does: on one rank the local partial already IS the global answer (SerialReducer::sum is the identity), so DistVectorOneRank's own case cannot tell the difference and still passes -- but DistVectorTwoPartitionFake.DotAndNorm2EqualTheGatheredSerialReduction bakes in a nonzero peer contribution via its own Reducer test double, and a dot()/norm2() that never adds it disagrees with the gathered serial answer."
+file = "include/fuse/linalg/dist_vector.hpp"
+old = """    for (std::size_t i = 0; i < owned_n_; ++i)
+      local += static_cast<double>(storage_[i]) * static_cast<double>(other.storage_[i]);
+    return reducer_->sum(local);"""
+new = """    for (std::size_t i = 0; i < owned_n_; ++i)
+      local += static_cast<double>(storage_[i]) * static_cast<double>(other.storage_[i]);
+    return local;"""
 target = "fuse_linalg_dist_vector_test"
 test = "linalg.dist_vector"
 # Hand-proved: 4
@@ -413,3 +415,75 @@ test = "linalg.derivative_gate"
 # band's own bounds would otherwise have matched, is unaffected (this
 # mutation touches only the one test's own literals). File restored and
 # `cmp`-verified byte-identical.
+
+[[mutation]]
+id = "krylov-gmres-attainable-accuracy-ignores-cycle-start-residual"
+area = "linalg"
+describes = "gmres treats every verification that has not met the tolerance as a cycle without reduction, without comparing the recomputed residual with the residual the restart cycle began from. A cycle that reduced the true residual, but not to the tolerance, is then reported as the attainable accuracy with the cycle-start iterate returned, instead of being restarted from."
+file = "include/fuse/linalg/gmres.hpp"
+old = """      if (true_norm >= beta) {"""
+new = """      if (true_norm > opt.rel_tol * b_norm) {"""
+target = "fuse_linalg_gmres_attainable_accuracy_test"
+test = "linalg.gmres_attainable_accuracy"
+# GmresAttainableAccuracy.ReturnsTheCycleStartIterateWhenAsked and ExactOperatorStillConverges fail.
+
+[[mutation]]
+id = "krylov-gmres-attainable-accuracy-ignores-rotation-estimate"
+area = "linalg"
+describes = "gmres reports the attainable accuracy whenever a cycle has not reduced the recomputed residual, without asking whether the rotation estimate shows a reduction. Stagnation of restarted GMRES, where the recurrence itself shows none and a longer cycle is the remedy, is then reported as the attainable accuracy."
+file = "include/fuse/linalg/gmres.hpp"
+old = """        if (residual_estimate < beta) {"""
+new = """        if (true) {"""
+target = "fuse_linalg_gmres_attainable_accuracy_test"
+test = "linalg.gmres_attainable_accuracy"
+# GmresAttainableAccuracy.RestartStagnationIsNotAttainableAccuracy fails: the code is E-LINALG-ATTAINABLE-ACCURACY.
+
+[[mutation]]
+id = "krylov-gmres-attainable-accuracy-never-returned-as-report"
+area = "linalg"
+describes = "gmres ignores GmresOptions::return_at_attainable_accuracy and always returns the Failure."
+file = "include/fuse/linalg/gmres.hpp"
+old = """        if (opt.return_at_attainable_accuracy) {"""
+new = """        if (false) {"""
+target = "fuse_linalg_gmres_attainable_accuracy_test"
+test = "linalg.gmres_attainable_accuracy"
+# GmresAttainableAccuracy.ReturnsTheCycleStartIterateWhenAsked fails on its first assertion: the result is a Failure.
+
+[[mutation]]
+id = "krylov-gmres-attainable-accuracy-always-returned-as-report"
+area = "linalg"
+describes = "gmres returns the attainable-accuracy report as a success even when the caller did not ask for it, so a caller that only checks ok() takes an unconverged solve for a converged one."
+file = "include/fuse/linalg/gmres.hpp"
+old = """        if (opt.return_at_attainable_accuracy) {"""
+new = """        if (true) {"""
+target = "fuse_linalg_gmres_attainable_accuracy_test"
+test = "linalg.gmres_attainable_accuracy"
+# GmresAttainableAccuracy.ReportsAttainableAccuracyAsAFailureByDefault fails: the result is ok().
+
+[[mutation]]
+id = "krylov-gmres-refuted-estimate-continues-the-cycle"
+area = "linalg"
+describes = "gmres ends a cycle that reduced the recomputed residual only at the restart boundary or on a breakdown. When the rotation estimate has met the tolerance and the recomputed residual has not, it keeps taking Arnoldi steps of the same cycle, each judged by an estimate already known to be wrong and each costing an extra apply, instead of committing the verified iterate and restarting from its true residual."
+file = "include/fuse/linalg/gmres.hpp"
+old = """      // residual-replacement step pcg.hpp takes in the same situation.
+      x.copy_from(x_trial);
+      break;"""
+new = """      // residual-replacement step pcg.hpp takes in the same situation.
+      if (at_restart_boundary || breakdown) {
+        x.copy_from(x_trial);
+        break;
+      }"""
+target = "fuse_linalg_gmres_attainable_accuracy_test"
+test = "linalg.gmres_attainable_accuracy"
+# GmresAttainableAccuracy.ReturnsTheCycleStartIterateWhenAsked fails: Arnoldi steps follow an estimate that met the tolerance.
+
+[[mutation]]
+id = "krylov-gmres-attainable-accuracy-requires-the-estimate-to-meet-the-tolerance"
+area = "linalg"
+describes = "gmres recognises the attainable accuracy only when the rotation estimate has met the tolerance. With a restart cycle too short for that, the estimate settles between the tolerance and the recomputed residual at every restart boundary, no cycle reduces the recomputed residual, and the solve runs to max_iterations."
+file = "include/fuse/linalg/gmres.hpp"
+old = """        if (residual_estimate < beta) {"""
+new = """        if (residual_estimate <= opt.rel_tol * b_norm) {"""
+target = "fuse_linalg_gmres_attainable_accuracy_test"
+test = "linalg.gmres_attainable_accuracy"
+# GmresAttainableAccuracy.ReturnsTheCycleStartIterateWhenAsked fails at restart = 5: E-LINALG-NO-CONVERGENCE after 5000 iterations.

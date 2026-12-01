@@ -55,6 +55,9 @@ include(FuseFpPolicy)
 option(FUSE_ENABLE_UNIVERSAL "Build the tests that compare fuse::num::dd and qd with stillwater-sc/universal" OFF)
 set(FUSE_UNIVERSAL_INCLUDE_DIR "" CACHE PATH "include/sw directory of a stillwater-sc/universal checkout")
 set(FUSE_UNIVERSAL_CXX "" CACHE FILEPATH "host C++ compiler for the Universal oracle program (default: CMAKE_CXX_COMPILER; give g++ or clang++ on a CUDA build)")
+# The drivers behind the documentation figures (tools/figures/drivers); see
+# tools/figures/fuse_style.py for how a figure is regenerated.
+option(FUSE_BUILD_FIGURE_DRIVERS "Build the programs that produce the data for the documentation figures" OFF)
 include(FuseSlowTests)
 include(FuseFortran)
 
@@ -123,6 +126,14 @@ endif()
 # that directory and the examples would build but never run. The parent
 # recorded that trap and it applies here unchanged.
 add_subdirectory(examples)
+
+# Figure-data drivers for docs/user (tools/figures/drivers/CMakeLists.txt):
+# small standalone programs, not tests or examples, that link the built
+# library and write the data behind the documentation figures. Off by
+# default; AFTER examples/ so the dn_heat headers they include exist.
+if(FUSE_BUILD_FIGURE_DRIVERS)
+  add_subdirectory(tools/figures/drivers)
+endif()
 
 # pfuse (docs/dev/python-surface.md). FUSE_ENABLE_PYTHON is declared OFF by default in
 # cmake/FuseDependencies.cmake; AFTER test/ and examples/ for the same ctest-registration

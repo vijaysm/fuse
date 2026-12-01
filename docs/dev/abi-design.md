@@ -120,7 +120,9 @@ descriptor.hpp`) is also described as "the ABI narrow waist", but it is a separa
 from the C-ABI struct rules above and does not follow them in how it crosses the C ABI's own
 narrow waist (`fuse_graph_source`/`fuse_graph_sink`, `include/fuse/abi/entries.def`) -- raw
 bytes, not a `struct_size`-negotiated struct. It DOES now follow `bytes.hpp`'s own canonical
-encoding, as of `kGraphVersion` 15.
+encoding, as of `kGraphVersion` 15 -- every field-count bump since (v16's predictor
+declaration, descriptor.hpp's own kGraphVersion history) keeps using the same canonical
+encoding; only the byte-order guarantee below is specific to the 14-to-15 transition itself.
 
 **Earlier behaviour.** `detail::Writer::pod`/`detail::Reader::pod` used to write a value's native
 in-memory representation via `memcpy` -- host-endian, not the little-endian rule

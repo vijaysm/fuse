@@ -108,8 +108,12 @@ exercises correctness and the GPU-aware path, not scaling; true multi-GPU scalin
 
 Ranks bind to a device by local rank within the node modulo the visible device count
 (`fuse::abi::resolve_device_id()`, header-only and unit-tested with a mocked device count), honouring
-an explicit `--kokkos-device-id`/`KOKKOS_DEVICE_ID`. It is wired into `ensure_kokkos_initialized()`
-and the test main.
+an explicit override. `fuse::abi::explicit_device_id_override()` (same header) decides which of the
+two spellings wins when both are given: `KOKKOS_DEVICE_ID` is consulted first, and
+`--kokkos-device-id=N` is used only when the variable is unset or empty
+([](../user/environment.md#kokkos_device_id)). Both `ensure_kokkos_initialized()`
+(`src/abi/participant.cpp`) and the test main (`test/support/fuse_test_main.cpp`) call this one
+function rather than keeping their own copy of the precedence decision.
 
 ## Mesh and topology
 
@@ -147,21 +151,62 @@ MOAB-backed meshes stay host-resident; their weights are built on the host and m
   Tests: `MlsWeightsDevice.DeviceMatchesHostStructureAndValuesWithinTolerance` (1e-12 relative,
   identical CSR structure), `MlsRefusalsDevice.AllCoincidentNeighboursIsRankDeficientUnderDeviceToo`,
   and a `backend.mls_weights.device` ctest twin.
-- **Supermesh.** `build_supermesh_weights` (`src/backend/supermesh.cpp`) dispatches its
-  O(target-simplex x source-simplex) broad phase to `fuse::device::candidate_pairs`
-  (`include/fuse/backend/supermesh_candidates_device.hpp`) when the resolved space is Device and the
-  pair is 2D or 3D. 1D stays on the brute force unconditionally: `candidate_pairs`' box test has no
-  analogue of the 1D path's caller-chosen single-axis test, so using it there would silently filter
-  on the wrong axis whenever that axis is not axis 0. For dim >= 2 the box test is identical to the
-  brute force's, so the candidate set and the accumulation order into the triplet map match exactly
-  (`SupermeshDevice.ThreeDimensionalDeviceBroadPhaseMatchesHostExactly`,
-  `SupermeshDevice.OneDimensionalStaysOnHostBroadPhaseUnderDeviceToo`). The clip itself (`intersect`,
-  r3d/r2d) stays host-only. The call path (`r3d_init_tet`/`r3d_clip`/`r3d_reduce`,
-  `r2d_init_poly`/`r2d_clip`/`r2d_reduce`) has no recursion, no heap allocation and only fixed-size
-  stack buffers, so it is algorithmically device-portable, but three build-system obstacles block it:
-  the vendored TUs are plain C with no `KOKKOS_FUNCTION` annotation, `r3d_clip`'s debug path calls
-  `fprintf(stderr, ...)` under `#if !defined(NDEBUG)`, and the TUs are compiled as C, not C++ (nvcc
-  identifies device code by language).
+- **Supermesh.** `build_supermesh_weights` (`src/backend/supermesh.cpp`) no longer takes an
+  O(target-simplex x source-simplex) broad phase on either execution space when the pair is 2D or
+  3D. Device dispatches to `fuse::device::candidate_pairs`
+  (`include/fuse/backend/supermesh_candidates_device.hpp`, itself still an O(n_t x n_s) box test,
+  parallelised rather than spatially indexed). Host dispatches to
+  `host_indexed_candidate_pairs` (same file), which builds a `fuse::search::BoxIndex` (ArborX BVH)
+  over the source simplices' boxes and queries it once with the target simplices' boxes
+  (`BoxIndex::query_boxes`, `include/fuse/search/box_index.hpp`) -- an O(n_s log n_s + n_t log n_s +
+  hits) broad phase instead of the nested loop, unlocking a 3D order-of-accuracy study that was
+  previously hours of clip calls
+  (`Supermesh.ThreeDimensionalObservedOrderOnANonMatchingPairIsAtLeastOne`,
+  test/backend/supermesh_test.cpp). `FUSE_SUPERMESH_HOST_BRUTE_FORCE` forces the old nested loop on
+  Host, kept as the reference a spatial index must reproduce exactly
+  (`Supermesh.HostIndexedCandidatesMatchBruteForceIn2DAnd3D`). 1D stays on the brute force
+  unconditionally on both execution spaces: neither `candidate_pairs`' nor `BoxIndex::query_boxes`'
+  box test has an analogue of the 1D path's caller-chosen single-axis test, so using either there
+  would silently filter on the wrong axis whenever that axis is not axis 0. For dim >= 2 every
+  broad phase applies the IDENTICAL per-axis box test the nested loop does, so the candidate set
+  and the accumulation order into the triplet map match exactly regardless of which one ran
+  (`SupermeshDevice.ThreeDimensionalDeviceClipMatchesHostWithinTolerance`,
+  `SupermeshDevice.OneDimensionalStaysOnHostBroadPhaseUnderDeviceToo`,
+  `Supermesh.HostIndexedCandidatesMatchBruteForceIn2DAnd3D`).
+  **The clip itself also runs on the device** (GitHub issue #15, `fuse::device::clip_measures`,
+  `include/fuse/backend/supermesh_clip_device.hpp`): the vendored r3d/r2d call path
+  (`r3d_init_tet`/`r3d_clip`/`r3d_reduce`, `r2d_init_poly`/`r2d_clip`/`r2d_reduce`) has no recursion,
+  no heap allocation and only fixed-size stack buffers, so it was already algorithmically
+  device-portable, but three build-system obstacles blocked it directly: the vendored TUs are plain C
+  with no `KOKKOS_FUNCTION` annotation, `r3d_clip`'s debug path calls `fprintf(stderr, ...)` under
+  `#if !defined(NDEBUG)`, and the TUs are compiled as C, not C++ (nvcc identifies device code by
+  language). Rather than patch the vendored copy (fragile across an `UPSTREAMS.lock` bump) or widen
+  `cmake/FuseDependencies.cmake`'s r3d/r2d fetch to a C++ compile, `supermesh_clip_device.hpp` is a
+  clean-room, FUSE-owned, header-only port of exactly the subset `intersect()` calls, restricted to
+  `polyorder == 0` (volume/area only -- the only order this builder ever asks for), included from
+  `supermesh.cpp` itself (a translation unit nvcc_wrapper already compiles as CUDA C++ on a
+  Kokkos-CUDA build). Every operation is the same operation, in the same order, as the corresponding
+  vendored line, so Host mode is bitwise unaffected (the host branch never includes this header).
+  That includes the vertex-centroid shift in `r3d_reduce`: r3d's generated `r3d-config.h` always
+  defines `SHIFT_POLY`, so the 3D volume is summed relative to the centroid; r2d does not see that
+  header and the 2D area is not shifted. An earlier port summed the 3D fan volumes in absolute
+  coordinates, which lost accuracy away from the origin (5.0e-14 against the closed form on a unit
+  cube pair, 6.4e-13 under an affine map with translation (-2.5, 7.25, 0.125), against 4.2e-15 and
+  8.0e-15 on the host). Device mode agrees with Host to a few ulps (about 5e-15 relative; the tests
+  allow `1e-12`): the vendored r3d.c/r2d.c are built with the system C compiler's default
+  contraction (invariant I8 keeps FUSE's `-ffp-contract=off` out of them) and FUSE's kernel without
+  it (`--fmad=false` for `supermesh.cpp` under nvcc, `src/CMakeLists.txt`), a codegen difference,
+  not an algorithmic one. Tests: `supermesh_clip_device_test.cpp` (the kernel itself, against closed-form
+  references independent of `supermesh.cpp`'s own private `intersect()`),
+  `SupermeshDevice.ThreeDimensionalDeviceClipMatchesHostWithinTolerance` and
+  `SupermeshDevice.TwoDimensionalDeviceClipMatchesHostWithinTolerance` (the full builder, against the
+  real host path), and a `backend.supermesh_clip_device` ctest row. The port clears every `clipped`
+  flag before each plane, as the vendored `memset` does: clearing only the flags of the vertices that
+  existed before the plane left the flags of the vertices inserted on it to whatever the stack held, so
+  a stale `true` dropped a live vertex and corrupted the neighbour links (a segmentation fault or an
+  endless neighbour walk on the contained-tetrahedron case).
+  `SupermeshClipDevice.ResultDoesNotDependOnStaleStackContents` fills the stack with `true` bytes
+  before each call, so that class of defect fails deterministically.
 - **Halo and migration.** Pack (`fuse::native::device::pack_to`/`pack_fanout`), exchange
   (`exchange_migration_buffers<Space>`) and the receive-side merge (`dedup_by_gid`, the renumbering
   pass, face-CSR gather) run on the device end to end with a self-describing wire format; a full halo
@@ -315,8 +360,8 @@ they have not been re-measured with the device-direct Transport path.
 
 ## Open items
 
-- The supermesh (r3d/r2d) clip stays host-only; the device feasibility measurement is blocked on the
-  three build-system items above, not on the algorithm.
+- The 1D supermesh case stays on the host brute-force loop in every execution space: the device
+  box test has no `axis1d` parameter (see the Supermesh item above).
 - `MeshView::measure()` has no device-callable form: the distributed nodal remap's H^T input gather
   runs on the host regardless of `Space`.
 - `DistVector`, the accelerators (Aitken, IQN-ILS, IQN-IMVJ) and the Newton solves are host-only:

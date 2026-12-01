@@ -239,26 +239,26 @@ a failed `create()`, the one call that has no context to attach an error to, and
 The table, in order. "State" is the context state the entry requires; "collective" means every
 process of the communicator (or of the component) must make the call.
 
-| Entry | In → Out | State | What it does; notable codes |
+| Entry | In -> Out | State | What it does; notable codes |
 |---|---|---|---|
-| `version` | `fuse_null` → `fuse_version_info` | any, `ctx` may be `NULL` | library semantic version, `abi_version`, and a descriptive string |
-| `capabilities` | `fuse_null` → `fuse_capability_set` | any, `ctx` may be `NULL` | `FUSE_CAP_*` bits; see [What capabilities reports](#what-capabilities-reports) |
-| `create` | `fuse_null` → `fuse_context_out` | `ctx` must be `NULL` | new context; initialises Kokkos and reads the error-policy variables once per process (`E-ABI-CREATE`) |
-| `destroy` | `fuse_null` → `fuse_null` | any | ends the context, disconnects a connect-formed world; second call `FUSE_ERR_INVALID` |
-| `last_error` | `fuse_null` → `fuse_error` | any, `ctx` may be `NULL` | see above |
-| `load_graph` | `fuse_graph_source` → `fuse_null` | Empty | YAML path or canonical bytes, exactly one (`E-ABI-LOAD-SOURCE`, `E-ABI-LOAD-STATE`) |
-| `save_graph` | `fuse_null` → `fuse_graph_sink` | Loaded or later | canonical bytes of the loaded graph; query with `buffer = NULL`, then fill (`E-ABI-SAVE-STATE`) |
-| `setup` | `fuse_setup_options` → `fuse_null` | Loaded; collective | communicator, end time, `my_component` (`E-ABI-SETUP-STATE`, `-COMPONENT`, `-NOMPI`, `-RESERVED`) |
-| `field_handle` | `fuse_field_name` → `fuse_field_ref` | Loaded or later | handle, declared `components`, `intent` (0 Provides, 1 Requires, 2 both), `conservation`; any component of the graph, not only yours (`E-ABI-FIELD-HANDLE-{STATE,NULL,COMPONENT,FIELD}`) |
-| `register_field` | `fuse_field_view` → `fuse_null` | Loaded | binds your storage to a handle (`E-ABI-REGISTER-{STATE,ELEMENT,MEMSPACE,OWNERSHIP,OWNED-COUNT}`) |
-| `initialize` | `fuse_null` → `fuse_null` | Loaded; collective | validate, lower, schedule, mount plugins, wire components (`E-ABI-INIT-{STATE,VALIDATE,LOWER,SCHEDULE,COMM}`, `E-ABI-PLUGIN-NO-SPANNING-COMM`, `E-ABI-DELIVERY-INPROCESS`, `E-RT-SIZE`) |
-| `is_coupling_ongoing` | `fuse_null` → `fuse_ongoing` | Initialized | side-effect free: `ongoing`, `period`, `now`, `next_component` (`E-ABI-ONGOING-STATE`) |
-| `begin_step` | `fuse_step_request` → `fuse_step_report` | Initialized; collective over the component | opens the named component's step; imports are current on return (`E-ABI-STEP-{STATE,NULL,COMPONENT,IN-PROCESS,ALREADY-OPEN,ORDER}`) |
-| `end_step` | `fuse_step_request` → `fuse_step_report` | Initialized; collective over the component | closes it; exports are read on entry (`E-ABI-STEP-NOT-OPEN`) |
-| `run` | `fuse_run_request` → `fuse_null` | Initialized; collective | runs `periods` coupling periods (or `-1`: until `end_time`) in process (`E-ABI-RUN-{STATE,EXTERNAL,PERIODS,NO-END-TIME}`) |
-| `view_field` | `fuse_field_ref` → `fuse_field_view` | Loaded or later | FUSE's own view of a field's storage, including window buffers (`E-ABI-VIEW-FIELD-HANDLE`, `FUSE_ERR_NOTFOUND`) |
-| `base_communicator` | `fuse_null` → `fuse_base_communicator_info` | any; local | the base communicator `setup()` formed, and whether one was formed |
-| `request_restart_point` | `fuse_null` → `fuse_null` | Initialized | raises a flag asking for a restart point; no effect before `initialize` |
+| `version` | `fuse_null` -> `fuse_version_info` | any, `ctx` may be `NULL` | library semantic version, `abi_version`, and a descriptive string |
+| `capabilities` | `fuse_null` -> `fuse_capability_set` | any, `ctx` may be `NULL` | `FUSE_CAP_*` bits; see [What capabilities reports](#what-capabilities-reports) |
+| `create` | `fuse_null` -> `fuse_context_out` | `ctx` must be `NULL` | new context; initialises Kokkos and reads the error-policy variables once per process (`E-ABI-CREATE`) |
+| `destroy` | `fuse_null` -> `fuse_null` | any | ends the context, disconnects a connect-formed world; second call `FUSE_ERR_INVALID` |
+| `last_error` | `fuse_null` -> `fuse_error` | any, `ctx` may be `NULL` | see above |
+| `load_graph` | `fuse_graph_source` -> `fuse_null` | Empty | YAML path or canonical bytes, exactly one (`E-ABI-LOAD-SOURCE`, `E-ABI-LOAD-STATE`) |
+| `save_graph` | `fuse_null` -> `fuse_graph_sink` | Loaded or later | canonical bytes of the loaded graph; query with `buffer = NULL`, then fill (`E-ABI-SAVE-STATE`) |
+| `setup` | `fuse_setup_options` -> `fuse_null` | Loaded; collective | communicator, end time, `my_component` (`E-ABI-SETUP-STATE`, `-COMPONENT`, `-NOMPI`, `-RESERVED`) |
+| `field_handle` | `fuse_field_name` -> `fuse_field_ref` | Loaded or later | handle, declared `components`, `intent` (0 Provides, 1 Requires, 2 both), `conservation`; any component of the graph, not only yours (`E-ABI-FIELD-HANDLE-{STATE,NULL,COMPONENT,FIELD}`) |
+| `register_field` | `fuse_field_view` -> `fuse_null` | Loaded | binds your storage to a handle (`E-ABI-REGISTER-{STATE,ELEMENT,MEMSPACE,OWNERSHIP,OWNED-COUNT}`) |
+| `initialize` | `fuse_null` -> `fuse_null` | Loaded; collective | validate, lower, schedule, mount plugins, wire components (`E-ABI-INIT-{STATE,VALIDATE,LOWER,SCHEDULE,COMM}`, `E-ABI-PLUGIN-NO-SPANNING-COMM`, `E-ABI-DELIVERY-INPROCESS`, `E-RT-SIZE`) |
+| `is_coupling_ongoing` | `fuse_null` -> `fuse_ongoing` | Initialized | side-effect free: `ongoing`, `period`, `now`, `next_component` (`E-ABI-ONGOING-STATE`) |
+| `begin_step` | `fuse_step_request` -> `fuse_step_report` | Initialized; collective over the component | opens the named component's step; imports are current on return (`E-ABI-STEP-{STATE,NULL,COMPONENT,IN-PROCESS,ALREADY-OPEN,ORDER}`) |
+| `end_step` | `fuse_step_request` -> `fuse_step_report` | Initialized; collective over the component | closes it; exports are read on entry (`E-ABI-STEP-NOT-OPEN`) |
+| `run` | `fuse_run_request` -> `fuse_null` | Initialized; collective | runs `periods` coupling periods (or `-1`: until `end_time`) in process (`E-ABI-RUN-{STATE,EXTERNAL,PERIODS,NO-END-TIME}`) |
+| `view_field` | `fuse_field_ref` -> `fuse_field_view` | Loaded or later | FUSE's own view of a field's storage, including window buffers (`E-ABI-VIEW-FIELD-HANDLE`, `FUSE_ERR_NOTFOUND`) |
+| `base_communicator` | `fuse_null` -> `fuse_base_communicator_info` | any; local | the base communicator `setup()` formed, and whether one was formed |
+| `request_restart_point` | `fuse_null` -> `fuse_null` | Initialized | raises a flag asking for a restart point; no effect before `initialize` |
 | `register_adjoint_field` | `fuse_field_view` -> `fuse_null` | Initialized, before `initialize_adjoint` | binds your adjoint array for a field of a component you drive (`E-ABI-ADJOINT-REGISTER-{STATE,ELEMENT,MEMSPACE,HANDLE,OWNER,FIELD,LAYOUT,NULL,DUPLICATE}`); see [Reverse mode](#reverse-mode) |
 | `initialize_adjoint` | `fuse_null` -> `fuse_null` | Initialized; collective | checks the run can be reversed and allocates the adjoint arrays FUSE owns (`E-ABI-ADJOINT-STATE`, `E-ADJ-*`) |
 | `view_adjoint_field` | `fuse_field_ref` -> `fuse_field_view` | after `initialize_adjoint` | the adjoint array of a field: yours, or FUSE's own for a plugin's field (`E-ABI-ADJOINT-STATE`) |

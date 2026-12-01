@@ -27,9 +27,20 @@ add_library(fuse_physics_kit
   src/spatial/domain.cpp
   src/spatial/mesh.cpp
   src/spatial/mesh_utils.cpp
+  src/fe/parallel_environment.cpp
   src/fe/dof_map.cpp
   src/fe/algebraic_system.cpp
   src/fe/generic_operators.cpp
+  src/fe/boundary_condition.cpp
+  src/fe/diffusion_reaction_system.cpp
+  src/fe/point_locator.cpp
+  src/fe/fe_transfer.cpp
+  src/coupling/crank_nicolson_step.cpp
+  src/coupling/diffusion_reaction_participant.cpp
+  src/coupling/gray_scott_species.cpp
+  src/coupling/gray_scott_provider.cpp
+  src/coupling/provider_component.cpp
+  src/coupling/operator_split.cpp
 )
 add_library(fuse::physics_kit ALIAS fuse_physics_kit)
 

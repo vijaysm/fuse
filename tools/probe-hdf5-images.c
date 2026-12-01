@@ -37,10 +37,36 @@
 // process links without error and nothing crashes. That silence, measured
 // directly (see docs/user/lowfive.md), is the hazard this probe exists to
 // catch before it reaches a coupled run.
+// BLIND SPOT THIS FILE ALSO COVERS (issue #16): the image count above only
+// sees an HDF5 whose symbols live in a file matching `libhdf5`/`libhdf5_hl`
+// by NAME. A library that statically links HDF5 into itself -- an earlier
+// MOAB install here defined roughly 3600 `H5*` symbols directly in
+// `libMOAB.{dylib,so}` and listed no `libhdf5` dependency at all -- carries
+// the exact same hazard (two independent definitions of HDF5's process-wide
+// state) while the name-matching count still reports a clean "one image of
+// each", because the embedded copy is invisible to it. `dladdr()` on
+// `dlsym(RTLD_DEFAULT, "H5open")` answers a different question than the
+// loader trace: not "which files got mapped", but "which one the dynamic
+// linker actually resolves this symbol to", so it sees an embedded copy the
+// path count cannot. `probe-hdf5-images.sh` compares this file's path
+// against the same `libhdf5`/`libhdf5_hl` paths it already counts, and
+// fails the probe if they disagree -- the mismatch is exactly what an
+// embedded, un-counted HDF5 looks like.
+//
+// dladdr()/Dl_info are a glibc (GNU) extension on Linux, not declared by
+// <dlfcn.h> under glibc's default feature-test macros (macOS's libc
+// declares them unconditionally); _GNU_SOURCE must be defined before the
+// first system header is included to have any effect, hence ahead of
+// hdf5.h/moab/lowfive below despite being needed only for the dlfcn.h
+// include further down.
+#define _GNU_SOURCE
+
 #include <hdf5.h>
 #include <moab/Core.hpp>
 #include <lowfive/vol-metadata.hpp>
 #include <lowfive/H5VOLProperty.hpp>
+
+#include <dlfcn.h>
 
 #include <cstdio>
 
@@ -75,5 +101,19 @@ int main(void) {
 
   std::printf("probe: vol_id=%lld fapl_vol_matches=%s\n",
               (long long)prop.vol_id, matches ? "yes" : "NO");
+
+  // Which image actually DEFINES the symbol the loader resolves "H5open"
+  // to -- see this file's own header comment on why this answers a
+  // different question than the path-matching image count above.
+  // probe-hdf5-images.sh greps this exact line and compares the path
+  // against the `libhdf5`/`libhdf5_hl` paths it already found.
+  void* const h5open = dlsym(RTLD_DEFAULT, "H5open");
+  Dl_info info;
+  if (h5open != nullptr && dladdr(h5open, &info) != 0 && info.dli_fname != nullptr) {
+    std::printf("probe: h5open_image=%s\n", info.dli_fname);
+  } else {
+    std::printf("probe: h5open_image=NOTFOUND\n");
+  }
+
   return matches ? 0 : 1;
 }

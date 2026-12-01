@@ -4,6 +4,7 @@
 #include <array>
 #include <cmath>
 #include <cstddef>
+#include <cstdlib>
 #include <map>
 #include <string>
 #include <vector>
@@ -11,7 +12,9 @@
 #include <Kokkos_Core.hpp>
 
 #include "fuse/backend/supermesh_candidates_device.hpp"
+#include "fuse/backend/supermesh_clip_device.hpp"
 #include "fuse/base/error.hpp"
+#include "fuse/search/box_index.hpp"
 #include "fuse/search/types.hpp"
 
 #include "supermesh_detail.hpp"
@@ -269,6 +272,129 @@ struct HostCandidateCsr {
   return out;
 }
 
+[[nodiscard]] search::Box to_search_box(const Simplex& s) {
+  search::Box b;
+  b.lo = search::Point{s.lo[0], s.lo[1], s.lo[2]};
+  b.hi = search::Point{s.hi[0], s.hi[1], s.hi[2]};
+  return b;
+}
+
+/// Read once per process, the same pattern `native_halo.cpp`'s
+/// `FUSE_REMAP_HALO_TRACE` uses: an escape hatch that keeps the ALL-PAIRS
+/// loop reachable on demand, per the issue's acceptance criterion that the
+/// reference stay available, not just deleted once the index lands. Not
+/// read by anything else: the index is the default for dim >= 2 precisely
+/// because it is now the faster AND the exact-same-answer path
+/// (`HostIndexedCandidatesMatchBruteForceIn2DAnd3D`, supermesh_test.cpp).
+[[nodiscard]] bool host_brute_force_forced() {
+  const bool forced = std::getenv("FUSE_SUPERMESH_HOST_BRUTE_FORCE") != nullptr;  // not cached: gtest runs many TEST()s per process
+  return forced;
+}
+
+/// The host broad phase for `dim >= 2`: `search::BoxIndex` (ArborX BVH)
+/// built once over the SOURCE simplices' boxes, queried once with every
+/// TARGET simplex's box (`BoxIndex::query_boxes`, box_index.hpp) --
+/// replacing the O(n_t * n_s) nested loop below with an O(n_s log n_s +
+/// n_t log n_s + hits) tree build and batched query. `query_boxes` applies
+/// the SAME exact per-axis overlap test (`ArborX::intersects(Box)` against
+/// an unpadded tree) that `boxes_overlap`'s `dim >= 2` branch does -- no
+/// padding, no tolerance -- so the candidate set, and therefore the
+/// resulting weights, are identical to the nested loop's, not merely
+/// close (verified directly, not just inferred: see the test cited above).
+/// Excluded for `dim == 1` for the identical reason `device_candidate_pairs`
+/// is: the box test here has no analogue of the 1D path's caller-chosen
+/// single axis (`axis1d`), so it would silently filter on the wrong axis
+/// whenever that axis is not axis 0 -- the 1D case stays on the nested loop
+/// unconditionally, in every execution space and regardless of this flag.
+[[nodiscard]] Result<HostCandidateCsr> host_indexed_candidate_pairs(
+    const std::vector<Simplex>& ts, const std::vector<Simplex>& ss) {
+  std::vector<search::Box> s_boxes;
+  s_boxes.reserve(ss.size());
+  for (const Simplex& s : ss) s_boxes.push_back(to_search_box(s));
+  auto index = search::BoxIndex::build(std::move(s_boxes), search::ExecutionSpace::Host);
+  if (!index.ok()) return index.error();
+
+  std::vector<search::Box> t_boxes;
+  t_boxes.reserve(ts.size());
+  for (const Simplex& t : ts) t_boxes.push_back(to_search_box(t));
+  const Result<search::QueryResult> queried = index.value().query_boxes(t_boxes);
+  if (!queried.ok()) return queried.error();
+
+  HostCandidateCsr out;
+  out.offsets.reserve(queried.value().offsets.size());
+  for (const std::size_t off : queried.value().offsets) {
+    out.offsets.push_back(static_cast<int>(off));
+  }
+  out.src_index.reserve(queried.value().indices.size());
+  for (const std::size_t idx : queried.value().indices) {
+    out.src_index.push_back(static_cast<int>(idx));
+  }
+  return out;
+}
+
+/// The clip itself (GitHub issue #15), run as a device kernel for every CSR
+/// pair `device_candidate_pairs` kept: `fuse::device::clip_measures`
+/// (supermesh_clip_device.hpp) is the device twin of this file's own
+/// `intersect()`, so the measure returned at CSR slot `idx` is exactly what
+/// `intersect(ts[t], ss[src_index[idx]], dim, axis1d)` would have computed
+/// on the host, for every `dim >= 2` pair (the only case this is called
+/// for -- `axis1d` is a `dim == 1` concept and plays no role here).
+[[nodiscard]] std::vector<double> device_clip_measures(const std::vector<Simplex>& ts,
+                                                        const std::vector<Simplex>& ss,
+                                                        const HostCandidateCsr& csr, int dim) {
+  using Space = Kokkos::DefaultExecutionSpace::memory_space;
+  const std::size_t nt = ts.size();
+  const std::size_t ns = ss.size();
+
+  // [4][3]: up to 4 vertices (a tetrahedron; only the first dim + 1 rows
+  // are meaningful for a 2D pair), 3 coordinates each. Same
+  // create_mirror_view discipline as device_candidate_pairs above and for
+  // the identical reason (per-space default layout for a rank >= 2 view).
+  Kokkos::View<double* [4][3], Space> t_verts_d(
+      Kokkos::view_alloc("fuse::supermesh_t_verts_d", Kokkos::WithoutInitializing), nt);
+  Kokkos::View<double* [4][3], Space> s_verts_d(
+      Kokkos::view_alloc("fuse::supermesh_s_verts_d", Kokkos::WithoutInitializing), ns);
+  auto t_verts_h = Kokkos::create_mirror_view(t_verts_d);
+  auto s_verts_h = Kokkos::create_mirror_view(s_verts_d);
+  for (std::size_t i = 0; i < nt; ++i) {
+    for (int v = 0; v < 4; ++v) {
+      t_verts_h(i, v, 0) = ts[i].p[v].x;
+      t_verts_h(i, v, 1) = ts[i].p[v].y;
+      t_verts_h(i, v, 2) = ts[i].p[v].z;
+    }
+  }
+  for (std::size_t i = 0; i < ns; ++i) {
+    for (int v = 0; v < 4; ++v) {
+      s_verts_h(i, v, 0) = ss[i].p[v].x;
+      s_verts_h(i, v, 1) = ss[i].p[v].y;
+      s_verts_h(i, v, 2) = ss[i].p[v].z;
+    }
+  }
+  Kokkos::deep_copy(t_verts_d, t_verts_h);
+  Kokkos::deep_copy(s_verts_d, s_verts_h);
+
+  Kokkos::View<int*, Space> offsets_d(
+      Kokkos::view_alloc("fuse::supermesh_clip_offsets_d", Kokkos::WithoutInitializing),
+      csr.offsets.size());
+  Kokkos::View<int*, Space> src_index_d(
+      Kokkos::view_alloc("fuse::supermesh_clip_src_index_d", Kokkos::WithoutInitializing),
+      csr.src_index.size());
+  auto offsets_h = Kokkos::create_mirror_view(offsets_d);
+  auto src_index_h = Kokkos::create_mirror_view(src_index_d);
+  for (std::size_t i = 0; i < csr.offsets.size(); ++i) offsets_h(i) = csr.offsets[i];
+  for (std::size_t i = 0; i < csr.src_index.size(); ++i) src_index_h(i) = csr.src_index[i];
+  Kokkos::deep_copy(offsets_d, offsets_h);
+  Kokkos::deep_copy(src_index_d, src_index_h);
+
+  const Kokkos::View<double*, Space> measures_d =
+      fuse::device::clip_measures<Space>(t_verts_d, s_verts_d, offsets_d, src_index_d, dim);
+  auto measures_h = Kokkos::create_mirror_view(measures_d);
+  Kokkos::deep_copy(measures_h, measures_d);
+
+  std::vector<double> out(measures_h.data(), measures_h.data() + measures_h.extent(0));
+  return out;
+}
+
 }  // namespace
 
 Result<RemapWeights> build_supermesh_weights(const MeshView& src,
@@ -431,22 +557,41 @@ Result<RemapWeights> build_supermesh_weights(const MeshView& src,
   // audit (`kCoverageTol` there), so the two paths reject on the same
   // threshold, and unit-testable directly (test/backend/supermesh_test.cpp).
 
-  // The broad phase moves to `fuse::device::candidate_pairs` when the
-  // resolved execution space is Device AND `dim >= 2` (device_candidate_pairs's
-  // own comment states why `dim == 1` is excluded); the clip itself
-  // (`intersect`, above) stays host-only regardless -- r3d/r2d are not
-  // device-callable without vendored-dependency changes (this header's own "WHY THE CLIP ITSELF STAYS
-  // ON THE HOST" comment, supermesh_candidates_device.hpp). Host mode
-  // (space != Device) takes the UNCHANGED brute-force loop, unconditionally:
-  // this branch exists only to choose which candidate SOURCE comes first,
-  // never to alter the box test or the clip either path applies afterward,
-  // so Host mode's result is bitwise unaffected.
+  // The broad phase leaves the nested O(n_t * n_s) box-test loop for every
+  // `dim >= 2` pair. Device: `fuse::device::candidate_pairs`, and the clip
+  // itself runs as `fuse::device::clip_measures` (supermesh_clip_device.hpp,
+  // GitHub issue #15), the device twin of `intersect()`. Host:
+  // `search::BoxIndex` (host_indexed_candidate_pairs, above) with the host
+  // `intersect()`, unless `FUSE_SUPERMESH_HOST_BRUTE_FORCE` asks for the
+  // nested loop (host_brute_force_forced, above), kept as the reference a
+  // spatial index must reproduce (`HostIndexedCandidatesMatchBruteForceIn2DAnd3D`,
+  // supermesh_test.cpp). `dim == 1` always takes the nested loop
+  // (device_candidate_pairs's own comment states why). Every broad phase
+  // applies the same per-axis box test as `boxes_overlap`'s `dim >= 2`
+  // branch, so the candidate set does not depend on which one ran.
   const auto space_r = search::resolve_execution_space();
   if (!space_r.ok()) return space_r.error();
   const bool device_broad_phase = space_r.value() == search::ExecutionSpace::Device && dim >= 2;
+  const bool host_indexed_broad_phase =
+      !device_broad_phase && dim >= 2 && !host_brute_force_forced();
 
   if (device_broad_phase) {
     const HostCandidateCsr csr = device_candidate_pairs(ts, ss, dim);
+    const std::vector<double> measures = device_clip_measures(ts, ss, csr, dim);
+    for (std::size_t t = 0; t < ts.size(); ++t) {
+      for (int idx = csr.offsets[t]; idx < csr.offsets[t + 1]; ++idx) {
+        const std::size_t s = static_cast<std::size_t>(csr.src_index[idx]);
+        const double m = measures[static_cast<std::size_t>(idx)];
+        if (m <= 0.0) continue;
+        acc[{ts[t].parent, ss[s].parent}] += m;
+        src_covered[ss[s].parent] += m;
+        tgt_covered[ts[t].parent] += m;
+      }
+    }
+  } else if (host_indexed_broad_phase) {
+    const Result<HostCandidateCsr> csr_r = host_indexed_candidate_pairs(ts, ss);
+    if (!csr_r.ok()) return csr_r.error();
+    const HostCandidateCsr& csr = csr_r.value();
     for (std::size_t t = 0; t < ts.size(); ++t) {
       for (int idx = csr.offsets[t]; idx < csr.offsets[t + 1]; ++idx) {
         const std::size_t s = static_cast<std::size_t>(csr.src_index[idx]);
@@ -458,12 +603,11 @@ Result<RemapWeights> build_supermesh_weights(const MeshView& src,
       }
     }
   } else {
-    // Brute force over bounding-box-compatible pairs. This is O(n_t * n_s)
-    // box tests, which is the honest starting point: it is exact, it has no
-    // tuning parameter, and it is the reference a spatial index must
-    // reproduce. The index is a performance task, and replacing this before
-    // it is measured would be replacing something correct with something
-    // unmeasured.
+    // Brute force over bounding-box-compatible pairs: the 1D path always
+    // (axis1d has no indexed analogue, see above), or any dimension when
+    // `FUSE_SUPERMESH_HOST_BRUTE_FORCE` forces the reference. O(n_t * n_s)
+    // box tests -- the honest reference: exact, no tuning parameter, and
+    // the candidate set a spatial index must reproduce exactly.
     for (const Simplex& t : ts) {
       for (const Simplex& s : ss) {
         if (!boxes_overlap(t, s, dim, axis1d)) continue;

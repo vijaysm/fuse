@@ -2,7 +2,6 @@
 
 #include <algorithm>
 #include <cmath>
-
 #include "fuse/num/space_kernels.hpp"
 #include "fuse/num/temporal_basis.hpp"
 
@@ -341,41 +340,36 @@ Result<std::unique_ptr<WindowCoupler>> WindowCoupler::create(
     }
   }
 
-  // The verified envelope. A member straddles a window end only if it is Fixed
-  // and its step does not divide the window. The replay handles ONE such member
-  // per window: two replay against each other's unresolved trajectories, and a
-  // Fixed step longer than the window spans a whole window it never samples.
-  // Outside the envelope the result was measured to be wrong without any error,
-  // so it is refused here rather than run.
-  {
-    const std::string* first_straddler = nullptr;
-    for (const WindowMember& m : members) {
-      if (m.policy != DtPolicy::Fixed) continue;
-      if (m.interval > cfg.window_length) {
-        return Failure{"E-RT-WINDOW-LONGSTEP",
-                       "WindowCoupler::create: member '" + m.name +
-                           "' is Fixed with interval " + m.interval.to_string() +
-                           ", longer than the window (" +
-                           cfg.window_length.to_string() +
-                           "); a Fixed step may not span a window end it cannot "
-                           "replay. Make the member Adjustable, or define the "
-                           "window by this member's step"};
-      }
-      if ((cfg.window_length / m.interval).is_integer()) continue;
-      if (first_straddler != nullptr) {
-        return Failure{"E-RT-WINDOW-STRADDLE",
-                       "WindowCoupler::create: members '" + *first_straddler +
-                           "' and '" + m.name +
-                           "' are both Fixed with steps that do not divide the "
-                           "window (" + cfg.window_length.to_string() +
-                           "), so both can straddle one window end; only one "
-                           "straddling member per window is supported. Make one "
-                           "of them Adjustable, or choose a window both steps "
-                           "divide"};
-      }
-      first_straddler = &m.name;
-    }
-  }
+  // The straddle envelope. A member straddles a window end when it is Fixed
+  // and its step does not divide the window -- including a step LONGER than
+  // the window, which simply never samples some windows at all (the ratio
+  // window_length / m.interval is then < 1, hence not an integer, by the
+  // SAME test). Two defects this used to refuse outright, now fixed instead
+  // of avoided:
+  //   - E-RT-WINDOW-LONGSTEP (a Fixed interval exceeding the window) is
+  //     already run correctly: `plan_substeps()` produces one long
+  //     straddling substep the first time such a member's clock crosses a
+  //     window end, `resolve_pending_straddles()`'s replay catches the
+  //     component up to it in one pass (splitting exactly at that window's
+  //     own end), and every window the member's clock has already passed
+  //     plans zero substeps and reports the carried-forward value --
+  //     explicitly, not by falling through a gap (`build_delivered_member`'s
+  //     own `start_clock[i] > T1` branch, below).
+  //   - E-RT-WINDOW-STRADDLE (more than one simultaneously straddling Fixed
+  //     member) was refused because `resolve_pending_straddles()` read a
+  //     straddling PROVIDER's un-padded `last_window_waveform` -- which
+  //     only starts at that provider's OWN start_clock, past this window's
+  //     T0 whenever it too straddled -- for a time range starting at T0,
+  //     throwing `Waveform::integrate`'s "range not inside support".
+  //     `pad_provider_trajectories()` (above) closes that gap by padding
+  //     every provider's trajectory back to T0 before any member's replay
+  //     reads it, built once so two straddlers replaying in the same call
+  //     see an identical, consistent snapshot regardless of order.
+  // Nothing about either defect was specific to Fixed/Fixed: both are fixed
+  // at the source, so no envelope restriction remains here. A member with a
+  // non-positive interval, or a null component, is still refused above by
+  // the ordinary per-member checks.
+
   for (std::size_t c = 0; c < channels.size(); ++c) {
     if (channels[c].provider >= members.size() ||
         channels[c].consumer >= members.size()) {
@@ -443,6 +437,82 @@ Result<std::unique_ptr<WindowCoupler>> WindowCoupler::create(
       std::move(members), std::move(channels), std::move(cfg)));
 }
 
+std::vector<std::vector<std::unique_ptr<Waveform>>>
+WindowCoupler::pad_provider_trajectories(Rational t0) const {
+  // How far back a provider's trajectory may need to be read from: NOT
+  // always `t0`. When a CONSUMER has itself been straddling for more than
+  // one consecutive window (its own clock drifting further ahead of each
+  // window's own T0 every time, the same "7:13 case" `sweep_window()`'s
+  // commit comment describes), its replay's own chunks start at its own
+  // `straddle_window_start`, which can be EARLIER than `t0` -- earlier,
+  // even, than the CURRENT window's provider trajectory's own
+  // `window_begin()` (the provider may equally have been straddling,
+  // so ITS real trajectory for the window that just ended also starts
+  // past that window's own T0). One flat point at `t0` is not always
+  // enough; the true floor is the EARLIEST `straddle_window_start` among
+  // every member with a straddle still pending.
+  Rational earliest = t0;
+  for (const MemberState& s : state_) {
+    if (s.straddle_pending && s.straddle_window_start < earliest) {
+      earliest = s.straddle_window_start;
+    }
+  }
+  std::vector<std::vector<std::unique_ptr<Waveform>>> out(members_.size());
+  for (std::size_t p = 0; p < members_.size(); ++p) {
+    const MemberState& pst = state_[p];
+    out[p].resize(members_[p].length);
+    for (std::size_t e = 0; e < members_[p].length; ++e) {
+      const Waveform& src = *pst.last_window_waveform[e];
+      const Rational lo = std::min(src.window_begin(), earliest);
+      const bool needs_pad = lo < src.window_begin();
+      std::size_t n_history_pad = 0;
+      for (const auto& [t, v] : pst.history[e]) {
+        if (t > lo && t < src.window_begin()) ++n_history_pad;
+      }
+      auto wf = std::make_unique<Waveform>(
+          1, src.capacity() + n_history_pad + (needs_pad ? 1 : 0), src.basis(),
+          src.degree());
+      wf->reset(lo, src.window_end());
+      // `Waveform::integrate`'s actual notion of "inside the support" is the
+      // range the PUSHED samples cover, not the bound `reset()` just
+      // declared (measured directly: `reset(lo, ...)` alone left a query
+      // starting at `lo` still refused when the first real push stayed at
+      // `window_begin()` -- the single-level padding's exact bug). A real
+      // anchor sample AT `lo` is therefore required whenever padding is
+      // needed at all, not merely a declared bound; `history[e]` need not
+      // have an exact entry there, so this one point IS an extrapolation
+      // (the same `extrapolate_boundary_value` predictor
+      // `resolve_pending_straddles()`'s own tail chunks already use for an
+      // identical gap), not a committed value like the ones below.
+      if (needs_pad && !pst.history[e].empty()) {
+        double v_lo = extrapolate_boundary_value(pst.history[e], lo, order_for(p));
+        (void)wf->push(lo, &v_lo);
+      }
+      // Every one of `history[e]`'s own entries STRICTLY BETWEEN `lo` and
+      // `window_begin()` is an EXACT committed window-end value
+      // (`sweep_window()`'s commit loop pushes one every window, straddling
+      // or not), so each is its own anchor rather than being left to the
+      // single extrapolated point above to cover the whole gap alone.
+      // Pushed in ascending time order onto a Linear-basis waveform,
+      // consecutive points are read as a piecewise-linear bridge;
+      // `build_delivered_member()`'s own single-point version of this
+      // bridge (its `start_clock[i] > T0` branch) is the special case
+      // where no such intermediate point exists.
+      for (const auto& [t, v] : pst.history[e]) {
+        if (t <= lo || t >= src.window_begin()) continue;
+        double vv = v;
+        (void)wf->push(t, &vv);
+      }
+      for (std::size_t k = 0; k < src.sample_count(); ++k) {
+        double v = src.sample_values(k)[0];
+        (void)wf->push(src.sample_time(k), &v);
+      }
+      out[p][e] = std::move(wf);
+    }
+  }
+  return out;
+}
+
 Result<void> WindowCoupler::resolve_pending_straddles(Rational T0) {
   // A `Fixed` member that overshot the previous window replays EVERY
   // substep it took since its last checkpoint (still `restore_state()`-able:
@@ -450,6 +520,47 @@ Result<void> WindowCoupler::resolve_pending_straddles(Rational T0) {
   // not a second checkpoint, is how the single-checkpoint contract is kept),
   // now reading the previous window's CONVERGED data for the in-window part
   // and an extrapolation for whatever ran past it.
+  //
+  // A CONSISTENT SNAPSHOT of every member's own committed trajectory, built
+  // ONCE here, before any member's replay below runs, and never mutated by
+  // this function -- the fix for two SIMULTANEOUSLY straddling members.
+  // `state_[p].last_window_waveform` is `real_traj[p]` as `sweep_window()`
+  // committed it (its own comment, above): it starts at `p`'s own
+  // `start_clock` for the window just finished, which is past `T0` whenever
+  // `p` ITSELF straddled an EARLIER window and has not caught back up to a
+  // window boundary since (the "7:13 case", `sweep_window()`'s own commit
+  // loop comment). A straddling CONSUMER's replay chunk can legitimately
+  // start as early as `T0` (its own `straddle_window_start`), so asking a
+  // straddling PROVIDER'S un-padded trajectory for `[T0, ...)` throws
+  // `Waveform::integrate`'s `E-WF-SUPPORT` ("range not inside support") --
+  // this was the reported defect: two Fixed/Fixed straddlers, each the
+  // other's provider, each needing data the other had not padded.
+  // `build_delivered_member()` (`sweep_window()`, above) pads the SAME gap
+  // for the LIVE sweep's published waveform with the exact same rule: a flat
+  // extension back to `T0` at the value `history` committed there. Padding
+  // once here, up front, rather than inside each member's own replay call,
+  // is what makes the two replays below order-independent: whichever
+  // straddler's turn comes first in the loop reads the IDENTICAL padded
+  // data the other one does, not a partially-replayed one.
+  // Built only when SOME member actually has a pending straddle to
+  // replay: at window_index_ == 0 (and any other window where nothing
+  // straddled) every member's `straddle_pending` is false -- the loop
+  // below is then a no-op -- and `last_window_waveform` has not been
+  // populated yet (it is only ever set by `sweep_window()`'s own commit,
+  // which runs AFTER this function, every window). Calling
+  // `pad_provider_trajectories()` unconditionally would dereference that
+  // not-yet-populated (empty) vector on window 0 and crash; building it
+  // only on the branch that actually reads it is the fix, not merely an
+  // optimisation.
+  bool any_pending = false;
+  for (const MemberState& st : state_) {
+    if (st.straddle_pending) { any_pending = true; break; }
+  }
+  if (!any_pending) return Result<void>::success();
+
+  const std::vector<std::vector<std::unique_ptr<Waveform>>> padded_providers =
+      pad_provider_trajectories(T0);
+
   for (std::size_t i = 0; i < members_.size(); ++i) {
     MemberState& st = state_[i];
     if (!st.straddle_pending) continue;
@@ -489,9 +600,8 @@ Result<void> WindowCoupler::resolve_pending_straddles(Rational T0) {
               double mean_in = m.required[e];
               for (const WindowChannel& ch : channels_) {
                 if (ch.consumer != i) continue;
-                const MemberState& pst = state_[ch.provider];
                 const Result<double> mv =
-                    channel_io_->mean(ch, e, pst.last_window_waveform, a, b);
+                    channel_io_->mean(ch, e, padded_providers[ch.provider], a, b);
                 if (!mv.ok()) return mv.error();
                 mean_in = mv.value();
               }
@@ -501,9 +611,8 @@ Result<void> WindowCoupler::resolve_pending_straddles(Rational T0) {
               double v_bnd = m.required[e];
               for (const WindowChannel& ch : channels_) {
                 if (ch.consumer != i) continue;
-                const MemberState& pst = state_[ch.provider];
                 const Result<double> bv = channel_io_->boundary(
-                    ch, e, pst.last_window_waveform, prev_end);
+                    ch, e, padded_providers[ch.provider], prev_end);
                 if (!bv.ok()) return bv.error();
                 v_bnd = bv.value();
               }
@@ -533,7 +642,7 @@ Result<void> WindowCoupler::resolve_pending_straddles(Rational T0) {
           const int ord = order_for(ch.provider);
           if (end <= prev_end) {
             const Result<double> mv =
-                channel_io_->mean(ch, e, pst.last_window_waveform, clock, end);
+                channel_io_->mean(ch, e, padded_providers[ch.provider], clock, end);
             if (!mv.ok()) return mv.error();
             mean_val = mv.value();
           } else {
@@ -679,13 +788,33 @@ Result<void> WindowCoupler::sweep_window(Rational T0, Rational T1) {
         double v_t0 = state_[i].history[e].back().second;
         (void)wf_i[e]->push(T0, &v_t0);
       }
-      double v0 = start_value[i][e];
-      (void)wf_i[e]->push(start_clock[i], &v0);
-      for (const Substep& sub : steps[i]) {
-        const Rational tc = std::min(sub.t1, T1);
-        double v = y[idx++];
-        if (tc > wf_i[e]->window_end()) continue;  // defensive; cannot happen
-        (void)wf_i[e]->push(tc, &v);
+      if (start_clock[i] > T1) {
+        // NO NEW DATA THIS WINDOW: a Fixed member whose own interval
+        // exceeds the window (or whose earlier overshoot has not yet been
+        // caught up to by the window boundary) has already planned zero
+        // substeps here (`plan_substeps()`'s own `while (t < window_end)`
+        // never executes). `start_clock[i]` itself lies PAST this
+        // waveform's own window end (T1), so pushing a knot there -- the
+        // ordinary case below does -- would silently be dropped by
+        // `Waveform::push`'s own `t > end_` refusal (its Result is voided
+        // the same way the ordinary push below is, by this lambda's own
+        // established convention), leaving a consumer reading a single
+        // point at T0 with no knot at T1 to interpolate or integrate
+        // against. Representing "no new data" explicitly instead: hold the
+        // value flat to T1, the same carried-forward value the commit
+        // loop (`sweep_window()`, below) already reports for `history` in
+        // this exact case.
+        double v_flat = start_value[i][e];
+        (void)wf_i[e]->push(T1, &v_flat);
+      } else {
+        double v0 = start_value[i][e];
+        (void)wf_i[e]->push(start_clock[i], &v0);
+        for (const Substep& sub : steps[i]) {
+          const Rational tc = std::min(sub.t1, T1);
+          double v = y[idx++];
+          if (tc > wf_i[e]->window_end()) continue;  // defensive; cannot happen
+          (void)wf_i[e]->push(tc, &v);
+        }
       }
     }
     return wf_i;
@@ -777,7 +906,21 @@ Result<void> WindowCoupler::sweep_window(Rational T0, Rational T1) {
       for (std::size_t e = 0; e < m.length; ++e) {
         real_traj[i][e] = std::make_unique<Waveform>(
             1, cfg_.waveform_capacity, TemporalBasis::Linear, 1);
-        real_traj[i][e]->reset(start_clock[i], steps[i].empty() ? T1 : steps[i].back().t1);
+        // `steps[i]` empty with `start_clock[i] > T1` is a Fixed member
+        // whose own interval exceeds the window (or whose earlier overshoot
+        // the window boundary has not yet caught up to): it took no
+        // substep at all this window, so there is no new real trajectory
+        // to record -- `std::max` here keeps the window a legal (possibly
+        // zero-length, Waveform::reset's own doc permits that) single point
+        // at `start_clock[i]` instead of passing `T1 < start_clock[i]` to
+        // `reset()`, which would throw (`window_end` preceding
+        // `window_begin`). The ordinary case (`steps[i]` empty because this
+        // member's clock landed exactly AT T1, or non-empty) is unaffected:
+        // `std::max(T1, start_clock[i])` is `T1` whenever `start_clock[i] <=
+        // T1`, exactly the window the unconditional `T1` gave before.
+        real_traj[i][e]->reset(
+            start_clock[i],
+            steps[i].empty() ? std::max(T1, start_clock[i]) : steps[i].back().t1);
         double v0 = m.provided[e];
         (void)real_traj[i][e]->push(start_clock[i], &v0);
       }

@@ -330,6 +330,56 @@ Result<QueryResult> BoxIndex::query_points(const std::vector<Point>& points) con
   return to_result(indices, offsets);
 }
 
+Result<QueryResult> BoxIndex::query_boxes(const std::vector<Box>& boxes) const {
+  QueryResult empty_result;
+  empty_result.offsets.assign(boxes.size() + 1, 0);
+  if (empty() || boxes.empty()) return empty_result;
+
+  if (device_) {
+    Kokkos::View<ArborBox*, HostMemorySpace> host_boxes(
+        Kokkos::view_alloc(Kokkos::WithoutInitializing, "fuse::search::box_preds_host"),
+        boxes.size());
+    for (std::size_t i = 0; i < boxes.size(); ++i) host_boxes(i) = to_arbor(boxes[i]);
+    Kokkos::View<ArborBox*, DeviceMemorySpace> device_boxes(
+        Kokkos::view_alloc(Kokkos::WithoutInitializing, "fuse::search::box_preds_device"),
+        boxes.size());
+    Kokkos::deep_copy(device_boxes, host_boxes);
+
+    Kokkos::View<decltype(ArborX::intersects(ArborBox{}))*, DeviceMemorySpace> preds(
+        Kokkos::view_alloc(Kokkos::WithoutInitializing, "fuse::search::box_preds"),
+        boxes.size());
+    Kokkos::parallel_for(
+        "fuse::search::build_box_preds",
+        Kokkos::RangePolicy<DeviceExecutionSpace>(0, static_cast<std::int64_t>(boxes.size())),
+        KOKKOS_LAMBDA(std::int64_t i) { preds(i) = ArborX::intersects(device_boxes(i)); });
+
+    Kokkos::View<std::size_t*, DeviceMemorySpace> indices("fuse::search::box_indices_device", 0);
+    Kokkos::View<int*, DeviceMemorySpace> offsets("fuse::search::box_offsets_device", 0);
+    impl_->device_tree.query(impl_->device_space, preds, ExtractIndex{}, indices, offsets);
+
+    Kokkos::View<std::size_t*, HostMemorySpace> host_indices(
+        Kokkos::view_alloc(Kokkos::WithoutInitializing, "fuse::search::box_indices"),
+        indices.extent(0));
+    Kokkos::View<int*, HostMemorySpace> host_offsets(
+        Kokkos::view_alloc(Kokkos::WithoutInitializing, "fuse::search::box_offsets"),
+        offsets.extent(0));
+    Kokkos::deep_copy(host_indices, indices);
+    Kokkos::deep_copy(host_offsets, offsets);
+    return to_result(host_indices, host_offsets);
+  }
+
+  Kokkos::View<decltype(ArborX::intersects(ArborBox{}))*, HostMemorySpace> preds(
+      Kokkos::view_alloc(Kokkos::WithoutInitializing, "fuse::search::box_preds"), boxes.size());
+  for (std::size_t i = 0; i < boxes.size(); ++i) {
+    preds(i) = ArborX::intersects(to_arbor(boxes[i]));
+  }
+
+  Kokkos::View<std::size_t*, HostMemorySpace> indices("fuse::search::box_indices", 0);
+  Kokkos::View<int*, HostMemorySpace> offsets("fuse::search::box_offsets", 0);
+  impl_->host_tree.query(impl_->host_space, preds, ExtractIndex{}, indices, offsets);
+  return to_result(indices, offsets);
+}
+
 Result<QueryResultView> BoxIndex::query_points_device_resident(
     Kokkos::View<const Point*, Kokkos::DefaultExecutionSpace::memory_space> points) const {
   const std::size_t n = points.extent(0);
