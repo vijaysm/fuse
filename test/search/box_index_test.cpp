@@ -20,6 +20,7 @@ namespace fuse::search {
 namespace {
 
 using testing::brute_force_contains;
+using testing::brute_force_overlaps;
 using testing::is_valid_knn;
 using testing::random_boxes;
 using testing::random_points;
@@ -83,6 +84,31 @@ TEST(BoxIndex, PointQueriesMatchBruteForceIn1D2D3D) {
     }
     // A sanity floor that the random fixture actually exercises some hits
     // (otherwise an empty-vs-empty comparison above would pass vacuously).
+    EXPECT_GT(total_hits, 0u);
+  }
+}
+
+TEST(BoxIndex, BoxQueriesMatchBruteForceIn1D2D3D) {
+  for (int dim : {1, 2, 3}) {
+    SCOPED_TRACE(::testing::Message() << "dim=" << dim);
+    auto boxes = random_boxes(dim, 200);
+    auto queries = random_boxes(dim, 80, /*seed=*/98765);
+    auto idx = BoxIndex::build(boxes);
+    ASSERT_TRUE(idx.ok()) << idx.error().message;
+
+    auto qr = idx.value().query_boxes(queries);
+    ASSERT_TRUE(qr.ok());
+    ASSERT_EQ(qr.value().offsets.size(), queries.size() + 1);
+
+    std::size_t total_hits = 0;
+    for (std::size_t q = 0; q < queries.size(); ++q) {
+      const auto expected = brute_force_overlaps(boxes, queries[q]);
+      std::vector<std::size_t> got(
+          qr.value().indices.begin() + static_cast<std::ptrdiff_t>(qr.value().offsets[q]),
+          qr.value().indices.begin() + static_cast<std::ptrdiff_t>(qr.value().offsets[q + 1]));
+      EXPECT_EQ(got, expected) << "query box " << q;
+      total_hits += expected.size();
+    }
     EXPECT_GT(total_hits, 0u);
   }
 }

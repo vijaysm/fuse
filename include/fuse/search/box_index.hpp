@@ -135,6 +135,19 @@ class BoxIndex {
   [[nodiscard]] Result<QueryResultView> query_points_device_resident(
       Kokkos::View<const Point*, Kokkos::DefaultExecutionSpace::memory_space> points) const;
 
+  /// For every box in `boxes` (a query, not a new index member), every index
+  /// `k` with `boxes[q]` and `boxes()[k]` (the index's own, built boxes)
+  /// OVERLAPPING -- the box-box analogue of `query_points`'s point-in-box
+  /// test, exact and untolerated the same way: a caller that wants the
+  /// shared-face padding pads `boxes` itself (`geometry.hpp::padded`)
+  /// before calling either `build()` or this. Same CSR / determinism / empty
+  /// contract as `query_points`. This is the broad phase a quadratic
+  /// all-pairs box test (`fuse::backend`'s `build_supermesh_weights`, among
+  /// others) replaces: `ArborX::intersects(Box)` against the tree is the
+  /// same per-axis overlap test the all-pairs loop applies, so the
+  /// candidate set returned is identical, not merely similar.
+  [[nodiscard]] Result<QueryResult> query_boxes(const std::vector<Box>& boxes) const;
+
   /// For every point in `points`, the `k` nearest boxes by distance to the
   /// box (0 if the point is inside it), `k` EXPLICITLY capped to `size()`
   /// by this facade (not merely inherited from whatever clamping ArborX's
