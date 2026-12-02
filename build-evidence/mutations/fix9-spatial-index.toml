@@ -1,0 +1,53 @@
+# Mutations for the new spatial-index host broad phase (issue #9):
+# BoxIndex::query_boxes (src/search/box_index.cpp) and
+# host_indexed_candidate_pairs/to_search_box/the dim>=2 dispatch gate
+# (src/backend/supermesh.cpp). Area names follow this repository's existing
+# convention: "search" for box_index.cpp rows, "backend" for supermesh.cpp
+# rows (see build-evidence/mutations/search.toml and
+# build-evidence/mutations/backend-supermesh.toml).
+
+[[mutation]]
+id = "box-index-query-boxes-host-uses-first-box-for-every-query"
+area = "search"
+describes = "BoxIndex::query_boxes' HOST branch builds every predicate from boxes[0] instead of the query box at index i -- every query box after the first gets boxes[0]'s own hit set instead of its own. Killed by BoxQueriesMatchBruteForceIn1D2D3D (box_index_test.cpp), which checks 80 distinct random query boxes against 200 random indexed boxes per dimension (1, 2, 3) against a brute-force overlap reference computed independently in fixtures.hpp."
+file = "src/search/box_index.cpp"
+old = "    preds(i) = ArborX::intersects(to_arbor(boxes[i]));"
+new = "    preds(i) = ArborX::intersects(to_arbor(boxes[0]));"
+target = "fuse_search_box_index_test"
+test = "search.box_index"
+
+[[mutation]]
+id = "supermesh-to-search-box-swaps-lo-and-hi"
+area = "backend"
+describes = "to_search_box (src/backend/supermesh.cpp), which converts a Simplex's bounding box for the host spatial index used by host_indexed_candidate_pairs, swaps lo and hi -- every source simplex is indexed under a degenerate (inverted) box. Killed by HostIndexedCandidatesMatchBruteForceIn2DAnd3D (supermesh_test.cpp), which computes the same 2D and 3D non-matching remap problems once through the default indexed broad phase and once through the FUSE_SUPERMESH_HOST_BRUTE_FORCE-forced nested loop and requires bitwise-identical weights."
+file = "src/backend/supermesh.cpp"
+old = """  search::Box b;
+  b.lo = search::Point{s.lo[0], s.lo[1], s.lo[2]};
+  b.hi = search::Point{s.hi[0], s.hi[1], s.hi[2]};
+  return b;"""
+new = """  search::Box b;
+  b.lo = search::Point{s.hi[0], s.hi[1], s.hi[2]};
+  b.hi = search::Point{s.lo[0], s.lo[1], s.lo[2]};
+  return b;"""
+target = "fuse_backend_supermesh_test"
+test = "backend.supermesh"
+
+[[mutation]]
+id = "supermesh-host-indexed-dispatch-extends-to-1d"
+area = "backend"
+describes = "The host_indexed_broad_phase gate drops its dim >= 2 restriction (extended to dim >= 1), routing the dim==1 case through search::BoxIndex::query_boxes too -- which has no analogue of the 1D path's caller-chosen single axis (axis1d) and tests the FULL 3D box on every pair instead. This file's own comment (just above the dispatch) documents exactly why dim==1 is excluded unconditionally. Killed by OneDimensionalYAlignedIsExactlyConservative and OneDimensionalWeightsMatchTheClosedForm (supermesh_test.cpp), both 1D problems whose selected axis (axis1d) is not axis 0."
+file = "src/backend/supermesh.cpp"
+old = "  const bool host_indexed_broad_phase =\n      !device_broad_phase && dim >= 2 && !host_brute_force_forced();"
+new = "  const bool host_indexed_broad_phase =\n      !device_broad_phase && dim >= 1 && !host_brute_force_forced();"
+target = "fuse_backend_supermesh_test"
+test = "backend.supermesh"
+
+[[mutation]]
+id = "supermesh-host-brute-force-forced-caches-first-reading"
+area = "backend"
+describes = "host_brute_force_forced() reverts to caching std::getenv(\"FUSE_SUPERMESH_HOST_BRUTE_FORCE\") in a static bool -- the exact defect commit 674833a4 fixed. gtest runs every TEST() in one process, so the FIRST call anywhere in the backend.supermesh binary latches the env var's state for the whole run; several tests earlier in file order than HostIndexedCandidatesMatchBruteForceIn2DAnd3D already call build_supermesh_weights for dim>=2 pairs without the env var set, so by the time that test's own SupermeshHostBruteForceEnvGuard sets it, the cached false is still returned and its guarded recomputation silently takes the SAME indexed path as its unguarded one -- both sides of the comparison agree trivially, making the test incapable of catching this regression (674833a4's own commit message: \"can make HostIndexedCandidatesMatchBruteForceIn2DAnd3D vacuous depending on test execution order\"). Expected result: SURVIVED -- disclosed as a genuine, open test-suite gap in the write-up, not declared equivalent (the mutated code is NOT behaviourally equivalent; this run's existing suite merely cannot distinguish it given gtest's fixed execution order within one binary)."
+file = "src/backend/supermesh.cpp"
+old = "  const bool forced = std::getenv(\"FUSE_SUPERMESH_HOST_BRUTE_FORCE\") != nullptr;  // not cached: gtest runs many TEST()s per process"
+new = "  static const bool forced = std::getenv(\"FUSE_SUPERMESH_HOST_BRUTE_FORCE\") != nullptr;"
+target = "fuse_backend_supermesh_test"
+test = "backend.supermesh"

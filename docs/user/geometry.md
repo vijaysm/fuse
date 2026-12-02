@@ -602,11 +602,16 @@ axis-aligned grids the exact intersection volume is the product of the per-axis
 overlaps, so every individual weight has a reference value rather than only the
 row and column sums.
 
-The refinement study is one-dimensional, deliberately. The candidate search is
-a brute-force box test, and a five-level 3D study would take hours —
-the 5×5×5 → 7×7×7 case alone is about 1.5 million clip calls. In 3D the kernel
-is pinned against closed form instead, which says more about the geometry than
-a convergence slope does.
+The 1D refinement study stays one-dimensional: the 1D candidate search is a
+brute-force box test unconditionally (there is no indexed analogue of its
+caller-chosen single axis). A separate 3D refinement study exists too, over
+four refinement levels up to a 12x12x12 -> 20x20x20 pair -- affordable now
+that the host candidate search for dim >= 2 is a
+spatial index (`fuse::search::BoxIndex`) rather than the old all-pairs box
+test (`Supermesh.ThreeDimensionalObservedOrderOnANonMatchingPairIsAtLeastOne`,
+test/backend/supermesh_test.cpp, prints the measured order and per-level
+errors). In 3D the kernel is additionally pinned against the closed form,
+which says more about the geometry than a convergence slope does.
 
 ## How a cell becomes simplices
 
