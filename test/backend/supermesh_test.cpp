@@ -651,8 +651,9 @@ TEST(Supermesh, WeightsAreUnchangedByACommonAffineMap) {
 
   // A rotation about z composed with a shear and a translation: no face of
   // either mesh is axis-aligned afterwards, and the two meshes are no longer
-  // in the unit cube at all.
-  const double c = std::cos(0.7), s = std::sin(0.7);
+  // in the unit cube at all. The rotation is (0.6, 0.8), a 3-4-5 triangle,
+  // written as literals so the inputs do not depend on the platform's libm.
+  const double c = 0.6, s = 0.8;
   const double m[3][3] = {{c, -s, 0.3}, {s, c, 0.0}, {0.0, 0.2, 1.1}};
   const double t[3] = {-2.5, 7.25, 0.125};
   const AffineView asrc(*p->src, m, t);
@@ -1644,37 +1645,32 @@ class SupermeshExecutionSpaceEnvGuard {
 
 }  // namespace
 
-// GitHub issue #15's own acceptance criterion ("device results match host
-// within a stated tolerance") replaces what used to be an EXACT comparison
-// here: before supermesh_clip_device.hpp existed, Device mode only moved the
-// broad phase to the device and still called the HOST `intersect()` for
-// every candidate pair, so bitwise equality with the host path was exact by
-// construction (same host code, same inputs, same order). Now the clip
-// itself also runs as a device kernel (fuse::device::clip_measures), and
-// while every arithmetic operation is ported line for line from the host
-// code (supermesh_clip_device.hpp's own top comment), the vendored r3d/r2d
-// the host path calls are compiled with the system C compiler's default
-// contraction and FUSE's kernel without it, so the two differ by a few ulps
-// (about 5e-15 relative measured on Perlmutter) -- a codegen difference,
-// not an algorithmic one. `kDeviceClipRelTol` is the
-// FUSE convention already used for an analogous device/host numerical
-// comparison (`MlsWeightsDevice.DeviceMatchesHostStructureAndValuesWithinTolerance`,
-// docs/dev/device-resident-arcs.md: "1e-12 relative"); the STRUCTURAL
-// fields (which triplets exist at all, and the bound-preservation verdict,
-// which is a direct consequence of those same triplets) stay an EXACT
-// comparison, because the candidate set and the accumulation order are
-// still identical to the host path -- only the triplet VALUES carry the
-// device-codegen tolerance.
-constexpr double kDeviceClipRelTol = 1e-12;
-
-void expect_near_relative(double host, double device, double rel_tol, const char* what) {
-  const double scale = std::max(1.0, std::abs(host));
-  EXPECT_NEAR(host, device, rel_tol * scale) << what;
+// Host and device run the same clip (fuse::supermesh_clip::pair_measure,
+// supermesh_clip.hpp) over the same candidate set in the same order, so under
+// FUSE_FP_REPRODUCIBLE (no contraction in FUSE's code, --fmad=false for
+// supermesh.cpp under nvcc) the weights must be bitwise equal: every triplet,
+// every defect and coverage figure. Without FUSE_FP_REPRODUCIBLE the two
+// compilations may contract differently, and only the structure (which
+// triplets exist, the bound-preservation verdict) is checked; the value
+// comparison is skipped with that reason rather than replaced by a tolerance.
+void expect_device_matches_host(const fuse::RemapWeights& host_w, const fuse::RemapWeights& device_w) {
+  ASSERT_EQ(host_w.row.size(), device_w.row.size());
+  EXPECT_EQ(host_w.row, device_w.row);
+  EXPECT_EQ(host_w.col, device_w.col);
+  EXPECT_EQ(host_w.monotone, device_w.monotone);
+  ASSERT_EQ(host_w.val.size(), device_w.val.size());
+#if FUSE_FP_REPRODUCIBLE
+  EXPECT_EQ(host_w.val, device_w.val);
+  EXPECT_EQ(host_w.max_row_defect, device_w.max_row_defect);
+  EXPECT_EQ(host_w.max_col_defect, device_w.max_col_defect);
+  EXPECT_EQ(host_w.min_src_coverage, device_w.min_src_coverage);
+  EXPECT_EQ(host_w.min_tgt_coverage, device_w.min_tgt_coverage);
+#endif
 }
 
-// Prints how far the device triplet values are from the host ones, and an
-// FNV-1a hash of their bits, so runs on different execution spaces can be
-// compared for bitwise agreement.
+// Prints how many device triplet values differ from the host ones and an
+// FNV-1a hash of their bits, so runs on different machines and execution
+// spaces can be compared for bitwise agreement.
 void report_device_difference(const fuse::RemapWeights& host_w, const fuse::RemapWeights& device_w,
                               const char* what) {
   double worst = 0.0;
@@ -1693,14 +1689,12 @@ void report_device_difference(const fuse::RemapWeights& host_w, const fuse::Rema
               what, differing, host_w.val.size(), worst, static_cast<unsigned long long>(hash));
 }
 
-TEST(SupermeshDevice, ThreeDimensionalDeviceClipMatchesHostWithinTolerance) {
+TEST(SupermeshDevice, ThreeDimensionalDeviceClipMatchesHostBitwise) {
   // Same 3x3x3 -> 4x4x4 pair as ThreeDimensionalNonMatchingIsExactlyConservative
   // (above): no interior face plane shared, every weight from a genuine
   // clip. dim == 3 is exactly device_candidate_pairs's own box test, so the
-  // candidate set -- and therefore which triplets exist, in the same
-  // accumulation order -- is identical to the host brute force's; only the
-  // triplet VALUES (now computed by a device clip kernel) carry
-  // kDeviceClipRelTol.
+  // candidate set and the accumulation order are the host's, and the clip is
+  // the same function (expect_device_matches_host above).
   auto p = pair_of("generated:box:3x3x3", "generated:box:4x4x4");
   ASSERT_TRUE(p != nullptr);
 
@@ -1719,27 +1713,19 @@ TEST(SupermeshDevice, ThreeDimensionalDeviceClipMatchesHostWithinTolerance) {
     device_w = r.value();
   }
 
-  ASSERT_EQ(host_w.row.size(), device_w.row.size());
-  EXPECT_EQ(host_w.row, device_w.row);
-  EXPECT_EQ(host_w.col, device_w.col);
-  ASSERT_EQ(host_w.val.size(), device_w.val.size());
   report_device_difference(host_w, device_w, "3-D clip");
-  for (std::size_t k = 0; k < host_w.val.size(); ++k) {
-    expect_near_relative(host_w.val[k], device_w.val[k], kDeviceClipRelTol, "triplet value");
-  }
-  expect_near_relative(host_w.max_row_defect, device_w.max_row_defect, kDeviceClipRelTol, "max_row_defect");
-  expect_near_relative(host_w.max_col_defect, device_w.max_col_defect, kDeviceClipRelTol, "max_col_defect");
-  expect_near_relative(host_w.min_src_coverage, device_w.min_src_coverage, kDeviceClipRelTol, "min_src_coverage");
-  expect_near_relative(host_w.min_tgt_coverage, device_w.min_tgt_coverage, kDeviceClipRelTol, "min_tgt_coverage");
-  EXPECT_EQ(host_w.monotone, device_w.monotone);
+  expect_device_matches_host(host_w, device_w);
+#if !FUSE_FP_REPRODUCIBLE
+  GTEST_SKIP() << "FUSE_FP_REPRODUCIBLE=0: bitwise host/device equality is not promised";
+#endif
 }
 
-TEST(SupermeshDevice, TwoDimensionalDeviceClipMatchesHostWithinTolerance) {
+TEST(SupermeshDevice, TwoDimensionalDeviceClipMatchesHostBitwise) {
   // The planar triangulation pair TwoDimensionalNonMatchingIsExactlyConservative
   // (above) uses on the host: 3x3 quads (two triangles each) against 4x4
   // quads, no shared interior planes, every weight from a genuine clip.
   // dim == 2 exercises clip_2d/init_poly_2d/reduce_area_2d, the 2D half of
-  // supermesh_clip_device.hpp that the 3D test above does not reach.
+  // supermesh_clip.hpp that the 3D test above does not reach.
   const PlanarTriangulation src(3, false);
   const PlanarTriangulation tgt(4, false);
 
@@ -1758,17 +1744,11 @@ TEST(SupermeshDevice, TwoDimensionalDeviceClipMatchesHostWithinTolerance) {
     device_w = r.value();
   }
 
-  ASSERT_EQ(host_w.row.size(), device_w.row.size());
-  EXPECT_EQ(host_w.row, device_w.row);
-  EXPECT_EQ(host_w.col, device_w.col);
-  ASSERT_EQ(host_w.val.size(), device_w.val.size());
   report_device_difference(host_w, device_w, "2-D clip");
-  for (std::size_t k = 0; k < host_w.val.size(); ++k) {
-    expect_near_relative(host_w.val[k], device_w.val[k], kDeviceClipRelTol, "triplet value");
-  }
-  expect_near_relative(host_w.max_row_defect, device_w.max_row_defect, kDeviceClipRelTol, "max_row_defect");
-  expect_near_relative(host_w.max_col_defect, device_w.max_col_defect, kDeviceClipRelTol, "max_col_defect");
-  EXPECT_EQ(host_w.monotone, device_w.monotone);
+  expect_device_matches_host(host_w, device_w);
+#if !FUSE_FP_REPRODUCIBLE
+  GTEST_SKIP() << "FUSE_FP_REPRODUCIBLE=0: bitwise host/device equality is not promised";
+#endif
 }
 
 TEST(SupermeshDevice, OneDimensionalStaysOnHostBroadPhaseUnderDeviceToo) {

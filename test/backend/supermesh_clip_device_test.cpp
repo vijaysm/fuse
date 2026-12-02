@@ -1,23 +1,21 @@
-// fuse::device::pair_measure/clip_measures (include/fuse/backend/
-// supermesh_clip_device.hpp), GitHub issue #15's hand-ported, device-callable
-// r3d/r2d clip. Checked here against CLOSED-FORM references independent of
-// supermesh.cpp's own private intersect() (which is translation-unit-local,
-// the same reason supermesh_candidates_device_test.cpp builds its own
-// from-scratch reference rather than reaching into supermesh.cpp): every
-// expected value below was cross-checked with an independent
-// half-space-intersection + convex-hull-volume computation (scipy's
-// `HalfspaceIntersection`/`ConvexHull`, a different algorithm from r3d's
-// incremental edge-clip) and, for the one non-trivial case, additionally
-// against a 4-million-sample Monte Carlo estimate; see this file's own
-// history for the derivation. `pair_measure` is a plain `KOKKOS_INLINE_FUNCTION`
-// (not itself templated on a Kokkos execution space), so it is called
-// directly on the host for the Host rows below and wrapped in a one-element
-// `Kokkos::parallel_for` for the Device rows -- the same two-space split
-// `supermesh_candidates_device_test.cpp` uses for `candidate_pairs`.
+// fuse::supermesh_clip::pair_measure (include/fuse/backend/supermesh_clip.hpp),
+// the FUSE-owned r3d/r2d clip the host path and the device kernel share
+// (GitHub issue #15). Checked against CLOSED-FORM references: every expected
+// value below was cross-checked with an independent half-space-intersection +
+// convex-hull-volume computation (scipy's `HalfspaceIntersection`/`ConvexHull`,
+// a different algorithm from r3d's incremental edge clip) and, for the one
+// non-trivial case, against a 4-million-sample Monte Carlo estimate. Each case
+// runs the function on the host, then inside a one-element
+// `Kokkos::parallel_for` on Kokkos::HostSpace and (on a GPU build) on the
+// device; under FUSE_FP_REPRODUCIBLE the kernel results must equal the host
+// result exactly.
 
-#include "fuse/backend/supermesh_clip_device.hpp"
+#include "fuse/backend/supermesh_clip.hpp"
+#include "fuse/base/config.hpp"
 
 #include <cmath>
+#include <cstdint>
+#include <limits>
 
 #include <gtest/gtest.h>
 
@@ -58,7 +56,7 @@ double device_pair_measure(const double t[4][3], const double s[4][3], int dim) 
             tv[v][k] = t_d(v * 3 + k);
             sv[v][k] = s_d(v * 3 + k);
           }
-        out_d() = fuse::device::pair_measure(tv, sv, dim);
+        out_d() = fuse::supermesh_clip::pair_measure(tv, sv, dim);
       });
   auto out_h = Kokkos::create_mirror_view(out_d);
   Kokkos::deep_copy(out_h, out_d);
@@ -74,6 +72,32 @@ void pad3(double dst[4][3], const double src[][3], int n) {
 
 using DeviceMemSpace = Kokkos::DefaultExecutionSpace::memory_space;
 
+// The host call is checked against the closed form within `tol`. The same
+// function run as a kernel on Kokkos::HostSpace and, on a GPU build, on the
+// device must give the host's bits under FUSE_FP_REPRODUCIBLE (no
+// contraction anywhere, --fmad=false under nvcc); without it, contraction may
+// differ between the two compilations, so they are held to the closed form
+// with the same `tol` instead.
+void expect_measure(const double t[4][3], const double s[4][3], int dim, double expected,
+                    double tol) {
+  const double host = fuse::supermesh_clip::pair_measure(t, s, dim);
+  EXPECT_NEAR(host, expected, tol);
+  const double on_host_space = device_pair_measure<Kokkos::HostSpace>(t, s, dim);
+#if FUSE_FP_REPRODUCIBLE
+  EXPECT_EQ(on_host_space, host);
+#else
+  EXPECT_NEAR(on_host_space, expected, tol);
+#endif
+  if (kHasDeviceBackend) {
+    const double on_device = device_pair_measure<DeviceMemSpace>(t, s, dim);
+#if FUSE_FP_REPRODUCIBLE
+    EXPECT_EQ(on_device, host);
+#else
+    EXPECT_NEAR(on_device, expected, tol);
+#endif
+  }
+}
+
 // Fills the stack below the caller with 1-bytes (a valid `true`). Called just
 // before measure_on_dirty_stack(), whose frame starts at the same depth, so a
 // clip flag the kernel failed to reset reads as `true` on every compiler.
@@ -83,7 +107,7 @@ using DeviceMemSpace = Kokkos::DefaultExecutionSpace::memory_space;
 }
 
 [[gnu::noinline]] double measure_on_dirty_stack(const double t[4][3], const double s[4][3], int dim) {
-  return fuse::device::pair_measure(t, s, dim);
+  return fuse::supermesh_clip::pair_measure(t, s, dim);
 }
 
 // --- 3D: tetrahedron-tetrahedron --------------------------------------------
@@ -91,32 +115,20 @@ using DeviceMemSpace = Kokkos::DefaultExecutionSpace::memory_space;
 TEST(SupermeshClipDevice3D, IdenticalTetGivesItsOwnVolume) {
   const double A[4][3] = {{0, 0, 0}, {1, 0, 0}, {0, 1, 0}, {0, 0, 1}};
   const double expected = 1.0 / 6.0;
-  EXPECT_NEAR(fuse::device::pair_measure(A, A, 3), expected, 1e-13);
-  EXPECT_NEAR(device_pair_measure<Kokkos::HostSpace>(A, A, 3), expected, 1e-13);
-  if (kHasDeviceBackend) {
-    EXPECT_NEAR(device_pair_measure<DeviceMemSpace>(A, A, 3), expected, 1e-10);
-  }
+  expect_measure(A, A, 3, expected, 1e-13);
 }
 
 TEST(SupermeshClipDevice3D, ContainedTetGivesTheContainedVolume) {
   const double A[4][3] = {{0, 0, 0}, {1, 0, 0}, {0, 1, 0}, {0, 0, 1}};
   const double B[4][3] = {{0, 0, 0}, {0.5, 0, 0}, {0, 0.5, 0}, {0, 0, 0.5}};
   const double expected = 1.0 / 48.0;  // B's own volume: (0.5^3)/6
-  EXPECT_NEAR(fuse::device::pair_measure(A, B, 3), expected, 1e-13);
-  EXPECT_NEAR(device_pair_measure<Kokkos::HostSpace>(A, B, 3), expected, 1e-13);
-  if (kHasDeviceBackend) {
-    EXPECT_NEAR(device_pair_measure<DeviceMemSpace>(A, B, 3), expected, 1e-10);
-  }
+  expect_measure(A, B, 3, expected, 1e-13);
 }
 
 TEST(SupermeshClipDevice3D, DisjointTetsGiveZero) {
   const double A[4][3] = {{0, 0, 0}, {1, 0, 0}, {0, 1, 0}, {0, 0, 1}};
   const double Far[4][3] = {{10, 10, 10}, {11, 10, 10}, {10, 11, 10}, {10, 10, 11}};
-  EXPECT_NEAR(fuse::device::pair_measure(A, Far, 3), 0.0, 1e-13);
-  EXPECT_NEAR(device_pair_measure<Kokkos::HostSpace>(A, Far, 3), 0.0, 1e-13);
-  if (kHasDeviceBackend) {
-    EXPECT_NEAR(device_pair_measure<DeviceMemSpace>(A, Far, 3), 0.0, 1e-10);
-  }
+  expect_measure(A, Far, 3, 0.0, 1e-13);
 }
 
 TEST(SupermeshClipDevice3D, GenuinePartialOverlapMatchesClosedForm) {
@@ -131,34 +143,28 @@ TEST(SupermeshClipDevice3D, GenuinePartialOverlapMatchesClosedForm) {
   const double A[4][3] = {{0, 0, 0}, {1, 0, 0}, {0, 1, 0}, {0, 0, 1}};
   const double B[4][3] = {{0.3, 0, 0}, {1.3, 0, 0}, {0.3, 1, 0}, {0.3, 0, 1}};
   const double expected = 343.0 / 6000.0;
-  EXPECT_NEAR(fuse::device::pair_measure(A, B, 3), expected, 1e-12);
-  EXPECT_NEAR(device_pair_measure<Kokkos::HostSpace>(A, B, 3), expected, 1e-12);
-  if (kHasDeviceBackend) {
-    EXPECT_NEAR(device_pair_measure<DeviceMemSpace>(A, B, 3), expected, 1e-9);
-  }
+  expect_measure(A, B, 3, expected, 1e-12);
 }
 
-// The same pair moved far from the origin. Volume is translation invariant,
-// but a fan volume formed in absolute coordinates is a difference of triple
-// products of size |x|^3: without the vertex-centroid shift r3d_reduce
-// applies (SHIFT_POLY), the relative error at this offset is about 1.6e-7;
-// with it, about 2e-13.
-TEST(SupermeshClipDevice3D, TranslatedPartialOverlapKeepsItsAccuracy) {
+// Far from the origin. Every coordinate below is exactly representable (a
+// shift of 0.25 and offsets that are powers of two), so the closed form
+// (1 - 0.25)^3 / 6 = 27/384 is the exact measure of the stored pair, and any
+// error is the clip's own. Summing the fan volumes in absolute coordinates
+// loses everything here (the earlier device port returned 0 at this offset,
+// and already at 2^20); translating to the target's first vertex and summing
+// about the centroid (supermesh_clip.hpp, points 1 and 2) gives it exactly.
+TEST(SupermeshClipDevice3D, PairFarFromTheOriginKeepsItsAccuracy) {
   double A[4][3] = {{0, 0, 0}, {1, 0, 0}, {0, 1, 0}, {0, 0, 1}};
-  double B[4][3] = {{0.3, 0, 0}, {1.3, 0, 0}, {0.3, 1, 0}, {0.3, 0, 1}};
-  const double shift[3] = {1000.0, -2000.0, 500.0};
+  double B[4][3] = {{0.25, 0, 0}, {1.25, 0, 0}, {0.25, 1, 0}, {0.25, 0, 1}};
+  const double shift[3] = {1073741824.0, -2147483648.0, 536870912.0};  // 2^30, -2^31, 2^29
   for (int v = 0; v < 4; ++v) {
     for (int k = 0; k < 3; ++k) {
       A[v][k] += shift[k];
       B[v][k] += shift[k];
     }
   }
-  const double expected = 343.0 / 6000.0;
-  EXPECT_NEAR(fuse::device::pair_measure(A, B, 3), expected, 1e-10 * expected);
-  EXPECT_NEAR(device_pair_measure<Kokkos::HostSpace>(A, B, 3), expected, 1e-10 * expected);
-  if (kHasDeviceBackend) {
-    EXPECT_NEAR(device_pair_measure<DeviceMemSpace>(A, B, 3), expected, 1e-10 * expected);
-  }
+  const double expected = 27.0 / 384.0;
+  expect_measure(A, B, 3, expected, 4.0 * std::numeric_limits<double>::epsilon() * expected);
 }
 
 // --- 2D: triangle-triangle ---------------------------------------------
@@ -167,11 +173,7 @@ TEST(SupermeshClipDevice2D, IdenticalTriangleGivesItsOwnArea) {
   const double t2[3][3] = {{0, 0, 0}, {1, 0, 0}, {0, 1, 0}};
   double A[4][3];
   pad3(A, t2, 3);
-  EXPECT_NEAR(fuse::device::pair_measure(A, A, 2), 0.5, 1e-13);
-  EXPECT_NEAR(device_pair_measure<Kokkos::HostSpace>(A, A, 2), 0.5, 1e-13);
-  if (kHasDeviceBackend) {
-    EXPECT_NEAR(device_pair_measure<DeviceMemSpace>(A, A, 2), 0.5, 1e-10);
-  }
+  expect_measure(A, A, 2, 0.5, 1e-13);
 }
 
 TEST(SupermeshClipDevice2D, ContainedTriangleGivesTheContainedArea) {
@@ -180,11 +182,7 @@ TEST(SupermeshClipDevice2D, ContainedTriangleGivesTheContainedArea) {
   double A[4][3], B[4][3];
   pad3(A, a2, 3);
   pad3(B, b2, 3);
-  EXPECT_NEAR(fuse::device::pair_measure(A, B, 2), 0.125, 1e-13);
-  EXPECT_NEAR(device_pair_measure<Kokkos::HostSpace>(A, B, 2), 0.125, 1e-13);
-  if (kHasDeviceBackend) {
-    EXPECT_NEAR(device_pair_measure<DeviceMemSpace>(A, B, 2), 0.125, 1e-10);
-  }
+  expect_measure(A, B, 2, 0.125, 1e-13);
 }
 
 TEST(SupermeshClipDevice2D, DisjointTrianglesGiveZero) {
@@ -193,11 +191,7 @@ TEST(SupermeshClipDevice2D, DisjointTrianglesGiveZero) {
   double A[4][3], Far[4][3];
   pad3(A, a2, 3);
   pad3(Far, far2, 3);
-  EXPECT_NEAR(fuse::device::pair_measure(A, Far, 2), 0.0, 1e-13);
-  EXPECT_NEAR(device_pair_measure<Kokkos::HostSpace>(A, Far, 2), 0.0, 1e-13);
-  if (kHasDeviceBackend) {
-    EXPECT_NEAR(device_pair_measure<DeviceMemSpace>(A, Far, 2), 0.0, 1e-10);
-  }
+  expect_measure(A, Far, 2, 0.0, 1e-13);
 }
 
 TEST(SupermeshClipDevice2D, GenuinePartialOverlapMatchesClosedForm) {
@@ -212,11 +206,76 @@ TEST(SupermeshClipDevice2D, GenuinePartialOverlapMatchesClosedForm) {
   pad3(A, a2, 3);
   pad3(B, b2, 3);
   const double expected = 49.0 / 200.0;
-  EXPECT_NEAR(fuse::device::pair_measure(A, B, 2), expected, 1e-13);
-  EXPECT_NEAR(device_pair_measure<Kokkos::HostSpace>(A, B, 2), expected, 1e-13);
-  if (kHasDeviceBackend) {
-    EXPECT_NEAR(device_pair_measure<DeviceMemSpace>(A, B, 2), expected, 1e-10);
+  expect_measure(A, B, 2, expected, 1e-13);
+}
+
+// The 2D twin of PairFarFromTheOriginKeepsItsAccuracy: closed form
+// (1 - 0.25)^2 / 2 = 0.28125, exact for these exactly representable inputs.
+// Upstream r2d (which never compiles its SHIFT_POLY block) and the earlier
+// port returned 0 here.
+TEST(SupermeshClipDevice2D, PairFarFromTheOriginKeepsItsAccuracy) {
+  double A[4][3] = {{0, 0, 0}, {1, 0, 0}, {0, 1, 0}, {0, 0, 0}};
+  double B[4][3] = {{0.25, 0, 0}, {1.25, 0, 0}, {0.25, 1, 0}, {0, 0, 0}};
+  const double shift[2] = {1073741824.0, -2147483648.0};  // 2^30, -2^31
+  for (int v = 0; v < 3; ++v) {
+    for (int k = 0; k < 2; ++k) {
+      A[v][k] += shift[k];
+      B[v][k] += shift[k];
+    }
   }
+  const double expected = 0.28125;
+  expect_measure(A, B, 2, expected, 4.0 * std::numeric_limits<double>::epsilon() * expected);
+}
+
+// Translation invariance, bit for bit. Vertices lie on a 2^-10 grid in
+// [0, 1] (from a fixed linear congruential generator, so the inputs are the
+// same on every platform), and the offset is a power of two, so the shifted
+// coordinates are exact and pair_measure's own translation to the target's
+// first vertex recovers the unshifted problem exactly. Without that
+// translation the relative change reached 8.7e-5 at this offset.
+std::uint32_t lcg_next(std::uint32_t& state) {
+  state = state * 1664525u + 1013904223u;
+  return state >> 8;
+}
+
+void expect_translation_invariant(int dim) {
+  std::uint32_t state = 12345u;
+  const double shift[3] = {1073741824.0, -2147483648.0, 536870912.0};  // 2^30, -2^31, 2^29
+  int checked = 0;
+  for (int trial = 0; trial < 200; ++trial) {
+    double t[4][3] = {}, s[4][3] = {};
+    for (int v = 0; v <= dim; ++v) {
+      for (int k = 0; k < dim; ++k) {
+        t[v][k] = static_cast<double>(lcg_next(state) % 1025u) / 1024.0;
+        s[v][k] = static_cast<double>(lcg_next(state) % 1025u) / 1024.0;
+      }
+    }
+    const double at_origin = fuse::supermesh_clip::pair_measure(t, s, dim);
+    if (at_origin == 0.0) continue;
+    ++checked;
+    for (int v = 0; v <= dim; ++v) {
+      for (int k = 0; k < dim; ++k) {
+        t[v][k] += shift[k];
+        s[v][k] += shift[k];
+      }
+    }
+    EXPECT_EQ(fuse::supermesh_clip::pair_measure(t, s, dim), at_origin) << "trial " << trial;
+#if FUSE_FP_REPRODUCIBLE
+    EXPECT_EQ(device_pair_measure<Kokkos::HostSpace>(t, s, dim), at_origin) << "trial " << trial;
+    if (kHasDeviceBackend) {
+      EXPECT_EQ(device_pair_measure<DeviceMemSpace>(t, s, dim), at_origin) << "trial " << trial;
+    }
+#endif
+  }
+  EXPECT_GT(checked, 50) << "too few overlapping pairs to test anything";
+}
+
+TEST(SupermeshClipDevice3D, TranslationByAnExactOffsetLeavesTheMeasureUnchanged) {
+  expect_translation_invariant(3);
+}
+
+TEST(SupermeshClipDevice2D, TranslationByAnExactOffsetLeavesTheMeasureUnchanged) {
+  expect_translation_invariant(2);
 }
 
 // Regression: clip_3d/clip_2d once cleared their clipped flags only for the

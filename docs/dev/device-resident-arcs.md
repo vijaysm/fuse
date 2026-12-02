@@ -166,41 +166,42 @@ MOAB-backed meshes stay host-resident; their weights are built on the host and m
   would silently filter on the wrong axis whenever that axis is not axis 0. For dim >= 2 every
   broad phase applies the IDENTICAL per-axis box test the nested loop does, so the candidate set
   and the accumulation order into the triplet map match exactly regardless of which one ran
-  (`SupermeshDevice.ThreeDimensionalDeviceClipMatchesHostWithinTolerance`,
+  (`SupermeshDevice.ThreeDimensionalDeviceClipMatchesHostBitwise`,
   `SupermeshDevice.OneDimensionalStaysOnHostBroadPhaseUnderDeviceToo`,
   `Supermesh.HostIndexedCandidatesMatchBruteForceIn2DAnd3D`).
-  **The clip itself also runs on the device** (GitHub issue #15, `fuse::device::clip_measures`,
-  `include/fuse/backend/supermesh_clip_device.hpp`): the vendored r3d/r2d call path
-  (`r3d_init_tet`/`r3d_clip`/`r3d_reduce`, `r2d_init_poly`/`r2d_clip`/`r2d_reduce`) has no recursion,
-  no heap allocation and only fixed-size stack buffers, so it was already algorithmically
-  device-portable, but three build-system obstacles blocked it directly: the vendored TUs are plain C
-  with no `KOKKOS_FUNCTION` annotation, `r3d_clip`'s debug path calls `fprintf(stderr, ...)` under
-  `#if !defined(NDEBUG)`, and the TUs are compiled as C, not C++ (nvcc identifies device code by
-  language). Rather than patch the vendored copy (fragile across an `UPSTREAMS.lock` bump) or widen
-  `cmake/FuseDependencies.cmake`'s r3d/r2d fetch to a C++ compile, `supermesh_clip_device.hpp` is a
-  clean-room, FUSE-owned, header-only port of exactly the subset `intersect()` calls, restricted to
-  `polyorder == 0` (volume/area only -- the only order this builder ever asks for), included from
-  `supermesh.cpp` itself (a translation unit nvcc_wrapper already compiles as CUDA C++ on a
-  Kokkos-CUDA build). Every operation is the same operation, in the same order, as the corresponding
-  vendored line, so Host mode is bitwise unaffected (the host branch never includes this header).
-  That includes the vertex-centroid shift in `r3d_reduce`: r3d's generated `r3d-config.h` always
-  defines `SHIFT_POLY`, so the 3D volume is summed relative to the centroid; r2d does not see that
-  header and the 2D area is not shifted. An earlier port summed the 3D fan volumes in absolute
-  coordinates, which lost accuracy away from the origin (5.0e-14 against the closed form on a unit
-  cube pair, 6.4e-13 under an affine map with translation (-2.5, 7.25, 0.125), against 4.2e-15 and
-  8.0e-15 on the host). Device mode agrees with Host to a few ulps (about 5e-15 relative; the tests
-  allow `1e-12`): the vendored r3d.c/r2d.c are built with the system C compiler's default
-  contraction (invariant I8 keeps FUSE's `-ffp-contract=off` out of them) and FUSE's kernel without
-  it (`--fmad=false` for `supermesh.cpp` under nvcc, `src/CMakeLists.txt`), a codegen difference,
-  not an algorithmic one. Tests: `supermesh_clip_device_test.cpp` (the kernel itself, against closed-form
-  references independent of `supermesh.cpp`'s own private `intersect()`),
-  `SupermeshDevice.ThreeDimensionalDeviceClipMatchesHostWithinTolerance` and
-  `SupermeshDevice.TwoDimensionalDeviceClipMatchesHostWithinTolerance` (the full builder, against the
-  real host path), and a `backend.supermesh_clip_device` ctest row. The port clears every `clipped`
-  flag before each plane, as the vendored `memset` does: clearing only the flags of the vertices that
-  existed before the plane left the flags of the vertices inserted on it to whatever the stack held, so
-  a stale `true` dropped a live vertex and corrupted the neighbour links (a segmentation fault or an
-  endless neighbour walk on the contained-tetrahedron case).
+  **The clip is one implementation for both execution spaces** (GitHub issue #15):
+  `fuse::supermesh_clip::pair_measure` (`include/fuse/backend/supermesh_clip.hpp`), a FUSE-owned
+  port of the r3d/r2d routines the builder needs (`r3d_orient`, `r3d_init_tet`, `r3d_clip`,
+  `r3d_reduce`, `r2d_init_poly`, `r2d_clip`, `r2d_reduce`, polynomial order 0; Powell & Abel 2015),
+  annotated `KOKKOS_INLINE_FUNCTION`. The host path's `intersect()` calls it per pair, and Device mode
+  runs it in `fuse::device::clip_measures`; r3d itself is no longer a build dependency (its notice
+  stays in THIRD-PARTY-NOTICES.md). With one function, the same candidate set and the same summation
+  order on every broad phase, the weights are bitwise equal on Host and Device under
+  `FUSE_FP_REPRODUCIBLE` (`-ffp-contract=off`, and `--fmad=false` for `supermesh.cpp` under nvcc,
+  `src/CMakeLists.txt`); `SupermeshDevice.ThreeDimensionalDeviceClipMatchesHostBitwise` and
+  `SupermeshDevice.TwoDimensionalDeviceClipMatchesHostBitwise` assert exact equality of every triplet
+  and audit figure, and skip the value comparison, saying why, when the policy is off. Before this,
+  the host called the vendored r3d/r2d, compiled with the system C compiler's own contraction (a
+  preinstalled r3d could have been built any way), so host and device could agree only to a few ulps.
+
+  `pair_measure` translates both simplices so the target's first vertex is the origin before
+  building the clipping planes. For exactly representable shifted coordinates the measure is then
+  bitwise independent of where the pair sits
+  (`SupermeshClipDevice3D/2D.TranslationByAnExactOffsetLeavesTheMeasureUnchanged`: 200 grid pairs
+  shifted by 2^30), and rounding scales with the simplex size. Without it, the clip planes
+  (`d = -(n . v)`, then `d + n . x`) and the fan volumes round at the coordinate magnitude: measured
+  relative change up to 8.7e-5 at that offset, and a measure of 0 for the exactly representable
+  test pair at 2^20 from the origin in 3D and at 2^30 in 2D
+  (`SupermeshClipDevice3D/2D.PairFarFromTheOriginKeepsItsAccuracy`, which use 2^30). On a 5^3 -> 7^3 box pair under
+  an affine map with translation the worst error against the closed form is 7.7e-15 (3D) and
+  7.3e-15 (2D), against 1.8e-14 and 2.9e-13 for upstream r3d/r2d. r3d's `SHIFT_POLY` centroid shift
+  (always compiled in r3d, never in r2d, whose source does not include `r3d-config.h`) is not ported:
+  with the translation it measured no benefit.
+
+  The port clears every `clipped` flag before each plane, as r3d's `memset` does: clearing only the
+  flags of the vertices that existed before the plane left the flags of the vertices inserted on it to
+  whatever the stack held, so a stale `true` dropped a live vertex and corrupted the neighbour links
+  (a segmentation fault or an endless neighbour walk on the contained-tetrahedron case).
   `SupermeshClipDevice.ResultDoesNotDependOnStaleStackContents` fills the stack with `true` bytes
   before each call, so that class of defect fails deterministically.
 - **Halo and migration.** Pack (`fuse::native::device::pack_to`/`pack_fanout`), exchange
@@ -311,8 +312,11 @@ device-side packing lives in `backend`.
 
 Dot and norm reductions are bit-identical to the host. `RelaxFunctor` and `RemapMultiFunctor` are
 not: nvcc contracts `a*b + c`, and `runtime.runner_device` asserts agreement to 1e-14 relative for
-those shapes. Any new device kernel follows the same rule: bitwise where the host path is a
-reduction the determinism contract covers, working precision elsewhere, and the test says which.
+those shapes. The supermesh clip is bitwise: host and device call the same function, compiled
+without contraction (`--fmad=false` for `supermesh.cpp` under nvcc), and the tests assert exact
+equality. Any new device kernel follows the same rule: bitwise where the host path is a reduction the
+determinism contract covers or where host and device share the code, working precision elsewhere,
+and the test says which.
 
 ## Space-time projection
 
@@ -356,8 +360,8 @@ they have not been re-measured with the device-direct Transport path.
 
 ## Open items
 
-- The supermesh (r3d/r2d) clip stays host-only; the device feasibility measurement is blocked on the
-  three build-system items above, not on the algorithm.
+- The 1D supermesh case stays on the host brute-force loop in every execution space: the device
+  box test has no `axis1d` parameter (see the Supermesh item above).
 - `MeshView::measure()` has no device-callable form: the distributed nodal remap's H^T input gather
   runs on the host regardless of `Space`.
 - `DistVector`, the accelerators (Aitken, IQN-ILS, IQN-IMVJ) and the Newton solves are host-only:

@@ -34,8 +34,9 @@
 ///
 /// EXACTNESS. The intersection measures are exact up to floating-point
 /// rounding, not quadrature: the geometric kernel clips polytopes and computes
-/// analytic moments (r3d, Powell & Abel 2015). One dimension does not use r3d
-/// at all -- an interval overlap is a subtraction, and calling a clipper for it
+/// analytic moments (r3d's algorithm, Powell & Abel 2015, ported in
+/// fuse/backend/supermesh_clip.hpp and shared by the host and device paths).
+/// One dimension does not clip at all -- an interval overlap is a subtraction, and calling a clipper for it
 /// would add error rather than remove it.
 ///
 /// WHAT IT IS NOT. Order 1. The reconstruction is piecewise constant per

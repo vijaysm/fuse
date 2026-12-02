@@ -12,17 +12,12 @@
 #include <Kokkos_Core.hpp>
 
 #include "fuse/backend/supermesh_candidates_device.hpp"
-#include "fuse/backend/supermesh_clip_device.hpp"
+#include "fuse/backend/supermesh_clip.hpp"
 #include "fuse/base/error.hpp"
 #include "fuse/search/box_index.hpp"
 #include "fuse/search/types.hpp"
 
 #include "supermesh_detail.hpp"
-
-extern "C" {
-#include "r2d.h"
-#include "r3d.h"
-}
 
 namespace fuse {
 namespace {
@@ -95,23 +90,12 @@ struct Simplex {
 
 // --- the geometric kernel --------------------------------------------------
 //
-// r3d and r2d clip a polytope against half-spaces, keeping the side where
-// `dot(n, x) + d >= 0` (verified in their clip loops: a vertex with a negative
-// signed distance is the one discarded). So the planes of the CLIPPING simplex
-// must point INWARD.
-//
-// The planes are constructed here rather than with r3d_tet_faces_from_verts,
-// and the inward direction is established by TESTING against the opposite
-// vertex instead of relying on a vertex-ordering convention. The contract on
-// MeshView deliberately does not require an orientation, so there is no
-// ordering to rely on -- and an outward-pointing plane would not error, it
-// would silently return the complement's measure.
-//
-// `inward_plane` itself lives in supermesh_detail.hpp, a private header
-// rather than in this anonymous namespace, so
-// test/backend/supermesh_test.cpp can call it directly with a manufactured
-// degenerate face (not possible through the public MeshView grammar alone).
-using fuse::supermesh_detail::inward_plane;
+// For `dim >= 2` the measure is fuse::supermesh_clip::pair_measure
+// (include/fuse/backend/supermesh_clip.hpp), the same function the device
+// kernel `fuse::device::clip_measures` runs, so the host and device paths
+// produce the same bits under FUSE_FP_REPRODUCIBLE. Its inward clipping
+// planes are tested against the opposite vertex rather than taken from a
+// vertex-ordering convention (supermesh_detail.hpp's `inward_plane` comment).
 
 /// The exact measure of the intersection of two simplices. `axis1d` is the
 /// coordinate axis to read for `dim == 1` (hard-coding `.x`
@@ -129,67 +113,16 @@ using fuse::supermesh_detail::inward_plane;
     const double shi = std::max(coord(s.p[0], axis1d), coord(s.p[1], axis1d));
     return std::max(0.0, std::min(thi, shi) - std::max(tlo, slo));
   }
-
-  if (dim == 2) {
-    r2d_poly poly;
-    r2d_rvec2 verts[3];
-    for (int v = 0; v < 3; ++v) {
-      verts[v].xy[0] = t.p[v].x;
-      verts[v].xy[1] = t.p[v].y;
-    }
-    // r2d_init_poly documents counterclockwise input; a clockwise triangle
-    // yields inverted edges and a zero or nonsense area. The signed area says
-    // which we were handed, and MeshView promises nothing about it.
-    const double twice_area =
-        (verts[1].xy[0] - verts[0].xy[0]) * (verts[2].xy[1] - verts[0].xy[1]) -
-        (verts[2].xy[0] - verts[0].xy[0]) * (verts[1].xy[1] - verts[0].xy[1]);
-    if (twice_area < 0.0) std::swap(verts[1], verts[2]);
-    if (twice_area == 0.0) return 0.0;  // degenerate target: no area to give
-    r2d_init_poly(&poly, verts, 3);
-
-    r2d_plane planes[3];
-    for (int f = 0; f < 3; ++f) {
-      double n[3], d;
-      // A degenerate clipping edge has no half-plane to
-      // give; clip to zero rather than silently impose no constraint.
-      if (!inward_plane<2>(s.p, f, n, d)) return 0.0;
-      planes[f].n.xy[0] = n[0];
-      planes[f].n.xy[1] = n[1];
-      planes[f].d = d;
-    }
-    r2d_clip(&poly, planes, 3);
-    r2d_real moments[R2D_NUM_MOMENTS(0)];
-    r2d_reduce(&poly, moments, 0);
-    return moments[0] > 0.0 ? moments[0] : 0.0;
-  }
-
-  r3d_poly poly;
-  r3d_rvec3 verts[4];
+  double tv[4][3], sv[4][3];
   for (int v = 0; v < 4; ++v) {
-    verts[v].xyz[0] = t.p[v].x;
-    verts[v].xyz[1] = t.p[v].y;
-    verts[v].xyz[2] = t.p[v].z;
+    tv[v][0] = t.p[v].x;
+    tv[v][1] = t.p[v].y;
+    tv[v][2] = t.p[v].z;
+    sv[v][0] = s.p[v].x;
+    sv[v][1] = s.p[v].y;
+    sv[v][2] = s.p[v].z;
   }
-  // Same reasoning as the 2D case: r3d_init_tet's moments come out negative
-  // for a negatively oriented tetrahedron.
-  if (r3d_orient(verts) < 0.0) std::swap(verts[1], verts[2]);
-  r3d_init_tet(&poly, verts);
-
-  r3d_plane planes[4];
-  for (int f = 0; f < 4; ++f) {
-    double n[3], d;
-    // A degenerate clipping face has no half-plane to give;
-    // clip to zero rather than silently impose no constraint.
-    if (!inward_plane<3>(s.p, f, n, d)) return 0.0;
-    planes[f].n.xyz[0] = n[0];
-    planes[f].n.xyz[1] = n[1];
-    planes[f].n.xyz[2] = n[2];
-    planes[f].d = d;
-  }
-  r3d_clip(&poly, planes, 4);
-  r3d_real moments[R3D_NUM_MOMENTS(0)];
-  r3d_reduce(&poly, moments, 0);
-  return moments[0] > 0.0 ? moments[0] : 0.0;
+  return supermesh_clip::pair_measure(tv, sv, dim);
 }
 
 /// The host-side CSR of a device-accelerated broad phase: for each target
@@ -334,10 +267,10 @@ struct HostCandidateCsr {
 
 /// The clip itself (GitHub issue #15), run as a device kernel for every CSR
 /// pair `device_candidate_pairs` kept: `fuse::device::clip_measures`
-/// (supermesh_clip_device.hpp) is the device twin of this file's own
-/// `intersect()`, so the measure returned at CSR slot `idx` is exactly what
-/// `intersect(ts[t], ss[src_index[idx]], dim, axis1d)` would have computed
-/// on the host, for every `dim >= 2` pair (the only case this is called
+/// (supermesh_clip.hpp) runs the same `pair_measure` this file's
+/// `intersect()` calls, so the measure returned at CSR slot `idx` is the one
+/// `intersect(ts[t], ss[src_index[idx]], dim, axis1d)` computes on the host,
+/// bit for bit under FUSE_FP_REPRODUCIBLE, for every `dim >= 2` pair (the only case this is called
 /// for -- `axis1d` is a `dim == 1` concept and plays no role here).
 [[nodiscard]] std::vector<double> device_clip_measures(const std::vector<Simplex>& ts,
                                                         const std::vector<Simplex>& ss,
@@ -559,8 +492,8 @@ Result<RemapWeights> build_supermesh_weights(const MeshView& src,
 
   // The broad phase leaves the nested O(n_t * n_s) box-test loop for every
   // `dim >= 2` pair. Device: `fuse::device::candidate_pairs`, and the clip
-  // itself runs as `fuse::device::clip_measures` (supermesh_clip_device.hpp,
-  // GitHub issue #15), the device twin of `intersect()`. Host:
+  // itself runs as `fuse::device::clip_measures` (supermesh_clip.hpp,
+  // GitHub issue #15), the same `pair_measure` `intersect()` calls. Host:
   // `search::BoxIndex` (host_indexed_candidate_pairs, above) with the host
   // `intersect()`, unless `FUSE_SUPERMESH_HOST_BRUTE_FORCE` asks for the
   // nested loop (host_brute_force_forced, above), kept as the reference a
@@ -568,7 +501,9 @@ Result<RemapWeights> build_supermesh_weights(const MeshView& src,
   // supermesh_test.cpp). `dim == 1` always takes the nested loop
   // (device_candidate_pairs's own comment states why). Every broad phase
   // applies the same per-axis box test as `boxes_overlap`'s `dim >= 2`
-  // branch, so the candidate set does not depend on which one ran.
+  // branch and lists each target's candidates in ascending source order, so
+  // the candidate set and the summation order into `acc` do not depend on
+  // which one ran; with one clip function, neither do the weights' bits.
   const auto space_r = search::resolve_execution_space();
   if (!space_r.ok()) return space_r.error();
   const bool device_broad_phase = space_r.value() == search::ExecutionSpace::Device && dim >= 2;

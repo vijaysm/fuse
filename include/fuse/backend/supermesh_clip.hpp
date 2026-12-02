@@ -1,93 +1,60 @@
 #pragma once
 
-/// The supermesh clip itself (fuse::device::pair_measure, below), moved to a
-/// Kokkos device kernel, completing the arc
-/// supermesh_candidates_device.hpp's broad phase started (GitHub issue #15:
-/// "supermesh clipping runs only on the host"). That header's own "WHY THE
-/// CLIP ITSELF STAYS ON THE HOST" comment found the algorithm device-portable
-/// (no recursion, no heap allocation, only fixed-size stack buffers on the
-/// path `build_supermesh_weights` actually calls) and identified three
-/// build-system obstacles in the VENDORED r3d/r2d sources: no
-/// `KOKKOS_FUNCTION` annotation, a debug-only `fprintf` not device-callable,
-/// and a plain-C translation unit (nvcc picks device compilation by
-/// language). This header resolves all three by hand-porting, not patching:
-/// a clean-room, FUSE-owned, header-only reimplementation of exactly the six
-/// calls `supermesh.cpp`'s `intersect()` makes
-/// (`r3d_init_tet`/`r3d_clip`/`r3d_reduce`/`r3d_orient`,
-/// `r2d_init_poly`/`r2d_clip`/`r2d_reduce`), restricted to the ONE polynomial
-/// order that caller ever asks for (`polyorder == 0`, i.e. volume/area only
-/// -- `R3D_NUM_MOMENTS(0) == R2D_NUM_MOMENTS(0) == 1`). It is pure C++,
-/// annotated `KOKKOS_FUNCTION`, has no `fprintf` anywhere (the vendored
-/// debug message is simply not reproduced -- a buffer overflow here returns
-/// `false`, exactly like the vendored `r3d_clip`'s own release-build return
-/// value, just without the diagnostic print), and lives in a `.hpp` included
-/// from `supermesh.cpp`, a translation unit nvcc_wrapper already compiles as
-/// CUDA C++ on a Kokkos-CUDA build -- no change to `cmake/FuseDependencies.cmake`
-/// or the vendored r3d/r2d sources is needed, and the vendored copy can move
-/// to any future pinned tag without touching this file (the "survives a
-/// version bump" acceptance criterion).
+/// The supermesh clip: the exact measure of the intersection of two
+/// simplices, used by `build_supermesh_weights` (src/backend/supermesh.cpp)
+/// on every execution space. One implementation serves the host path and the
+/// device kernel (`fuse::device::clip_measures`, below; GitHub issue #15), so
+/// the two produce the same bits when compiled under FUSE_FP_REPRODUCIBLE
+/// (`-ffp-contract=off`, and `--fmad=false` for supermesh.cpp under nvcc,
+/// src/CMakeLists.txt).
 ///
-/// EVERY arithmetic operation below is the SAME operation, in the SAME
-/// order, on the SAME operands as the corresponding line of vendored
-/// r3d.c/r2d.c (cross-checked line by line against the pinned tag read in
-/// full for supermesh_candidates_device.hpp's own feasibility assessment).
-/// That is what makes "host results bitwise unchanged" trivially true (the
-/// host build never includes this header -- `supermesh.cpp`'s host branch is
-/// untouched) and "device results match host within a stated tolerance"
-/// something stronger than a coincidence: IEEE-754 double arithmetic is
-/// itself deterministic given a fixed operation sequence. That includes the
-/// vertex-centroid shift in `r3d_reduce`: r3d's generated r3d-config.h always
-/// defines `SHIFT_POLY`, so the host 3D reduce takes it, while r2d.c never
-/// sees that header and the host 2D reduce does not. The one remaining
-/// host/device difference is contraction: FUSE compiles this kernel without
-/// fused multiply-adds (`-ffp-contract=off`, and `--fmad=false` under nvcc,
-/// src/CMakeLists.txt), but the vendored r3d.c/r2d.c are built with the
-/// system C compiler's default (invariant I8 keeps FUSE's flags out of them),
-/// which contracts where the target has FMA. Compiled without contraction on
-/// both sides the two paths agree bitwise; as built, to a few ulps. Tests:
-/// `supermesh_clip_device_test.cpp` and `supermesh_test.cpp`'s
-/// `SupermeshDevice` suite; see also `docs/dev/device-resident-arcs.md`.
+/// The algorithm is r3d/r2d's (D. Powell and T. Abel, "An exact general
+/// remeshing scheme applied to physically conservative voxelization",
+/// J. Comput. Phys. 297 (2015) 340-356; github.com/devonmpowell/r3d, commit
+/// 58dfbfb2, notice in THIRD-PARTY-NOTICES.md): the subset
+/// `build_supermesh_weights` needs -- r3d_orient, r3d_init_tet, r3d_clip,
+/// r3d_reduce, r2d_init_poly, r2d_clip, r2d_reduce -- at polynomial order 0
+/// (volume or area only), ported to C++ functions annotated
+/// `KOKKOS_INLINE_FUNCTION`. The port keeps r3d's operations and their order,
+/// with one numerical change: `pair_measure` translates both simplices so the
+/// target simplex's first vertex is the origin. A measure is translation
+/// invariant; when the shifted coordinates are exactly representable (the
+/// subtraction is exact for vertices within a factor of two of that vertex,
+/// Sterbenz) the translated problem is the same problem, so the result does
+/// not depend on where the pair sits, and the rounding in the clip planes
+/// (`d = -(n . v)`, then `d + n . x`) and in the fan volumes scales with the
+/// simplex size rather than with the distance from the origin. This replaces
+/// r3d's SHIFT_POLY centroid shift, which treats only the reduction; with the
+/// translation in place it measured no benefit.
 ///
-/// `MaxVerts` bounds the clip polygon's vertex buffer, exactly like
-/// `R3D_MAX_VERTS` bounds the vendored one -- but the vendored bound (512,
-/// `cmake/FuseDependencies.cmake`'s `R3D_MAX_VERTS` CACHE var) is sized for
-/// clipping a polytope against an ARBITRARY number of half-spaces.
-/// `build_supermesh_weights` only ever clips a tetrahedron against another
-/// tetrahedron's 4 inward faces (3D) or a triangle against another
-/// triangle's 3 inward edges (2D) -- a classical bound on the vertex count of
-/// two tetrahedra's (or two triangles') intersection is 8 (6 in 2D); `kMaxVerts
-/// = 32` below is four times that headroom, small enough to live in a
-/// thread-local stack array without the register pressure 512 would cost on
-/// a GPU, and is a compile-time constant exactly like the vendored bound, so
-/// the same "returns false on overflow rather than writing out of bounds"
-/// contract holds.
+/// Measured against the closed form on a 5^3 -> 7^3 box pair and its image
+/// under an affine map with translation (worst entry error): 3D 7.7e-15 and
+/// 2D 7.3e-15 here, against 1.8e-14 and 2.9e-13 for upstream r3d/r2d. A pair
+/// translated by 2^30 has bitwise the measure it has at the origin
+/// (SupermeshClipDevice*.TranslationByAnExactOffsetLeavesTheMeasureUnchanged);
+/// without the translation the relative change reached 8.7e-5.
 ///
-/// WHAT THIS DOES NOT DO: `inward_plane`'s own host implementation
-/// (`src/backend/supermesh_detail.hpp`) is ALSO ported here rather than
-/// reused, because it is templated on `fuse::Point` (a host/device-safe POD,
-/// but the function itself is not annotated `KOKKOS_FUNCTION`, and adding
-/// that annotation to a private, test-reaching header out of this header's
-/// own scope is a layering change this issue does not ask for); the two
-/// copies are kept in lockstep by the line-by-line cross-check this header's
-/// own comment above states, and the device test compares the FULL
-/// `build_supermesh_weights` result against the host path, not merely this
-/// one function.
+/// `kClipMaxVerts` bounds the clip polytope's vertex buffer. r3d's own bound
+/// (R3D_MAX_VERTS, 512) is sized for clipping against any number of planes;
+/// this builder clips a tetrahedron by another's 4 faces (a triangle by
+/// another's 3 edges), whose intersection has at most 8 (6) vertices, so 32
+/// leaves four times that headroom and stays small enough for a GPU thread's
+/// stack. An overflow returns `false` (measure 0), as r3d_clip's release build
+/// returns 0.
 
 #include <cstddef>
 
 #include <Kokkos_Core.hpp>
 
-namespace fuse::device {
+namespace fuse::supermesh_clip {
 
 /// Four times the classical bound (8, resp. 6) on the vertex count of the
 /// intersection of two tetrahedra (resp. two triangles) -- see this header's
-/// own top comment for why this is independent of the vendored r3d/r2d
-/// R3D_MAX_VERTS/R2D_MAX_VERTS (512), which is sized for a different,
-/// unbounded-plane-count use this builder never exercises.
+/// own top comment for why this is smaller than r3d's R3D_MAX_VERTS (512).
 inline constexpr int kClipMaxVerts = 32;
 
-/// r3d.c's ONE_SIXTH literal, so the volume is accumulated with the same
-/// multiplication as the vendored reduce rather than a division by 6.
+/// r3d.c's ONE_SIXTH literal: the volume is accumulated with a multiplication,
+/// as in r3d_reduce, not a division by 6.
 inline constexpr double kOneSixth = 0.16666666666666666666666666666666666666666666666666666667;
 
 /// A doubly-linked vertex exactly like r3d_vertex/r2d_vertex: `nbrs[k]` is
@@ -114,11 +81,11 @@ struct ClipPoly {
 
 /// Port of r3d_orient (r3d.c): six times the signed volume of the
 /// tetrahedron `verts[0..3]`. Identical formula and operand order to the
-/// vendored function -- the `-ONE_SIXTH *` prefactor there is folded into
-/// this port's own caller (supermesh.cpp's `intersect()` only tests the
+/// upstream function -- the `-ONE_SIXTH *` prefactor there is folded into
+/// this port's own caller (`pair_measure` below only tests the
 /// SIGN, which `ONE_SIXTH > 0` does not change, so the prefactor is dropped
-/// here rather than reproduced as dead arithmetic. A mutation
-/// (`supermesh-clip-device-orient-sign`) checks this sign test is load-bearing.
+/// here rather than reproduced as dead arithmetic. The mutation
+/// `supermesh-ignores-tet-orientation` checks this sign test is load-bearing.
 KOKKOS_INLINE_FUNCTION double orient_sign_3d(const double verts[4][3]) {
   const double adx = verts[0][0] - verts[3][0];
   const double bdx = verts[1][0] - verts[3][0];
@@ -150,13 +117,12 @@ KOKKOS_INLINE_FUNCTION void init_tet(ClipPoly& poly, const double verts[4][3]) {
 
 /// Port of r3d_clip: clips `poly` against `nplanes` half-spaces, keeping
 /// `dot(n, x) + d >= 0` -- the SAME per-plane loop structure (signed
-/// distances, edge bisection, re-linking, compaction) as the vendored
+/// distances, edge bisection, re-linking, compaction) as the upstream
 /// function, with its `#if !defined(NDEBUG) fprintf(...)` overflow
-/// diagnostic simply omitted: the vendored function's own release-build
+/// diagnostic simply omitted: the upstream function's own release-build
 /// behaviour (return 0, nverts left in an undefined state past the
 /// overflowing plane) is preserved as "return false", which the caller
-/// below reads as measure 0 just like `supermesh.cpp`'s own degenerate-face
-/// handling.
+/// below reads as measure 0, like a degenerate clipping face.
 KOKKOS_INLINE_FUNCTION bool clip_3d(ClipPoly& poly, const double plane_n[][3],
                                      const double plane_d[], int nplanes) {
   int& nverts = poly.nverts;
@@ -170,7 +136,7 @@ KOKKOS_INLINE_FUNCTION bool clip_3d(ClipPoly& poly, const double plane_n[][3],
     // Every flag, not only the onv old vertices: the compaction below reads
     // clipped[v] for the vertices inserted on this plane too (v >= onv), so a
     // flag left over from an earlier plane or call would drop a live vertex
-    // and leave its reindex entry unset. The vendored r3d_clip/r2d_clip
+    // and leave its reindex entry unset. The upstream r3d_clip/r2d_clip
     // clear the whole buffer with memset for the same reason.
     for (int v = 0; v < kClipMaxVerts; ++v) clipped[v] = false;
     for (int v = 0; v < onv; ++v) {
@@ -188,7 +154,7 @@ KOKKOS_INLINE_FUNCTION bool clip_3d(ClipPoly& poly, const double plane_n[][3],
       for (int np = 0; np < 3; ++np) {
         const int vnext = poly.verts[vcur].nbrs[np];
         if (!clipped[vnext]) continue;
-        if (nverts == kClipMaxVerts) return false;  // overflow: vendored release build's own fate
+        if (nverts == kClipMaxVerts) return false;  // overflow: upstream release build's own fate
         poly.verts[nverts].nbrs[0] = vcur;
         poly.verts[vcur].nbrs[np] = nverts;
         const double wa = -sdists[vnext], wb = sdists[vcur];
@@ -234,29 +200,22 @@ KOKKOS_INLINE_FUNCTION bool clip_3d(ClipPoly& poly, const double plane_n[][3],
 }
 
 /// Port of r3d_reduce specialised to `polyorder == 0`: the "build up
-/// successive polynomial orders" block of the vendored function is a no-op
+/// successive polynomial orders" block of the upstream function is a no-op
 /// at order 0 (its loop runs `for (corder = 1; corder <= polyorder; ...)`,
 /// vacuous when `polyorder == 0`), so the entire moment pyramid collapses to
 /// what remains -- one SIXTH of the signed volume, accumulated one
 /// tetrahedral fan triangle at a time, over EVERY face exactly once (the
 /// `emarks` visited-half-edge bookkeeping below is the same mechanism the
-/// vendored function uses to avoid visiting a face's edges more than once).
+/// upstream function uses to avoid visiting a face's edges more than once).
 ///
-/// The fan volumes are formed relative to the vertex centroid `vc`, as the
-/// vendored function does under `SHIFT_POLY`. r3d's generated r3d-config.h
-/// always contains `#define SHIFT_POLY` (with an empty value), so the
-/// `#ifdef SHIFT_POLY` blocks are compiled in. In absolute coordinates each
-/// `sixv` is a difference of triple products of the coordinate magnitude,
-/// so the rounding error grows with the distance from the origin; relative
-/// to `vc` it scales with the polyhedron size instead. The volume moment is
-/// not shifted back (r3d_shift_moments starts at m = 1).
+/// Each `sixv` is a difference of triple products of the vertex coordinates,
+/// so its rounding error scales with their magnitude; `pair_measure`'s
+/// translation to the target's first vertex keeps that at the simplex size
+/// (this header's top comment). r3d_reduce's SHIFT_POLY centroid shift serves
+/// the same purpose and is therefore not ported.
 KOKKOS_INLINE_FUNCTION double reduce_volume_3d(const ClipPoly& poly) {
   const int nverts = poly.nverts;
   if (nverts <= 0) return 0.0;
-  double vc[3] = {0.0, 0.0, 0.0};
-  for (int v = 0; v < nverts; ++v)
-    for (int k = 0; k < 3; ++k) vc[k] += poly.verts[v].pos[k];
-  for (int k = 0; k < 3; ++k) vc[k] /= nverts;
   bool emarks[kClipMaxVerts][3];
   for (int v = 0; v < nverts; ++v)
     for (int k = 0; k < 3; ++k) emarks[v][k] = false;
@@ -269,8 +228,7 @@ KOKKOS_INLINE_FUNCTION double reduce_volume_3d(const ClipPoly& poly) {
       int vcur = vstart;
       emarks[vcur][pnext] = true;
       int vnext = poly.verts[vcur].nbrs[pnext];
-      const double v0[3] = {poly.verts[vcur].pos[0] - vc[0], poly.verts[vcur].pos[1] - vc[1],
-                            poly.verts[vcur].pos[2] - vc[2]};
+      const double v0[3] = {poly.verts[vcur].pos[0], poly.verts[vcur].pos[1], poly.verts[vcur].pos[2]};
 
       int np = 0;
       for (np = 0; np < 3; ++np) {
@@ -282,10 +240,8 @@ KOKKOS_INLINE_FUNCTION double reduce_volume_3d(const ClipPoly& poly) {
       vnext = poly.verts[vcur].nbrs[pnext];
 
       while (vnext != vstart) {
-        const double v2[3] = {poly.verts[vcur].pos[0] - vc[0], poly.verts[vcur].pos[1] - vc[1],
-                              poly.verts[vcur].pos[2] - vc[2]};
-        const double v1[3] = {poly.verts[vnext].pos[0] - vc[0], poly.verts[vnext].pos[1] - vc[1],
-                              poly.verts[vnext].pos[2] - vc[2]};
+        const double v2[3] = {poly.verts[vcur].pos[0], poly.verts[vcur].pos[1], poly.verts[vcur].pos[2]};
+        const double v1[3] = {poly.verts[vnext].pos[0], poly.verts[vnext].pos[1], poly.verts[vnext].pos[2]};
         const double sixv = (-v2[0] * v1[1] * v0[2] + v1[0] * v2[1] * v0[2] + v2[0] * v0[1] * v1[2] -
                              v0[0] * v2[1] * v1[2] - v1[0] * v0[1] * v2[2] + v0[0] * v1[1] * v2[2]);
         moment += kOneSixth * sixv;
@@ -321,7 +277,7 @@ KOKKOS_INLINE_FUNCTION void init_poly_2d(ClipPoly& poly, const double verts[3][3
 }
 
 /// Port of r2d_clip: same structure as `clip_3d` above, with the 2D
-/// vendored function's two-neighbour linking (`pnbrs[0]`/`pnbrs[1]`, not
+/// upstream function's two-neighbour linking (`pnbrs[0]`/`pnbrs[1]`, not
 /// three) and its own `vertbuffer[*nverts].pnbrs[np] = -1` initial marker
 /// for a not-yet-relinked new vertex.
 KOKKOS_INLINE_FUNCTION bool clip_2d(ClipPoly& poly, const double plane_n[][3],
@@ -337,7 +293,7 @@ KOKKOS_INLINE_FUNCTION bool clip_2d(ClipPoly& poly, const double plane_n[][3],
     // Every flag, not only the onv old vertices: the compaction below reads
     // clipped[v] for the vertices inserted on this plane too (v >= onv), so a
     // flag left over from an earlier plane or call would drop a live vertex
-    // and leave its reindex entry unset. The vendored r3d_clip/r2d_clip
+    // and leave its reindex entry unset. The upstream r3d_clip/r2d_clip
     // clear the whole buffer with memset for the same reason.
     for (int v = 0; v < kClipMaxVerts; ++v) clipped[v] = false;
     for (int v = 0; v < onv; ++v) {
@@ -398,10 +354,10 @@ KOKKOS_INLINE_FUNCTION bool clip_2d(ClipPoly& poly, const double plane_n[][3],
 /// Port of r2d_reduce specialised to `polyorder == 0`: one half of the
 /// signed area, summed edge by edge around the polygon boundary (`pnbrs[0]`
 /// is "next" -- no fan/emarks bookkeeping needed in 2D, matching the
-/// vendored function's own simpler polyorder-0 loop). Unlike
-/// `reduce_volume_3d`, no centroid shift: r2d.c does not include
-/// r3d-config.h, so its `#ifdef SHIFT_POLY` blocks are not compiled and the
-/// host path forms each edge term in absolute coordinates.
+/// upstream function's own simpler polyorder-0 loop). The edge terms are
+/// formed relative to the vertex centroid, as `reduce_volume_3d` does (point 2
+/// of this header's top comment); upstream r2d_reduce has the same code
+/// under SHIFT_POLY but never compiles it.
 KOKKOS_INLINE_FUNCTION double reduce_area_2d(const ClipPoly& poly) {
   const int nverts = poly.nverts;
   if (nverts <= 0) return 0.0;
@@ -417,10 +373,10 @@ KOKKOS_INLINE_FUNCTION double reduce_area_2d(const ClipPoly& poly) {
 }
 
 // ---------------------------------------------------------------------
-// inward_plane (fuse::supermesh_detail::inward_plane<Dim>'s device port):
-// face `i` of a simplex omits vertex `i`; fills the inward unit normal and
-// signed distance, returns false for a degenerate (zero-length/zero-area)
-// face exactly like the host version.
+// inward_plane: face `i` of a simplex omits vertex `i`; fills the inward
+// unit normal and signed distance, returns false for a degenerate
+// (zero-length/zero-area) face. fuse::supermesh_detail::inward_plane
+// (src/backend/supermesh_detail.hpp) is a wrapper over this one.
 // ---------------------------------------------------------------------
 
 template <int Dim>
@@ -454,14 +410,20 @@ KOKKOS_INLINE_FUNCTION bool inward_plane(const double v[][3], int i, double n[3]
   return true;
 }
 
-/// The device twin of `supermesh.cpp`'s anonymous-namespace `intersect()`:
-/// same branch on `dim`, same orientation normalisation of the TARGET
-/// simplex `t` (the polytope being clipped), same per-face inward-plane
-/// construction from the SOURCE simplex `s` (the clipping half-spaces), same
-/// degenerate-face-clips-to-zero convention. `t`/`s` are `[4][3]` so one
-/// signature serves both dimensions; only the first `dim + 1` rows are
-/// read.
-KOKKOS_INLINE_FUNCTION double pair_measure(const double t[4][3], const double s[4][3], int dim) {
+/// The measure of the intersection of the TARGET simplex `t` (the polytope
+/// being clipped) with the SOURCE simplex `s` (whose faces give the clipping
+/// half-spaces), for `dim` 2 or 3. `t`/`s` are `[4][3]` so one signature serves
+/// both dimensions; only the first `dim + 1` rows are read. The target is
+/// reoriented positively, both are translated so `t[0]` is the origin (point 1
+/// of this header's top comment), and a degenerate clipping face gives 0.
+KOKKOS_INLINE_FUNCTION double pair_measure(const double t_in[4][3], const double s_in[4][3], int dim) {
+  double t[4][3], s[4][3];
+  for (int v = 0; v < 4; ++v) {
+    for (int k = 0; k < 3; ++k) {
+      t[v][k] = t_in[v][k] - t_in[0][k];
+      s[v][k] = s_in[v][k] - t_in[0][k];
+    }
+  }
   if (dim == 2) {
     double verts[3][3] = {{t[0][0], t[0][1], 0.0}, {t[1][0], t[1][1], 0.0}, {t[2][0], t[2][1], 0.0}};
     const double twice_area = (verts[1][0] - verts[0][0]) * (verts[2][1] - verts[0][1]) -
@@ -504,12 +466,16 @@ KOKKOS_INLINE_FUNCTION double pair_measure(const double t[4][3], const double s[
   return m > 0.0 ? m : 0.0;
 }
 
+}  // namespace fuse::supermesh_clip
+
+namespace fuse::device {
+
 /// Runs `pair_measure` over every candidate pair named by a
 /// `fuse::device::candidate_pairs` CSR (`supermesh_candidates_device.hpp`),
 /// one Kokkos thread per target simplex, writing each pair's measure at the
 /// SAME CSR slot its source index occupies -- so the caller's existing
 /// accumulation loop (iterate `offsets`/`src_index` in order) needs only to
-/// read `measures(slot)` instead of calling the host `intersect()`.
+/// read `measures(slot)` instead of calling `pair_measure` itself.
 template <class Space>
 [[nodiscard]] Kokkos::View<double*, Space> clip_measures(
     const Kokkos::View<double* [4][3], Space>& t_verts,
@@ -531,7 +497,7 @@ template <class Space>
           double sv[4][3];
           for (int v = 0; v < 4; ++v)
             for (int k = 0; k < 3; ++k) sv[v][k] = s_verts(s, v, k);
-          measures(slot) = pair_measure(tv, sv, dim);
+          measures(slot) = fuse::supermesh_clip::pair_measure(tv, sv, dim);
         }
       });
   return measures;

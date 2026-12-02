@@ -34,9 +34,9 @@ find_package(fuse-coupler CONFIG REQUIRED)
 # fuse::abi (SHARED), not fuse::abi-static: tried static first (matching
 # "no extra .so to ship", src/CMakeLists.txt's own stated reason for
 # building fuse-abi-static alongside the shared fuse-abi) and it failed at
-# this consumer's own final link with undefined YAML::*/_r2d_*/_r3d_*
-# symbols -- yaml-cpp and r3d are linked PRIVATE several STATIC-library
-# layers down (fuse-coupler-model, fuse-coupler-backend), and that chain is
+# this consumer's own final link with undefined YAML::* symbols (and r3d's,
+# while the supermesh clip still linked it) -- yaml-cpp is linked PRIVATE
+# several STATIC-library layers down (fuse-coupler-model), and that chain is
 # not what `install(EXPORT)` forwards to an installed STATIC consumer. The
 # shared variant has no such gap because a .so bakes its own PRIVATE
 # dependencies into itself at ITS build time, nothing for an installed

@@ -2,10 +2,9 @@
 
 /// The supermesh's candidate-pair broad phase
 /// (docs/dev/device-resident-arcs.md: "last the supermesh
-/// intersection"), moved to a Kokkos device kernel, standing ALONGSIDE
-/// `build_supermesh_weights` (src/backend/supermesh.cpp) rather than
-/// replacing any of its code. The r3d/r2d device-feasibility finding is
-/// summarized below.
+/// intersection"), as a Kokkos device kernel: `build_supermesh_weights`
+/// (src/backend/supermesh.cpp) uses it for 2D and 3D pairs when the resolved
+/// execution space is Device.
 ///
 /// `build_supermesh_weights`'s own brute-force box test -- "O(n_t * n_s)
 /// box tests ... the honest starting point" (supermesh.cpp's own comment)
@@ -20,52 +19,10 @@
 /// compile-time count, because the 2D/3D split happens the same way it
 /// does there, by how many axes the caller passes in.
 ///
-/// WHY THE CLIP ITSELF STAYS ON THE HOST (a feasibility assessment, not an
-/// assumption): `build_supermesh_weights` calls exactly
-/// three r3d functions for a 3D pair (`r3d_init_tet`, `r3d_clip`,
-/// `r3d_reduce`) and three r2d functions for a 2D pair
-/// (`r2d_init_poly`, `r2d_clip`, `r2d_reduce`). Read in full
-/// (`_deps/r3d-src/src/r3d.c`/`r2d.c`) for this assessment:
-///   - Every buffer on this call path is a FIXED-size stack array bounded
-///     by `R3D_MAX_VERTS`/`R2D_MAX_VERTS` (compile-time constants from
-///     `r3d-config.h`/`r2d.h`) -- no VLA, and the test meshes
-///     (tets, quads) never approach that bound.
-///   - No recursion on this call path (`r3d_clip` is a plain nested-loop
-///     function; verified by reading its body, not inferred).
-///   - No heap allocation on this call path: `r3d_init_brep`/`r3d_free_
-///     brep` call `malloc`/`free`, but `build_supermesh_weights` never
-///     calls either.
-///   - The libm calls reached (`sqrt`, `pow`, `sin`, `cos`) are all in
-///     functions NOT on this call path (`r3d_shift_moments`, `r3d_rotate`)
-///     -- `r3d_reduce(&poly, moments, 0)` (polyorder 0, what this builder
-///     asks for) does not reach them.
-///   So the ALGORITHM on this call path has no structural blocker to
-///   running as device code.
-///
-///   What DOES block it, concretely, without a patch: (1) `r3d.c`/`r2d.c`
-///   are vendored, third-party, plain-C translation units with no
-///   `KOKKOS_FUNCTION`/`__host__ __device__` annotation anywhere, compiled
-///   today as ordinary host C -- calling them from a device kernel needs
-///   every function on the path annotated, which means patching the
-///   vendored copy (and keeping that patch across an `UPSTREAMS.lock`
-///   bump) or hand-porting the small subset FUSE actually calls into a
-///   FUSE-owned, Kokkos-native header. (2) `r3d_clip`'s debug path has an
-///   `fprintf(stderr, ...)` guarded only by `#if !defined(NDEBUG)` -- a
-///   Debug build (`NDEBUG` unset) is one such configuration, and `fprintf` to a
-///   host `FILE*` is not device-callable, so even an annotated `r3d_clip`
-///   would fail to compile for device in exactly this build configuration
-///   without also stripping or reworking that guard. (3) `r3d.c`/`r2d.c`
-///   are compiled as C, not C++; `nvcc`/`nvcc_wrapper` identifies device
-///   translation units by language, so picking up `KOKKOS_FUNCTION` at
-///   all needs the TU compiled as C++ (extern "C" linkage can stay for
-///   the exported symbol names).
-///
-///   None of these three is a correctness or algorithmic obstacle --
-///   they are packaging/build-system work on a vendored dependency, which
-///   is not done here. The candidate-pair/CSR-assembly split below is
-///   the fallback for this situation: accelerate what
-///   does not touch r3d/r2d, leave the clip itself host-side, and report
-///   the blocker precisely rather than assume it either way.
+/// This header is the broad phase only. The clip itself (the exact measure of
+/// each candidate pair's intersection) is fuse::supermesh_clip::pair_measure
+/// in supermesh_clip.hpp, a FUSE-owned port of r3d/r2d that the host path and
+/// the device kernel `fuse::device::clip_measures` share.
 
 #include <cstddef>
 

@@ -1621,16 +1621,12 @@ fuse_add_gtest(backend transfer_map_real_builder_reload THROWS)
 # CrystalRouter above: one test target's include path, not a widened public
 # surface.
 target_include_directories(fuse_backend_supermesh_test PRIVATE ${CMAKE_SOURCE_DIR}/src)
-# Device-resident arcs: the candidate-pair
-# broad phase (supermesh_candidates_device.hpp) standing alongside
-# build_supermesh_weights, not wired into it -- see this header's own comment
-# for the r3d/r2d device-feasibility finding.
+# Device-resident arcs: the candidate-pair broad phase
+# (supermesh_candidates_device.hpp) checked directly on Host and Device spaces.
 fuse_add_gtest(backend supermesh_candidates_device)
-# GitHub issue #15: the hand-ported r3d/r2d clip kernel
-# (supermesh_clip_device.hpp) checked directly on Host and Device spaces
-# against a from-scratch host reference (not against supermesh.cpp's own
-# private intersect(), which is translation-unit-local -- same reasoning as
-# supermesh_candidates_device above).
+# The supermesh clip (supermesh_clip.hpp, the FUSE-owned r3d/r2d port the host
+# path and the device kernel share; GitHub issue #15) checked directly on Host
+# and Device spaces against closed-form references.
 fuse_add_gtest(backend supermesh_clip_device)
 
 # Soma-import port (docs/dev/soma-import.md, RemapApply.* rows): fuse::apply_weights()'s
@@ -2512,7 +2508,7 @@ if(TARGET fuse-abi-fortran)
   # fuse::abi-static); no target is literally named fuse-abi. Checked here
   # specifically because it is the one install_consumer/CMakeLists.txt
   # actually links -- fuse::abi-static was tried first and failed at this
-  # consumer's own install-tree link with undefined yaml-cpp/r3d symbols
+  # consumer's own install-tree link with undefined yaml-cpp symbols
   # (that CMakeLists.txt's own header has the full account); fuse::abi
   # (shared) does not have that gap, matching the C sibling's own
   # install_consumer, which links fuse::abi for the identical reason.
