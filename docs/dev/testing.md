@@ -292,9 +292,11 @@ this machine: Apple clang 21.0.0 and Homebrew GNU Fortran 16.2.0). Any other C/C
 CMake `WARNING` instead of a silently-assumed flag (MSVC's `/fp:precise` and Intel's `-fp-model=
 precise` are different flags, untested here, not added). **Not covered build-wide:** a CUDA device
 build's own contraction (`nvcc`'s `-fmad`, default `ON`) needs the matching `--fmad=false`. It is
-applied per source file where a device kernel must reproduce a host result, currently only
+applied per source file where a device kernel must reproduce a host result:
 `src/backend/supermesh.cpp` (`src/CMakeLists.txt`), whose host path and device kernel share one clip
-function; there, on an A100, the device supermesh weights are bitwise the host's.
+function, and `test/backend/supermesh_clip_device_test.cpp`, which runs that clip in its own kernel.
+There, on an A100, the device supermesh weights are bitwise the host's; a translation unit that runs
+the clip on the device without the flag differs from the host in the last few ulps.
 
 ### Measured run-time cost
 

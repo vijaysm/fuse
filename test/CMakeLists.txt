@@ -1628,6 +1628,12 @@ fuse_add_gtest(backend supermesh_candidates_device)
 # path and the device kernel share; GitHub issue #15) checked directly on Host
 # and Device spaces against closed-form references.
 fuse_add_gtest(backend supermesh_clip_device)
+# This file runs the clip in its own device kernel and asserts the host's bits,
+# so it needs the --fmad=false that src/CMakeLists.txt gives supermesh.cpp.
+if(FUSE_FP_REPRODUCIBLE AND FUSE_CXX_COMPILES_AS_NVCC)
+  set_source_files_properties(${CMAKE_CURRENT_SOURCE_DIR}/backend/supermesh_clip_device_test.cpp
+    PROPERTIES COMPILE_OPTIONS "--fmad=false")
+endif()
 
 # Soma-import port (docs/dev/soma-import.md, RemapApply.* rows): fuse::apply_weights()'s
 # own E-REMAP-ARG/E-REMAP-COO contract, exercised directly -- see the file's own header

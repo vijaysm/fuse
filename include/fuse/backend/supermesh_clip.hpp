@@ -4,9 +4,11 @@
 /// simplices, used by `build_supermesh_weights` (src/backend/supermesh.cpp)
 /// on every execution space. One implementation serves the host path and the
 /// device kernel (`fuse::device::clip_measures`, below; GitHub issue #15), so
-/// the two produce the same bits when compiled under FUSE_FP_REPRODUCIBLE
-/// (`-ffp-contract=off`, and `--fmad=false` for supermesh.cpp under nvcc,
-/// src/CMakeLists.txt).
+/// the two produce the same bits when compiled under FUSE_FP_REPRODUCIBLE:
+/// `-ffp-contract=off` for the host, and under nvcc `--fmad=false` for every
+/// translation unit that runs this clip in a device kernel (supermesh.cpp,
+/// src/CMakeLists.txt; the clip test, test/CMakeLists.txt). Without it nvcc
+/// contracts `a*b + c` and the device result moves by a few ulps.
 ///
 /// The algorithm is r3d/r2d's (D. Powell and T. Abel, "An exact general
 /// remeshing scheme applied to physically conservative voxelization",

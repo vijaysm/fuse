@@ -529,7 +529,8 @@ add_library(fuse::backend ALIAS fuse-coupler-backend)
 # fuse::supermesh_clip functions, and nvcc contracts a*b+c into a fused
 # multiply-add by default, so without --fmad=false the GPU rounds differently
 # from the host. With it the two are bitwise equal. --fmad affects only the
-# device code of this file.
+# device code of this file. Every translation unit that runs the clip in a
+# device kernel needs it; test/CMakeLists.txt gives it to the clip test too.
 if(FUSE_FP_REPRODUCIBLE AND FUSE_CXX_COMPILES_AS_NVCC)
   set_source_files_properties(backend/supermesh.cpp PROPERTIES COMPILE_OPTIONS "--fmad=false")
 endif()

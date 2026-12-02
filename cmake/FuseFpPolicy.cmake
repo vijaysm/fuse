@@ -79,8 +79,9 @@ bound instead."
 # Not covered here: a CUDA device build's own contraction (nvcc's -fmad,
 # default ON, equivalent to -ffp-contract). The matching flag is
 # --fmad=false. It is applied per source file where a device kernel must
-# reproduce a host result, currently only backend/supermesh.cpp
-# (src/CMakeLists.txt, measured on an A100), not build-wide.
+# reproduce a host result: backend/supermesh.cpp (src/CMakeLists.txt) and the
+# clip test that runs the same kernel (test/CMakeLists.txt), measured on an
+# A100; not build-wide.
 function(fuse_apply_fp_contract_policy_c_cxx)
   if(NOT FUSE_FP_REPRODUCIBLE)
     return()
