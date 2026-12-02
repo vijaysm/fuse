@@ -11,7 +11,7 @@ into the boxes it indexes.
 ## Dependency: ArborX 2.1, pinned
 
 `cmake/FuseDependencies.cmake`'s `fuse_resolve_arborx()` prefers an installed ArborX >= 2.1 on
-`CMAKE_PREFIX_PATH` and otherwise always builds the pinned copy, like yaml-cpp and r3d, never gated
+`CMAKE_PREFIX_PATH` and otherwise always builds the pinned copy, like yaml-cpp, never gated
 on `FUSE_ALLOW_FETCH`: ArborX is required, and a default configure must not fail for want of it. It
 is hand-written rather than routed through `fuse_require()` because the fetch path needs
 `ARBORX_ENABLE_MPI` set to `FUSE_ENABLE_MPI` *before* `FetchContent_MakeAvailable` runs. The pin is by commit

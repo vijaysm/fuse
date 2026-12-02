@@ -272,8 +272,8 @@ against, with no configuration-dependent exemption.
 ### Applying the flag without reaching third-party sources
 
 The C/CXX half is applied in `CMakeLists.txt` right after `fuse_resolve_dependencies()` — once every
-`FetchContent_MakeAvailable` call that function makes (r3d, yaml-cpp, on a machine with neither
-installed) has already run — so it reaches `src/`, `test/`, `examples/` and the golden-descriptor
+`FetchContent_MakeAvailable` call that function makes (yaml-cpp and ArborX, on a machine with
+neither installed) has already run — so it reaches `src/`, `test/`, `examples/` and the golden-descriptor
 tool, never the vendored third-party sources or `upstream/soma`/`upstream/karma` (invariant I8: an
 import that had to be patched to build is not an import, and injecting a new compiler flag into a
 vendored build is the same category of change even without editing its own `CMakeLists.txt`). The
@@ -293,8 +293,8 @@ CMake `WARNING` instead of a silently-assumed flag (MSVC's `/fp:precise` and Int
 precise` are different flags, untested here, not added). **Not covered build-wide:** a CUDA device
 build's own contraction (`nvcc`'s `-fmad`, default `ON`) needs the matching `--fmad=false`. It is
 applied per source file where a device kernel must reproduce a host result, currently only
-`src/backend/supermesh.cpp` (`src/CMakeLists.txt`); there, on an A100, the device supermesh clip
-gives bitwise the same weights as the same kernel on a host execution space.
+`src/backend/supermesh.cpp` (`src/CMakeLists.txt`), whose host path and device kernel share one clip
+function; there, on an A100, the device supermesh weights are bitwise the host's.
 
 ### Measured run-time cost
 
