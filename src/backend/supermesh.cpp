@@ -6,12 +6,14 @@
 #include <cstddef>
 #include <cstdlib>
 #include <map>
+#include <optional>
 #include <string>
 #include <type_traits>
 #include <utility>
 #include <vector>
 
 #include <Kokkos_Core.hpp>
+#include <Kokkos_Profiling_ScopedRegion.hpp>
 
 #include "fuse/backend/supermesh_clip.hpp"
 #include "fuse/backend/supermesh_pair_sums.hpp"
@@ -192,9 +194,11 @@ template <class Space>
                                                      std::size_t n_rows, int dim) {
   constexpr bool kOnHost = std::is_same_v<Space, Kokkos::HostSpace>;
   using DeviceMem = Kokkos::DefaultExecutionSpace::memory_space;
+  Kokkos::Profiling::ScopedRegion pairs_region("fuse::supermesh::pairs");
   using SizeView = Kokkos::View<std::size_t*, Space>;
 
   // Source side, once: vertices, parent cells and the index.
+  std::optional<Kokkos::Profiling::ScopedRegion> source_region(std::in_place, "fuse::supermesh::source_index");
   const std::size_t ns = ss.size();
   Kokkos::View<double* [4][3], Space> s_verts(
       Kokkos::view_alloc("fuse::supermesh_s_verts", Kokkos::WithoutInitializing), ns);
@@ -231,6 +235,8 @@ template <class Space>
   }();
   if (!index.ok()) return index.error();
 
+  source_region.reset();
+
   // Target cells own contiguous simplex ranges (`lift` emits a cell's
   // simplices together, cells in order).
   std::vector<std::size_t> cell_first(n_rows + 1, 0);
@@ -247,6 +253,7 @@ template <class Space>
     while (r1 < n_rows && cell_first[r1 + 1] - cell_first[r0] <= budget) ++r1;
     const std::size_t t0 = cell_first[r0];
     const std::size_t nb = cell_first[r1] - t0;
+    Kokkos::Profiling::ScopedRegion batch_region("fuse::supermesh::batch");
 
     Kokkos::View<double* [4][3], Space> t_verts(
         Kokkos::view_alloc("fuse::supermesh_t_verts", Kokkos::WithoutInitializing), nb);
@@ -330,9 +337,18 @@ Result<RemapWeights> build_supermesh_weights(const MeshView& src,
                        std::to_string(dim)};
   }
 
-  auto s_lift = lift(src, dim, "source");
+  // Kokkos profiling regions name the builder's phases for a Kokkos tool
+  // (kokkos-tools' space-time-stack, say); they cost nothing without one.
+  Kokkos::Profiling::ScopedRegion build_region("fuse::supermesh::build");
+  auto s_lift = [&] {
+    Kokkos::Profiling::ScopedRegion region("fuse::supermesh::lift");
+    return lift(src, dim, "source");
+  }();
   if (!s_lift.ok()) return s_lift.error();
-  auto t_lift = lift(tgt, dim, "target");
+  auto t_lift = [&] {
+    Kokkos::Profiling::ScopedRegion region("fuse::supermesh::lift");
+    return lift(tgt, dim, "target");
+  }();
   if (!t_lift.ok()) return t_lift.error();
   const std::vector<Simplex>& ss = s_lift.value();
   const std::vector<Simplex>& ts = t_lift.value();
@@ -524,8 +540,12 @@ Result<RemapWeights> build_supermesh_weights(const MeshView& src,
   // assembly and the audit below read it for every entry.
   std::vector<double> src_m(w.n_cols);
   std::vector<double> tgt_m(w.n_rows);
-  for (std::size_t i = 0; i < w.n_cols; ++i) src_m[i] = src.measure(dim, i);
-  for (std::size_t j = 0; j < w.n_rows; ++j) tgt_m[j] = tgt.measure(dim, j);
+  {
+    Kokkos::Profiling::ScopedRegion region("fuse::supermesh::measures");
+    for (std::size_t i = 0; i < w.n_cols; ++i) src_m[i] = src.measure(dim, i);
+    for (std::size_t j = 0; j < w.n_rows; ++j) tgt_m[j] = tgt.measure(dim, j);
+  }
+  Kokkos::Profiling::ScopedRegion assemble_region("fuse::supermesh::assemble_and_audit");
 
   // --- assemble, and audit while assembling --------------------------------
 

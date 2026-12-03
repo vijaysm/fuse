@@ -162,7 +162,11 @@ MOAB-backed meshes stay host-resident; their weights are built on the host and m
   in batches of whole cells (2^22 simplices by default, `FUSE_SUPERMESH_BATCH_SIMPLICES` overrides),
   which bounds the candidate CSR in memory; a row never spans two batches, so the batch size does
   not change a bit (`Supermesh.TargetBatchSizeLeavesTheWeightsBitwiseUnchanged`). Only the summed
-  rows return to the host, where the weights are normalised and audited as before.
+  rows return to the host, where the weights are normalised and audited as before (each cell's
+  `MeshView::measure` read once). The builder's phases are Kokkos profiling regions
+  (`fuse::supermesh::lift`, `::pairs`, `::source_index`, `::batch`, `::measures`,
+  `::assemble_and_audit`), so kokkos-tools' space-time-stack reports the host phases next to the
+  device kernels.
   `FUSE_SUPERMESH_HOST_BRUTE_FORCE` forces the O(n_t x n_s) nested loop with `std::map`
   accumulation on Host, kept as the reference the pipeline must reproduce bit for bit
   (`Supermesh.HostIndexedCandidatesMatchBruteForceIn2DAnd3D`,
