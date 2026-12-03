@@ -454,6 +454,16 @@ supermesh map is conservative by construction. The audit fields on the weights
 report how nearly it achieved both on the pair it was given, rather than
 asserting it.
 
+The clipping algorithm is r3d/r2d's, by Devon Powell (D. M. Powell and T. Abel,
+*An exact general remeshing scheme applied to physically conservative
+voxelization*, J. Comput. Phys. 297 (2015) 340-356;
+https://github.com/devonmpowell/r3d): each simplex is clipped by the half-spaces
+of the other's faces, and the measure is reduced from the clipped polytope.
+FUSE carries a C++ port of the routines it needs
+(`include/fuse/backend/supermesh_clip.hpp`; notice in THIRD-PARTY-NOTICES.md)
+so that the same code runs on the host and in a GPU kernel and gives the same
+bits on both.
+
 Measured on non-matching pairs over the unit domain, all residuals at rounding:
 
 | Pair | Row defect (constants) | Column defect (mass) |
