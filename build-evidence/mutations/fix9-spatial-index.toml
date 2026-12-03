@@ -35,10 +35,10 @@ test = "backend.supermesh"
 [[mutation]]
 id = "supermesh-host-indexed-dispatch-extends-to-1d"
 area = "backend"
-describes = "The host_indexed_broad_phase gate drops its dim >= 2 restriction (extended to dim >= 1), routing the dim==1 case through search::BoxIndex::query_boxes too -- which has no analogue of the 1D path's caller-chosen single axis (axis1d) and tests the FULL 3D box on every pair instead. This file's own comment (just above the dispatch) documents exactly why dim==1 is excluded unconditionally. Killed by OneDimensionalYAlignedIsExactlyConservative and OneDimensionalWeightsMatchTheClosedForm (supermesh_test.cpp), both 1D problems whose selected axis (axis1d) is not axis 0."
+describes = "The indexed-pipeline gate drops its dim >= 2 restriction (extended to dim >= 1), routing the dim==1 case through search::BoxIndex::query_boxes too -- which has no analogue of the 1D path's caller-chosen single axis (axis1d) and tests the FULL 3D box on every pair instead. This file's own comment (just above the dispatch) documents exactly why dim==1 is excluded unconditionally. Killed by OneDimensionalYAlignedIsExactlyConservative and OneDimensionalWeightsMatchTheClosedForm (supermesh_test.cpp), both 1D problems whose selected axis (axis1d) is not axis 0."
 file = "src/backend/supermesh.cpp"
-old = "  const bool host_indexed_broad_phase =\n      !device_broad_phase && dim >= 2 && !host_brute_force_forced();"
-new = "  const bool host_indexed_broad_phase =\n      !device_broad_phase && dim >= 1 && !host_brute_force_forced();"
+old = "  const bool indexed = dim >= 2 && (on_device || !host_brute_force_forced());"
+new = "  const bool indexed = dim >= 1 && (on_device || !host_brute_force_forced());"
 target = "fuse_backend_supermesh_test"
 test = "backend.supermesh"
 
@@ -51,3 +51,35 @@ old = "  const bool forced = std::getenv(\"FUSE_SUPERMESH_HOST_BRUTE_FORCE\") !=
 new = "  static const bool forced = std::getenv(\"FUSE_SUPERMESH_HOST_BRUTE_FORCE\") != nullptr;"
 target = "fuse_backend_supermesh_test"
 test = "backend.supermesh"
+
+[[mutation]]
+id = "supermesh-pair-sums-adds-runs-in-reverse-simplex-order"
+area = "backend"
+describes = "fuse::device::pair_sums (supermesh_pair_sums.hpp) adds a source cell's measures from the target simplices' runs in reverse simplex order instead of the sequential loop's order, so each sum is the same set of terms added in a different order and differs from the std::map reference in the last bits. Killed by SupermeshPairSumsHost.MatchesTheSequentialMapBitwise (supermesh_pair_sums_test.cpp) and HostIndexedCandidatesMatchBruteForceIn2DAnd3D (supermesh_test.cpp), which compare bit patterns."
+file = "include/fuse/backend/supermesh_pair_sums.hpp"
+old = """      double sum = 0.0;
+      for (std::size_t t = tb; t < te; ++t) {"""
+new = """      double sum = 0.0;
+      for (std::size_t tt = te; tt > tb; --tt) {
+        const std::size_t t = tt - 1;"""
+target = "fuse_backend_supermesh_pair_sums_test"
+test = "backend.supermesh_pair_sums"
+
+[[mutation]]
+id = "box-index-device-resident-box-query-skips-the-sort"
+area = "search"
+describes = "BoxIndex::query_boxes_device_resident returns ArborX's traversal order instead of sorting each query's hits, so the CSR differs from query_boxes' and the supermesh's summation order would depend on the tree. Killed by DeviceResidentBoxQueriesMatchBruteForceAndTheVectorQuery (box_index_test.cpp), which compares every query's hit list entry for entry."
+file = "src/search/box_index.cpp"
+old = """  out.offsets = offsets_sz;
+  sort_segments_on_device<DeviceExecutionSpace>(out.indices, offsets, n);
+  return out;
+}
+
+Result<QueryResult> BoxIndex::query_nearest("""
+new = """  out.offsets = offsets_sz;
+  return out;
+}
+
+Result<QueryResult> BoxIndex::query_nearest("""
+target = "fuse_search_box_index_test"
+test = "search.box_index"
