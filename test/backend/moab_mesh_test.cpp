@@ -9,6 +9,7 @@
 
 #include <fuse/backend/moab_backend.hpp>
 #include <fuse/backend/serial_backend.hpp>
+#include <fuse/backend/supermesh.hpp>
 
 #include <array>
 #include <cmath>
@@ -370,6 +371,47 @@ TEST(MoabMesh, MixedElementMeasuresMatchClosedForms) {
   EXPECT_GT(std::fabs(got.back() - 4.0 / 3.0), 1e-3)
       << "measure() agrees with the five-tetrahedron decomposition, which is "
          "wrong for a non-affine hexahedron";
+}
+
+TEST(MoabMesh, AHigherOrderHexahedronIsRefusedNotLinearised) {
+  // A 20-node (quadratic) hexahedron, VTK cell type 25: MOAB gives it the
+  // type MBHEX with 20 nodes. Its 8 corners describe a different,
+  // straight-sided cell, so every geometric query refuses it rather than
+  // silently using the corners: no simplices, no corner list, no measure,
+  // and a supermesh refusal that says why.
+  const std::string path = std::string{::testing::TempDir()} + "soma_moab_hex20.vtk";
+  {
+    std::ofstream out(path, std::ios::binary | std::ios::trunc);
+    ASSERT_TRUE(out.good());
+    const double c[8][3] = {{0, 0, 0}, {1, 0, 0}, {1, 1, 0}, {0, 1, 0},
+                            {0, 0, 1}, {1, 0, 1}, {1, 1, 1}, {0, 1, 1}};
+    const int e[12][2] = {{0, 1}, {1, 2}, {2, 3}, {3, 0}, {4, 5}, {5, 6},
+                          {6, 7}, {7, 4}, {0, 4}, {1, 5}, {2, 6}, {3, 7}};
+    out << "# vtk DataFile Version 3.0\nquadratic hex\nASCII\n"
+           "DATASET UNSTRUCTURED_GRID\nPOINTS 20 double\n";
+    for (const auto& p : c) out << p[0] << " " << p[1] << " " << p[2] << "\n";
+    for (const auto& ed : e) {
+      out << 0.5 * (c[ed[0]][0] + c[ed[1]][0]) << " " << 0.5 * (c[ed[0]][1] + c[ed[1]][1])
+          << " " << 0.5 * (c[ed[0]][2] + c[ed[1]][2]) << "\n";
+    }
+    out << "CELLS 1 21\n20";
+    for (int k = 0; k < 20; ++k) out << " " << k;
+    out << "\nCELL_TYPES 1\n25\n";
+  }
+  MoabMeshBackend b;
+  const auto r = b.load(MeshDecl{.name = "hex20", .source = path});
+  ASSERT_TRUE(r.ok()) << r.error().code << ": " << r.error().message;
+  const MeshView& v = view_of(b);
+  ASSERT_EQ(v.entity_count(3), 1u);
+  EXPECT_EQ(v.simplex_count(3, 0), 0u);
+  const auto cv = v.cell_vertices(3, 0);
+  ASSERT_FALSE(cv.ok());
+  EXPECT_EQ(cv.error().code, "E-MESH-NO-CELL-VERTICES");
+  EXPECT_THROW((void)v.measure(3, 0), fuse::InvariantViolation);
+  const auto w = fuse::build_supermesh_weights(v, v, 3);
+  ASSERT_FALSE(w.ok());
+  EXPECT_EQ(w.error().code, "E-REMAP-NOGEOMETRY");
+  EXPECT_NE(w.error().message.find("higher-order"), std::string::npos) << w.error().message;
 }
 
 TEST(MoabMesh, MeasureIsUnsignedForAnInvertedElement) {

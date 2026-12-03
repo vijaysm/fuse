@@ -634,6 +634,20 @@ class MoabMeshView final : public MeshView {
         conn == nullptr || nconn <= 0) {
       return std::nullopt;
     }
+    // A higher-order element (a 20- or 27-node MBHEX, say) has the type of its
+    // linear parent and more nodes than corners. Its corners alone describe a
+    // straight-sided cell, not the curved one, so it has no CellShape here --
+    // the same refusal `measure()` makes -- rather than a silent linearisation.
+    if (type != moab::MBPOLYGON && type != moab::MBPOLYHEDRON) {
+      const moab::EntityHandle* all = nullptr;
+      int nall = 0;
+      std::vector<moab::EntityHandle> all_storage;
+      if (mb_->get_connectivity(h, all, nall, /*corners_only=*/false, &all_storage) !=
+              moab::MB_SUCCESS ||
+          nall != moab::CN::VerticesPerEntity(type)) {
+        return std::nullopt;
+      }
+    }
     const auto n = static_cast<std::size_t>(nconn);
     switch (type) {
       case moab::MBEDGE:    return std::pair{CellShape::Edge, n};
