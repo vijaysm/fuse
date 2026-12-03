@@ -33,11 +33,8 @@ id = "search-hit-sort-removed"
 area = "search"
 describes = "box_index.cpp's to_result() stops sorting each query's hit group -- QueryResult's own documented contract (\"always ASCENDING within a query\") is silently broken. Verified to actually fire PointQueriesMatchBruteForceIn1D2D3D (whose brute-force reference returns hits in ascending order, so an out-of-order answer from ArborX's own traversal reads as a mismatch) on this fixture; ResultsAreSortedAscendingByIndex is the test purpose-built to check the ordering property directly, but did not happen to fail on this particular (small, single-threaded) tree, whose traversal order coincided with ascending index anyway."
 file = "src/search/box_index.cpp"
-old = """  for (std::size_t q = 0; q + 1 < r.offsets.size(); ++q) {
-    std::sort(r.indices.begin() + static_cast<std::ptrdiff_t>(r.offsets[q]),
-              r.indices.begin() + static_cast<std::ptrdiff_t>(r.offsets[q + 1]));
-  }"""
-new = """  // sort removed: hits keep ArborX's own traversal order"""
+old = "      [=](std::int64_t q) { std::sort(idx + off[q], idx + off[q + 1]); });"
+new = "      [=](std::int64_t q) { (void)off; (void)idx; (void)q; });"
 target = "fuse_search_box_index_test"
 test = "search.box_index"
 

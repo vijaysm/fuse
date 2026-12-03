@@ -606,8 +606,8 @@ id = "supermesh-divides-by-the-source-measure"
 area = "backend"
 describes = "the divisor is unconditionally the source cell's measure regardless of the channel's declared conservation kind, so an Intensive channel (which must divide by the target measure, row-sum-to-1) gets the Extensive divisor instead and loses constant-field preservation on a non-matching pair"
 file = "src/backend/supermesh.cpp"
-old = "    const double divisor = extensive ? src.measure(dim, i) : tgt.measure(dim, j);"
-new = "    const double divisor = src.measure(dim, i);"
+old = "      const double divisor = extensive ? src_m[i] : tgt_m[j];"
+new = "      const double divisor = src_m[i];"
 target = "fuse_backend_supermesh_test"
 test = "backend.supermesh"
 
@@ -629,8 +629,16 @@ area = "backend"
 # mutation that must be killed.
 describes = "the audit is computed from the accumulated overlaps rather than from the entries actually kept, so mass discarded by the negligible-overlap floor is concealed"
 file = "src/backend/supermesh.cpp"
-old = "  std::fill(src_covered.begin(), src_covered.end(), 0.0);"
-new = "  if (false) std::fill(src_covered.begin(), src_covered.end(), 0.0);"
+old = """  std::vector<double> tgt_covered(w.n_rows, 0.0);
+  for (std::size_t k = 0; k < w.val.size(); ++k) {"""
+new = """  std::vector<double> tgt_covered(w.n_rows, 0.0);
+  for (std::size_t r2 = 0; r2 < w.n_rows; ++r2) {
+    for (std::size_t k2 = pairs.row_offsets[r2]; k2 < pairs.row_offsets[r2 + 1]; ++k2) {
+      src_covered[static_cast<std::size_t>(pairs.cols[k2])] += pairs.sums[k2];
+      tgt_covered[r2] += pairs.sums[k2];
+    }
+  }
+  for (std::size_t k = 0; k < 0; ++k) {"""
 target = "fuse_backend_supermesh_test"
 test = "backend.supermesh"
 
