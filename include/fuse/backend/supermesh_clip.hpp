@@ -476,6 +476,26 @@ KOKKOS_INLINE_FUNCTION double pair_measure(const double t_in[4][3], const double
   return m > 0.0 ? m : 0.0;
 }
 
+/// The measure of a simplex: the volume of a tetrahedron (`dim == 3`) or the
+/// area of a triangle in the xy-plane (`dim == 2`), unsigned, from its edge
+/// vectors out of vertex 0. The supermesh measures each cell as the sum of its
+/// simplices' measures (in simplex order), so the coverage audit compares the
+/// clipped overlaps against the geometry that was actually clipped; host and
+/// device call this one function, so the measures are the same bits on both.
+KOKKOS_INLINE_FUNCTION double simplex_measure(const double v[4][3], int dim) {
+  const double e0[3] = {v[1][0] - v[0][0], v[1][1] - v[0][1], v[1][2] - v[0][2]};
+  const double e1[3] = {v[2][0] - v[0][0], v[2][1] - v[0][1], v[2][2] - v[0][2]};
+  if (dim == 2) {
+    const double cross = e0[0] * e1[1] - e0[1] * e1[0];
+    return (cross < 0.0 ? -cross : cross) * 0.5;
+  }
+  const double e2[3] = {v[3][0] - v[0][0], v[3][1] - v[0][1], v[3][2] - v[0][2]};
+  const double det = e0[0] * (e1[1] * e2[2] - e1[2] * e2[1]) -
+                     e0[1] * (e1[0] * e2[2] - e1[2] * e2[0]) +
+                     e0[2] * (e1[0] * e2[1] - e1[1] * e2[0]);
+  return (det < 0.0 ? -det : det) * kOneSixth;
+}
+
 }  // namespace fuse::supermesh_clip
 
 namespace fuse::device {

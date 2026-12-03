@@ -665,14 +665,31 @@ possibility, and
 `CellSimplices.ANonPlanarHexHasNoSingleVolumeAndThatIsWhyTheTableIsFixed`
 records the fact.
 
-The same holds between two cells of one mesh. The table splits a hexahedron
-about its 0-6 diagonal, so each face is cut along whichever diagonal that
-cell's corner numbering gives, and two neighbours need not cut a shared face
-the same way. Where that face is non-planar their tetrahedra overlap slightly
-on one side and leave a gap on the other, and the supermesh's coverage audit
-refuses the result (`E-REMAP-INTX`, a cell covered more than its own measure)
-rather than return weights that are not conservative. A hexahedral mesh with
-planar faces, or any tetrahedral mesh, is unaffected.
+The same holds between two cells of one mesh. The fixed table splits a
+hexahedron about its 0-6 diagonal, so each face is cut along whichever diagonal
+that cell's corner numbering gives, and two neighbours need not cut a shared
+face the same way. Where that face is non-planar their tetrahedra overlap
+slightly on one side and leave a gap on the other, and a supermesh built on
+them is not conservative.
+
+The supermesh therefore cuts hexahedra, prisms and pyramids by a **conforming
+split** (`conforming_simplex_corners`): every quadrilateral face is cut along
+the diagonal through its vertex of lowest global id (Dompierre, Labbe, Vallet
+and Camarero, *How to subdivide pyramids, prisms and hexahedra into
+tetrahedra*, 8th International Meshing Roundtable, 1999), and the cell is the
+pulling triangulation from its own lowest vertex, which keeps the counts at 6,
+3 and 2 simplices. Two cells that share a face now cut it the same way whatever
+their corner numbering. A cell's measure, for the weights and the coverage
+audit, is the sum of the same simplices' measures, so the audit checks the
+solid that was clipped (`Supermesh.NonPlanarHexMeshesAreExactlyConservativeUnderTheConformingSplit`;
+the fixed table on the same jittered pair is refused, as the sahex meshes were).
+The split needs the cell's corners (`MeshView::cell_vertices`) and its
+vertices' global ids; a view without corners falls back to `simplex_points`.
+
+Higher-order cells are refused, not linearised: a 20- or 27-node hexahedron's
+corners describe a different, straight-sided cell, so the MOAB backend reports
+no simplices and no corner list for it, and the supermesh rejects the mesh with
+`E-REMAP-NOGEOMETRY` naming the higher-order type.
 
 The tables are `constexpr` and device-callable, so a kernel can decompose a
 cell in place instead of asking the host for its corner list.

@@ -23,6 +23,8 @@
 
 #include <gtest/gtest.h>
 
+#include "fuse/backend/cell_simplices.hpp"
+
 #include "fuse/backend/remap_plan.hpp"
 #include "fuse/backend/serial_backend.hpp"
 #include "fuse/model/coupling_graph.hpp"
@@ -2022,6 +2024,175 @@ TEST(Supermesh, UnstructuredGenusOneIndexedMatchesBruteForceBitwise) {
   expect_bitwise_equal(indexed.value(), brute.value(), "genus-1");
 }
 
+
+namespace {
+
+/// A structured n^3 hexahedral grid of the unit cube whose interior vertices
+/// are moved by up to `amp` of a cell along each axis (a deterministic
+/// pseudo-random field), so every interior face is non-planar while the
+/// boundary stays the cube's. `corners` false hides `cell_vertices`, so the
+/// supermesh falls back to the fixed six-tet table of `simplex_points`.
+class JitteredHexGrid final : public fuse::MeshView {
+ public:
+  JitteredHexGrid(std::size_t n, double amp, unsigned seed, bool corners)
+      : n_(n), corners_(corners) {
+    const std::size_t nv = (n + 1) * (n + 1) * (n + 1);
+    verts_.resize(nv);
+    unsigned state = seed;
+    const auto next = [&state] {
+      state = state * 1103515245u + 12345u;
+      return static_cast<double>((state >> 8) & 0xffffu) / 65535.0 - 0.5;
+    };
+    const double h = 1.0 / static_cast<double>(n);
+    for (std::size_t k = 0; k <= n; ++k) {
+      for (std::size_t j = 0; j <= n; ++j) {
+        for (std::size_t i = 0; i <= n; ++i) {
+          double p[3] = {static_cast<double>(i) * h, static_cast<double>(j) * h,
+                         static_cast<double>(k) * h};
+          const std::size_t ijk[3] = {i, j, k};
+          for (int a = 0; a < 3; ++a) {
+            const double d = 2.0 * amp * h * next();
+            if (ijk[a] > 0 && ijk[a] < n) p[a] += d;
+          }
+          verts_[vid(i, j, k)] = fuse::Point{p[0], p[1], p[2]};
+        }
+      }
+    }
+  }
+  [[nodiscard]] int dimension() const override { return 3; }
+  [[nodiscard]] std::size_t entity_count(int dim) const override {
+    return dim == 3 ? n_ * n_ * n_ : (dim == 0 ? verts_.size() : 0);
+  }
+  [[nodiscard]] std::size_t owned_count(int dim) const override { return entity_count(dim); }
+  [[nodiscard]] bool is_owned(int, std::size_t) const override { return true; }
+  [[nodiscard]] std::size_t global_id(int dim, std::size_t i) const override {
+    // Vertex ids that do not follow the lexicographic order, so the
+    // conforming split meets every diagonal choice.
+    return dim == 0 ? (i * 7919u) % 1000003u : i;
+  }
+  [[nodiscard]] fuse::Point centroid(int dim, std::size_t i) const override {
+    if (dim == 0) return verts_[i];
+    fuse::Point c{0.0, 0.0, 0.0};
+    for (const std::size_t v : corner_list(i)) {
+      c.x += verts_[v].x / 8.0;
+      c.y += verts_[v].y / 8.0;
+      c.z += verts_[v].z / 8.0;
+    }
+    return c;
+  }
+  [[nodiscard]] double measure(int, std::size_t i) const override {
+    // The fixed table's volume; the supermesh takes its own from the simplices.
+    double total = 0.0;
+    for (std::size_t s = 0; s < 6; ++s) {
+      fuse::Point p[4];
+      simplex_points(3, i, s, p);
+      const double e[3][3] = {{p[1].x - p[0].x, p[1].y - p[0].y, p[1].z - p[0].z},
+                              {p[2].x - p[0].x, p[2].y - p[0].y, p[2].z - p[0].z},
+                              {p[3].x - p[0].x, p[3].y - p[0].y, p[3].z - p[0].z}};
+      total += std::abs(e[0][0] * (e[1][1] * e[2][2] - e[1][2] * e[2][1]) -
+                        e[0][1] * (e[1][0] * e[2][2] - e[1][2] * e[2][0]) +
+                        e[0][2] * (e[1][0] * e[2][1] - e[1][1] * e[2][0])) /
+               6.0;
+    }
+    return total;
+  }
+  [[nodiscard]] std::size_t simplex_count(int dim, std::size_t) const override {
+    return dim == 3 ? 6 : 0;
+  }
+  void simplex_points(int, std::size_t i, std::size_t s, fuse::Point* out) const override {
+    const auto c = corner_list(i);
+    int idx[4] = {0, 0, 0, 0};
+    (void)fuse::simplex_corners(fuse::CellShape::Hex, 8, s, idx);
+    for (int k = 0; k < 4; ++k) out[k] = verts_[c[static_cast<std::size_t>(idx[k])]];
+  }
+  [[nodiscard]] fuse::Result<CellVertices> cell_vertices(int dim, std::size_t i) const override {
+    if (!corners_ || dim != 3) return MeshView::cell_vertices(dim, i);
+    CellVertices cv;
+    cv.shape = fuse::CellShape::Hex;
+    const auto c = corner_list(i);
+    cv.vertices.assign(c.begin(), c.end());
+    return cv;
+  }
+
+ private:
+  [[nodiscard]] std::size_t vid(std::size_t i, std::size_t j, std::size_t k) const {
+    return i + (n_ + 1) * (j + (n_ + 1) * k);
+  }
+  [[nodiscard]] std::array<std::size_t, 8> corner_list(std::size_t c) const {
+    // Each cell numbers its corners under one of the 24 rotations of the
+    // cube, as an unstructured mesh does, so the fixed table cuts shared
+    // faces along unrelated diagonals.
+    static constexpr int kRotations[24][8] = {
+    {0, 1, 2, 3, 4, 5, 6, 7},
+    {1, 2, 3, 0, 5, 6, 7, 4},
+    {3, 2, 6, 7, 0, 1, 5, 4},
+    {2, 3, 0, 1, 6, 7, 4, 5},
+    {2, 6, 7, 3, 1, 5, 4, 0},
+    {0, 3, 7, 4, 1, 2, 6, 5},
+    {7, 6, 5, 4, 3, 2, 1, 0},
+    {3, 0, 1, 2, 7, 4, 5, 6},
+    {6, 7, 3, 2, 5, 4, 0, 1},
+    {3, 7, 4, 0, 2, 6, 5, 1},
+    {6, 5, 4, 7, 2, 1, 0, 3},
+    {1, 0, 4, 5, 2, 3, 7, 6},
+    {4, 7, 6, 5, 0, 3, 2, 1},
+    {4, 5, 1, 0, 7, 6, 2, 3},
+    {7, 3, 2, 6, 4, 0, 1, 5},
+    {7, 4, 0, 3, 6, 5, 1, 2},
+    {5, 4, 7, 6, 1, 0, 3, 2},
+    {0, 4, 5, 1, 3, 7, 6, 2},
+    {5, 1, 0, 4, 6, 2, 3, 7},
+    {2, 1, 5, 6, 3, 0, 4, 7},
+    {5, 6, 2, 1, 4, 7, 3, 0},
+    {4, 0, 3, 7, 5, 1, 2, 6},
+    {1, 5, 6, 2, 0, 4, 7, 3},
+    {6, 2, 1, 5, 7, 3, 0, 4}};
+    const std::size_t i = c % n_, j = (c / n_) % n_, k = c / (n_ * n_);
+    const std::array<std::size_t, 8> base{
+        vid(i, j, k),         vid(i + 1, j, k),         vid(i + 1, j + 1, k),
+        vid(i, j + 1, k),     vid(i, j, k + 1),         vid(i + 1, j, k + 1),
+        vid(i + 1, j + 1, k + 1), vid(i, j + 1, k + 1)};
+    const int* rot = kRotations[(c * 2654435761u) % 24u];
+    std::array<std::size_t, 8> out{};
+    for (int q = 0; q < 8; ++q) out[static_cast<std::size_t>(q)] = base[static_cast<std::size_t>(rot[q])];
+    return out;
+  }
+  std::size_t n_;
+  bool corners_;
+  std::vector<fuse::Point> verts_;
+};
+
+}  // namespace
+
+TEST(Supermesh, NonPlanarHexMeshesAreExactlyConservativeUnderTheConformingSplit) {
+  // Two hexahedral grids of the unit cube with jittered interior vertices:
+  // every interior face is non-planar, as on a real hex mesh (sahex). The
+  // conforming split cuts each shared face along the same diagonal from both
+  // sides, so the source cells tile the cube without overlap and the map is
+  // conservative to rounding.
+  const JitteredHexGrid src(4, 0.2, 11, /*corners=*/true);
+  const JitteredHexGrid tgt(5, 0.2, 23, /*corners=*/true);
+  const auto r = fuse::build_supermesh_weights(src, tgt, 3);
+  ASSERT_TRUE(r.ok()) << r.error().code << ": " << r.error().message;
+  const fuse::RemapWeights& w = r.value();
+  EXPECT_LT(w.max_row_defect, 1e-13);
+  EXPECT_LT(w.max_col_defect, 1e-13);
+  EXPECT_NEAR(w.src_measure_total, 1.0, 1e-13);
+  EXPECT_NEAR(w.tgt_measure_total, 1.0, 1e-13);
+  EXPECT_NEAR(w.min_tgt_coverage, 1.0, 1e-13);
+}
+
+TEST(Supermesh, NonPlanarHexMeshesOverlapUnderTheFixedTable) {
+  // The same pair with the corners hidden, so each cell is cut by the fixed
+  // six-tet table: neighbours cut shared faces along different diagonals,
+  // their tets overlap, and the coverage audit refuses rather than return a
+  // map that is not conservative. This is the failure the sahex meshes hit.
+  const JitteredHexGrid src(4, 0.2, 11, /*corners=*/false);
+  const JitteredHexGrid tgt(5, 0.2, 23, /*corners=*/false);
+  const auto r = fuse::build_supermesh_weights(src, tgt, 3);
+  ASSERT_FALSE(r.ok()) << "the fixed table's overlap should exceed the audit tolerance";
+  EXPECT_EQ(r.error().code, "E-REMAP-INTX") << r.error().message;
+}
 
 // ===========================================================================
 // The normalisation convention

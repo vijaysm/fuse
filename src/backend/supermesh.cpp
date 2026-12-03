@@ -15,6 +15,7 @@
 #include <Kokkos_Core.hpp>
 #include <Kokkos_Profiling_ScopedRegion.hpp>
 
+#include "fuse/backend/cell_simplices.hpp"
 #include "fuse/backend/supermesh_clip.hpp"
 #include "fuse/backend/supermesh_pair_sums.hpp"
 #include "fuse/base/error.hpp"
@@ -38,16 +39,64 @@ struct Simplex {
   return k == 0 ? p.x : (k == 1 ? p.y : p.z);
 }
 
-/// Every simplex of every entity at `dim`, with its bounding box. Rejects when
-/// a view carries no geometry: that is legal for a view (the contract says so)
-/// but it is not something to build a supermesh from.
-[[nodiscard]] Result<std::vector<Simplex>> lift(const MeshView& m, int dim,
-                                                const char* which) {
+/// Every simplex of every entity at `dim`, with its bounding box, and, for
+/// `dim >= 2`, each entity's measure as the sum of its simplices' measures.
+///
+/// A hexahedron, prism or pyramid whose corners the view reports
+/// (`MeshView::cell_vertices`) is cut by the conforming split
+/// (`conforming_simplex_corners`, cell_simplices.hpp) on its vertices' global
+/// ids, so neighbouring cells cut a shared face along the same diagonal and
+/// their simplices do not overlap, whether or not the face is planar. Any
+/// other cell, or a view without `cell_vertices`, gives its own simplices
+/// (`MeshView::simplex_points`).
+///
+/// The measure is taken from the same simplices rather than from
+/// `MeshView::measure`: a hexahedron with non-planar faces has no single
+/// volume (cell_simplices_test.cpp), and the coverage audit must compare the
+/// clipped overlaps with the solid that was clipped.
+///
+/// Rejects when a view carries no geometry: that is legal for a view (the
+/// contract says so) but it is not something to build a supermesh from.
+struct Lifted {
+  std::vector<Simplex> simplices;
+  std::vector<double> measure;  ///< per entity; empty for dim == 1
+};
+
+[[nodiscard]] Result<Lifted> lift(const MeshView& m, int dim, const char* which) {
   const std::size_t n = m.entity_count(dim);
-  std::vector<Simplex> out;
-  out.reserve(n * (dim == 3 ? 6 : 2));
+  Lifted out;
+  out.simplices.reserve(n * (dim == 3 ? 6 : 2));
+  if (dim >= 2) out.measure.assign(n, 0.0);
+  Point corner_points[8];
+  long long corner_ids[8];
   for (std::size_t c = 0; c < n; ++c) {
-    const std::size_t ns = m.simplex_count(dim, c);
+    bool conforming = false;
+    CellShape shape = CellShape::Tet;
+    std::size_t ncorners = 0;
+    std::size_t ns = 0;
+    std::string reason;
+    if (dim == 3) {
+      const Result<MeshView::CellVertices> cv = m.cell_vertices(dim, c);
+      if (cv.ok()) {
+        shape = cv.value().shape;
+        const std::size_t nc = cv.value().vertices.size();
+        if ((shape == CellShape::Hex || shape == CellShape::Prism ||
+             shape == CellShape::Pyramid) &&
+            nc <= 8 && cell_simplex_count(shape, nc) > 0) {
+          for (std::size_t k = 0; k < nc; ++k) {
+            const std::size_t v = cv.value().vertices[k];
+            corner_points[k] = m.centroid(0, v);
+            corner_ids[k] = static_cast<long long>(m.global_id(0, v));
+          }
+          conforming = true;
+          ncorners = nc;
+          ns = cell_simplex_count(shape, nc);
+        }
+      } else {
+        reason = cv.error().message;
+      }
+    }
+    if (!conforming) ns = m.simplex_count(dim, c);
     if (ns == 0) {
       return Failure{
           "E-REMAP-NOGEOMETRY",
@@ -55,12 +104,20 @@ struct Simplex {
               std::to_string(c) +
               ", so it carries no geometry to intersect. A supermesh built "
               "from it would be empty, which is indistinguishable from two "
-              "meshes that genuinely do not overlap"};
+              "meshes that genuinely do not overlap" +
+              (reason.empty() ? std::string{} : " (the view says: " + reason + ")")};
     }
+    double cell_measure = 0.0;
     for (std::size_t s = 0; s < ns; ++s) {
       Simplex sx;
       sx.parent = c;
-      m.simplex_points(dim, c, s, sx.p.data());
+      if (conforming) {
+        int idx[4] = {0, 0, 0, 0};
+        (void)conforming_simplex_corners(shape, ncorners, corner_ids, s, idx);
+        for (int k = 0; k < 4; ++k) sx.p[static_cast<std::size_t>(k)] = corner_points[idx[k]];
+      } else {
+        m.simplex_points(dim, c, s, sx.p.data());
+      }
       for (int k = 0; k < 3; ++k) {
         sx.lo[k] = coord(sx.p[0], k);
         sx.hi[k] = sx.lo[k];
@@ -71,8 +128,18 @@ struct Simplex {
           sx.hi[k] = std::max(sx.hi[k], coord(sx.p[v], k));
         }
       }
-      out.push_back(sx);
+      if (dim >= 2) {
+        double v4[4][3];
+        for (int v = 0; v < 4; ++v) {
+          v4[v][0] = sx.p[static_cast<std::size_t>(v)].x;
+          v4[v][1] = sx.p[static_cast<std::size_t>(v)].y;
+          v4[v][2] = sx.p[static_cast<std::size_t>(v)].z;
+        }
+        cell_measure += supermesh_clip::simplex_measure(v4, dim);
+      }
+      out.simplices.push_back(sx);
     }
+    if (dim >= 2) out.measure[c] = cell_measure;
   }
   return out;
 }
@@ -350,8 +417,8 @@ Result<RemapWeights> build_supermesh_weights(const MeshView& src,
     return lift(tgt, dim, "target");
   }();
   if (!t_lift.ok()) return t_lift.error();
-  const std::vector<Simplex>& ss = s_lift.value();
-  const std::vector<Simplex>& ts = t_lift.value();
+  const std::vector<Simplex>& ss = s_lift.value().simplices;
+  const std::vector<Simplex>& ts = t_lift.value().simplices;
 
   // The 2D kernel is PLANAR: it clips in (x, y) and ignores z. Handed a
   // surface embedded in three-space -- a codimension-1 mesh, the box skin for
@@ -535,13 +602,18 @@ Result<RemapWeights> build_supermesh_weights(const MeshView& src,
     for (std::size_t r = 0; r < w.n_rows; ++r) pairs.row_offsets[r + 1] += pairs.row_offsets[r];
   }
 
-  // Each cell's measure, once. `MeshView::measure` can be costly (on a MOAB
-  // mesh, a connectivity lookup and a hexahedron volume per call), and the
-  // assembly and the audit below read it for every entry.
-  std::vector<double> src_m(w.n_cols);
-  std::vector<double> tgt_m(w.n_rows);
-  {
+  // Each cell's measure, once. For dim >= 2 it is the sum of the cell's own
+  // simplices' measures (lift, above), so the audit compares the overlaps with
+  // the solid that was clipped; a 1D segment's length is the view's own.
+  std::vector<double> src_m;
+  std::vector<double> tgt_m;
+  if (dim >= 2) {
+    src_m = s_lift.value().measure;
+    tgt_m = t_lift.value().measure;
+  } else {
     Kokkos::Profiling::ScopedRegion region("fuse::supermesh::measures");
+    src_m.resize(w.n_cols);
+    tgt_m.resize(w.n_rows);
     for (std::size_t i = 0; i < w.n_cols; ++i) src_m[i] = src.measure(dim, i);
     for (std::size_t j = 0; j < w.n_rows; ++j) tgt_m[j] = tgt.measure(dim, j);
   }
