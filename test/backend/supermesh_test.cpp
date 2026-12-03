@@ -1045,6 +1045,25 @@ TEST(Supermesh, MinWeightIsZeroWhenEveryAccumulatedEntryIsDroppedAsNegligible) {
       << "RemapWeights::min_weight documents zero for an empty matrix";
 }
 
+TEST(Supermesh, CoverageLeavesOutOverlapsTheFloorDrops) {
+  // One cell onto one cell shifted by 1 - 1e-13: they overlap in a slab of
+  // relative volume about 1e-13, which the clip measures and the negligible
+  // floor (1e-12) drops. The reported coverage describes the matrix returned,
+  // so it must be exactly 0; coverage formed from the accumulated overlaps
+  // would carry the dropped slab.
+  auto p = pair_of("generated:box:1x1x1", "generated:box:1x1x1");
+  ASSERT_TRUE(p != nullptr);
+  const double id[3][3] = {{1, 0, 0}, {0, 1, 0}, {0, 0, 1}};
+  const double shift[3] = {1.0 - 1e-13, 0.0, 0.0};
+  const AffineView moved_tgt(*p->tgt, id, shift);
+  const auto r = fuse::build_supermesh_weights(*p->src, moved_tgt, 3);
+  ASSERT_TRUE(r.ok()) << r.error().code << ": " << r.error().message;
+  const fuse::RemapWeights& w = r.value();
+  EXPECT_TRUE(w.val.empty()) << "nnz=" << w.nnz() << ": the slab must fall below the floor";
+  EXPECT_EQ(w.min_src_coverage, 0.0);
+  EXPECT_EQ(w.min_tgt_coverage, 0.0);
+}
+
 // ---- RemapFlags::Conservative vs. partial coverage ----
 //
 // A refusal no test fires does not count as implemented.
@@ -2002,6 +2021,7 @@ TEST(Supermesh, UnstructuredGenusOneIndexedMatchesBruteForceBitwise) {
   ASSERT_TRUE(brute.ok()) << brute.error().code << ": " << brute.error().message;
   expect_bitwise_equal(indexed.value(), brute.value(), "genus-1");
 }
+
 
 // ===========================================================================
 // The normalisation convention
