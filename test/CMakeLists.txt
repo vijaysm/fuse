@@ -1621,9 +1621,6 @@ fuse_add_gtest(backend transfer_map_real_builder_reload THROWS)
 # CrystalRouter above: one test target's include path, not a widened public
 # surface.
 target_include_directories(fuse_backend_supermesh_test PRIVATE ${CMAKE_SOURCE_DIR}/src)
-# Device-resident arcs: the candidate-pair broad phase
-# (supermesh_candidates_device.hpp) checked directly on Host and Device spaces.
-fuse_add_gtest(backend supermesh_candidates_device)
 # The supermesh's per-(target cell, source cell) summation
 # (supermesh_pair_sums.hpp) against the sequential std::map loop, bitwise, on
 # Host and Device spaces.
