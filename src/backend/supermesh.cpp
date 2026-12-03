@@ -519,6 +519,14 @@ Result<RemapWeights> build_supermesh_weights(const MeshView& src,
     for (std::size_t r = 0; r < w.n_rows; ++r) pairs.row_offsets[r + 1] += pairs.row_offsets[r];
   }
 
+  // Each cell's measure, once. `MeshView::measure` can be costly (on a MOAB
+  // mesh, a connectivity lookup and a hexahedron volume per call), and the
+  // assembly and the audit below read it for every entry.
+  std::vector<double> src_m(w.n_cols);
+  std::vector<double> tgt_m(w.n_rows);
+  for (std::size_t i = 0; i < w.n_cols; ++i) src_m[i] = src.measure(dim, i);
+  for (std::size_t j = 0; j < w.n_rows; ++j) tgt_m[j] = tgt.measure(dim, j);
+
   // --- assemble, and audit while assembling --------------------------------
 
   w.row.reserve(pairs.cols.size());
@@ -535,7 +543,7 @@ Result<RemapWeights> build_supermesh_weights(const MeshView& src,
       // Extensive divides by the SOURCE cell's own measure (so the column
       // sums to 1, the amount fully redistributed); Intensive (and the
       // unchanged default) divides by the TARGET cell's, as always.
-      const double divisor = extensive ? src.measure(dim, i) : tgt.measure(dim, j);
+      const double divisor = extensive ? src_m[i] : tgt_m[j];
       if (!(divisor > 0.0)) {
         return Failure{"E-REMAP-MEASURE",
                        std::string(extensive ? "source" : "target") + " entity " +
@@ -567,10 +575,10 @@ Result<RemapWeights> build_supermesh_weights(const MeshView& src,
   w.min_weight = w.val.empty() ? 0.0 : min_w;
 
   for (std::size_t i = 0; i < w.n_cols; ++i) {
-    w.src_measure_total += src.measure(dim, i);
+    w.src_measure_total += src_m[i];
   }
   for (std::size_t j = 0; j < w.n_rows; ++j) {
-    w.tgt_measure_total += tgt.measure(dim, j);
+    w.tgt_measure_total += tgt_m[j];
   }
 
   // Coverage in the SUPERMESH's own measure, so it is a pure geometric
@@ -586,7 +594,7 @@ Result<RemapWeights> build_supermesh_weights(const MeshView& src,
     // convention normalised it, so this must undo whichever division the
     // assembly loop above applied: Extensive divided by src.measure(i),
     // Intensive by tgt.measure(j).
-    const double m = extensive ? w.val[k] * src.measure(dim, i) : w.val[k] * tgt.measure(dim, j);
+    const double m = extensive ? w.val[k] * src_m[i] : w.val[k] * tgt_m[j];
     src_covered[i] += m;
     tgt_covered[j] += m;
   }
@@ -598,7 +606,7 @@ Result<RemapWeights> build_supermesh_weights(const MeshView& src,
   // kept-entries coverage the minimum already uses, so a degenerate cell
   // (contributing zero) cannot trip this.
   for (std::size_t i = 0; i < w.n_cols; ++i) {
-    const double m = src.measure(dim, i);
+    const double m = src_m[i];
     if (m > 0.0) {
       w.min_src_coverage = std::min(w.min_src_coverage, src_covered[i] / m);
     }
@@ -607,7 +615,7 @@ Result<RemapWeights> build_supermesh_weights(const MeshView& src,
     if (!audit.ok()) return audit.error();
   }
   for (std::size_t j = 0; j < w.n_rows; ++j) {
-    const double m = tgt.measure(dim, j);
+    const double m = tgt_m[j];
     if (m > 0.0) {
       w.min_tgt_coverage = std::min(w.min_tgt_coverage, tgt_covered[j] / m);
     }
@@ -642,10 +650,10 @@ Result<RemapWeights> build_supermesh_weights(const MeshView& src,
     std::vector<double> col_mass(w.n_cols, 0.0);
     for (std::size_t k = 0; k < w.val.size(); ++k) {
       col_mass[static_cast<std::size_t>(w.col[k])] +=
-          w.val[k] * tgt.measure(dim, static_cast<std::size_t>(w.row[k]));
+          w.val[k] * tgt_m[static_cast<std::size_t>(w.row[k])];
     }
     for (std::size_t i = 0; i < w.n_cols; ++i) {
-      const double mi = src.measure(dim, i);
+      const double mi = src_m[i];
       if (mi > 0.0) {
         w.max_col_defect =
             std::max(w.max_col_defect, std::abs(col_mass[i] - mi) / mi);
