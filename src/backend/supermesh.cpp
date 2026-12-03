@@ -201,8 +201,8 @@ template <class Space>
   Kokkos::View<int*, Space> s_parent(
       Kokkos::view_alloc("fuse::supermesh_s_parent", Kokkos::WithoutInitializing), ns);
   {
-    auto verts_h = Kokkos::create_mirror_view(s_verts);
-    auto parent_h = Kokkos::create_mirror_view(s_parent);
+    auto verts_h = Kokkos::create_mirror_view(Kokkos::WithoutInitializing, s_verts);
+    auto parent_h = Kokkos::create_mirror_view(Kokkos::WithoutInitializing, s_parent);
     for (std::size_t i = 0; i < ns; ++i) {
       for (int v = 0; v < 4; ++v) {
         verts_h(i, v, 0) = ss[i].p[v].x;
@@ -223,7 +223,7 @@ template <class Space>
     } else {
       Kokkos::View<search::Box*, DeviceMem> boxes_d(
           Kokkos::view_alloc("fuse::supermesh_s_boxes", Kokkos::WithoutInitializing), ns);
-      auto boxes_h = Kokkos::create_mirror_view(boxes_d);
+      auto boxes_h = Kokkos::create_mirror_view(Kokkos::WithoutInitializing, boxes_d);
       for (std::size_t i = 0; i < ns; ++i) boxes_h(i) = s_boxes[i];
       Kokkos::deep_copy(boxes_d, boxes_h);
       return search::BoxIndex::build_device_resident(Kokkos::View<const search::Box*, DeviceMem>(boxes_d));
@@ -254,7 +254,7 @@ template <class Space>
         Kokkos::view_alloc("fuse::supermesh_row_simplices", Kokkos::WithoutInitializing),
         r1 - r0 + 1);
     {
-      auto verts_h = Kokkos::create_mirror_view(t_verts);
+      auto verts_h = Kokkos::create_mirror_view(Kokkos::WithoutInitializing, t_verts);
       for (std::size_t i = 0; i < nb; ++i) {
         for (int v = 0; v < 4; ++v) {
           verts_h(i, v, 0) = ts[t0 + i].p[v].x;
@@ -263,7 +263,7 @@ template <class Space>
         }
       }
       Kokkos::deep_copy(t_verts, verts_h);
-      auto rows_h = Kokkos::create_mirror_view(row_simplices);
+      auto rows_h = Kokkos::create_mirror_view(Kokkos::WithoutInitializing, row_simplices);
       for (std::size_t r = r0; r <= r1; ++r) rows_h(r - r0) = cell_first[r] - t0;
       Kokkos::deep_copy(row_simplices, rows_h);
     }
@@ -285,7 +285,7 @@ template <class Space>
     } else {
       Kokkos::View<search::Box*, DeviceMem> boxes_d(
           Kokkos::view_alloc("fuse::supermesh_t_boxes", Kokkos::WithoutInitializing), nb);
-      auto boxes_h = Kokkos::create_mirror_view(boxes_d);
+      auto boxes_h = Kokkos::create_mirror_view(Kokkos::WithoutInitializing, boxes_d);
       for (std::size_t i = 0; i < nb; ++i) boxes_h(i) = t_boxes[i];
       Kokkos::deep_copy(boxes_d, boxes_h);
       const Result<search::QueryResultView> q = index.value().query_boxes_device_resident(
