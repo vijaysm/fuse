@@ -150,7 +150,7 @@ tree of each kind; which one is live is `BoxIndex::device_`.
 when `Device` is resolved, and copying the result back to a `std::vector`-based `QueryResult`
 (sorted on the host, where `std::sort`'s O(k log k) applies). A device-resident caller that wants to
 skip that round trip calls `build_device_resident`/`query_points_device_resident`/
-`query_nearest_device_resident` instead -- DISTINCT NAMES, not overloads of `build`/`query_points`/
+`query_boxes_device_resident`/`query_nearest_device_resident` instead -- DISTINCT NAMES, not overloads of `build`/`query_points`/
 `query_nearest`: `BoxIndex::build({})` (an empty braced-init-list, no other argument to break the
 tie) is equally valid as an empty `std::vector<Box>` or a default-constructed `Kokkos::View`, so
 overloading on parameter type alone would make that pre-existing call -- `box_index_test.cpp`'s
@@ -162,7 +162,8 @@ compile error; a `std::vector<Box>` ALREADY IN HAND is never itself ambiguous ag
 `ArborX::Box` directly on the device (no host copy at all); `query_points_device_resident`/
 `query_nearest_device_resident` take a `Kokkos::View<const Point*, ...>` and return a
 `QueryResultView` whose `offsets`/`indices` stay in `Kokkos::DefaultExecutionSpace::memory_space`
-throughout, including the per-query determinism sort -- an in-place insertion sort run as one Kokkos
+throughout (`query_boxes_device_resident` takes a `Kokkos::View<const Box*, ...>` and returns the
+same CSR `query_boxes` does, entry for entry; the device supermesh queries with it), including the per-query determinism sort -- an in-place insertion sort run as one Kokkos
 thread per query directly on device memory (`sort_segments_on_device`, box_index.cpp), accepted as
 O(k^2) per (typically short) hit segment in exchange for never touching the host.
 
@@ -223,7 +224,8 @@ checks.
   against brute force in 1D/2D/3D, box-box queries (`query_boxes`) against an independent
   brute-force overlap reference in 1D/2D/3D (`BoxIndex.BoxQueriesMatchBruteForceIn1D2D3D`,
   box_index_test.cpp -- the broad phase `fuse::backend::build_supermesh_weights` now uses on Host
-  for dim >= 2), shared face (2D) and shared vertex (3D) tolerance behaviour, the
+  for dim >= 2), the device-resident box query against the same reference and against
+  `query_boxes` on the same index (`BoxIndex.DeviceResidentBoxQueriesMatchBruteForceAndTheVectorQuery`), shared face (2D) and shared vertex (3D) tolerance behaviour, the
   exact-boundary and padding-only-finds-it cases, `k`-nearest against the tie-tolerant brute-force
   reference in 1D/2D/3D, result determinism, every refusal (`E-SEARCH-MIXED-DIM`, `E-SEARCH-K`,
   `E-SEARCH-DIM`, `E-SEARCH-NO-GEOMETRY`, `E-SEARCH-NO-MPI`), and the mesh adapter against

@@ -417,6 +417,41 @@ Result<QueryResultView> BoxIndex::query_points_device_resident(
   return out;
 }
 
+Result<QueryResultView> BoxIndex::query_boxes_device_resident(
+    Kokkos::View<const Box*, Kokkos::DefaultExecutionSpace::memory_space> boxes) const {
+  const std::size_t n = boxes.extent(0);
+  QueryResultView empty_result;
+  empty_result.offsets =
+      Kokkos::View<std::size_t*, DeviceMemorySpace>("fuse::search::box_offsets_empty", n + 1);
+  empty_result.indices =
+      Kokkos::View<std::size_t*, DeviceMemorySpace>("fuse::search::box_indices_empty", 0);
+  if (empty() || n == 0) return empty_result;
+
+  Kokkos::View<decltype(ArborX::intersects(ArborBox{}))*, DeviceMemorySpace> preds(
+      Kokkos::view_alloc(Kokkos::WithoutInitializing, "fuse::search::box_preds_device_resident"),
+      n);
+  Kokkos::parallel_for(
+      "fuse::search::build_box_preds_device_resident",
+      Kokkos::RangePolicy<DeviceExecutionSpace>(0, static_cast<std::int64_t>(n)),
+      KOKKOS_LAMBDA(std::int64_t i) { preds(i) = ArborX::intersects(to_arbor(boxes(i))); });
+
+  QueryResultView out;
+  out.indices =
+      Kokkos::View<std::size_t*, DeviceMemorySpace>("fuse::search::box_indices_device_resident", 0);
+  Kokkos::View<int*, DeviceMemorySpace> offsets("fuse::search::box_offsets_device_resident", 0);
+  impl_->device_tree.query(impl_->device_space, preds, ExtractIndex{}, out.indices, offsets);
+  Kokkos::View<std::size_t*, DeviceMemorySpace> offsets_sz(
+      Kokkos::view_alloc(Kokkos::WithoutInitializing, "fuse::search::box_offsets_sz"),
+      offsets.extent(0));
+  Kokkos::parallel_for(
+      "fuse::search::widen_box_offsets",
+      Kokkos::RangePolicy<DeviceExecutionSpace>(0, static_cast<std::int64_t>(offsets.extent(0))),
+      KOKKOS_LAMBDA(std::int64_t i) { offsets_sz(i) = static_cast<std::size_t>(offsets(i)); });
+  out.offsets = offsets_sz;
+  sort_segments_on_device<DeviceExecutionSpace>(out.indices, offsets, n);
+  return out;
+}
+
 Result<QueryResult> BoxIndex::query_nearest(const std::vector<Point>& points, int k) const {
   const Result<void> k_ok = check_k(k);
   if (!k_ok.ok()) return k_ok.error();
