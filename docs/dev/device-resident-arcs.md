@@ -147,36 +147,41 @@ MOAB-backed meshes stay host-resident; their weights are built on the host and m
   Tests: `MlsWeightsDevice.DeviceMatchesHostStructureAndValuesWithinTolerance` (1e-12 relative,
   identical CSR structure), `MlsRefusalsDevice.AllCoincidentNeighboursIsRankDeficientUnderDeviceToo`,
   and a `backend.mls_weights.device` ctest twin.
-- **Supermesh.** `build_supermesh_weights` (`src/backend/supermesh.cpp`) no longer takes an
-  O(target-simplex x source-simplex) broad phase on either execution space when the pair is 2D or
-  3D. Device dispatches to `fuse::device::candidate_pairs`
-  (`include/fuse/backend/supermesh_candidates_device.hpp`, itself still an O(n_t x n_s) box test,
-  parallelised rather than spatially indexed). Host dispatches to
-  `host_indexed_candidate_pairs` (same file), which builds a `fuse::search::BoxIndex` (ArborX BVH)
-  over the source simplices' boxes and queries it once with the target simplices' boxes
-  (`BoxIndex::query_boxes`, `include/fuse/search/box_index.hpp`) -- an O(n_s log n_s + n_t log n_s +
-  hits) broad phase instead of the nested loop, unlocking a 3D order-of-accuracy study that was
-  previously hours of clip calls
+- **Supermesh.** `build_supermesh_weights` (`src/backend/supermesh.cpp`) computes every 2D and 3D
+  pair with one pipeline, `indexed_pair_sums`, instantiated on `Kokkos::HostSpace` for Host and on
+  the default execution space's memory space for Device, so both execution spaces run the same
+  code. A `fuse::search::BoxIndex` (ArborX BVH) is built over the source simplices' boxes and
+  queried with the target simplices' boxes (`BoxIndex::query_boxes` on Host,
+  `query_boxes_device_resident` on Device; each target's candidates ascending). The clip runs one
+  Kokkos thread per candidate pair (`fuse::device::clip_measures`,
+  `include/fuse/backend/supermesh_clip.hpp`). The per-(target cell, source cell) sums are formed by
+  `fuse::device::pair_sums` (`include/fuse/backend/supermesh_pair_sums.hpp`): one thread per target
+  cell merges the sorted candidate runs of its simplices and adds each source cell's measures in the
+  order of the sequential loop (target simplices in order, each run in slot order), so the sums are
+  bitwise those of a `std::map` accumulation without a sort or an atomic. Target cells are processed
+  in batches of whole cells (2^22 simplices by default, `FUSE_SUPERMESH_BATCH_SIMPLICES` overrides),
+  which bounds the candidate CSR in memory; a row never spans two batches, so the batch size does
+  not change a bit (`Supermesh.TargetBatchSizeLeavesTheWeightsBitwiseUnchanged`). Only the summed
+  rows return to the host, where the weights are normalised and audited as before.
+  `FUSE_SUPERMESH_HOST_BRUTE_FORCE` forces the O(n_t x n_s) nested loop with `std::map`
+  accumulation on Host, kept as the reference the pipeline must reproduce bit for bit
+  (`Supermesh.HostIndexedCandidatesMatchBruteForceIn2DAnd3D`,
+  `Supermesh.UnstructuredGenusOneIndexedMatchesBruteForceBitwise`,
+  `SupermeshPairSumsHost/Device.MatchesTheSequentialMapBitwise`). 1D stays on the nested loop on both
+  execution spaces: the index's box test has no analogue of the 1D path's caller-chosen single-axis
+  test, so using it there would filter on the wrong axis whenever that axis is not axis 0
+  (`SupermeshDevice.OneDimensionalStaysOnHostBroadPhaseUnderDeviceToo`). The index made a 3D
+  order-of-accuracy study affordable
   (`Supermesh.ThreeDimensionalObservedOrderOnANonMatchingPairIsAtLeastOne`,
-  test/backend/supermesh_test.cpp). `FUSE_SUPERMESH_HOST_BRUTE_FORCE` forces the old nested loop on
-  Host, kept as the reference a spatial index must reproduce exactly
-  (`Supermesh.HostIndexedCandidatesMatchBruteForceIn2DAnd3D`). 1D stays on the brute force
-  unconditionally on both execution spaces: neither `candidate_pairs`' nor `BoxIndex::query_boxes`'
-  box test has an analogue of the 1D path's caller-chosen single-axis test, so using either there
-  would silently filter on the wrong axis whenever that axis is not axis 0. For dim >= 2 every
-  broad phase applies the IDENTICAL per-axis box test the nested loop does, so the candidate set
-  and the accumulation order into the triplet map match exactly regardless of which one ran
-  (`SupermeshDevice.ThreeDimensionalDeviceClipMatchesHostBitwise`,
-  `SupermeshDevice.OneDimensionalStaysOnHostBroadPhaseUnderDeviceToo`,
-  `Supermesh.HostIndexedCandidatesMatchBruteForceIn2DAnd3D`).
+  test/backend/supermesh_test.cpp).
   **The clip is one implementation for both execution spaces** (GitHub issue #15):
   `fuse::supermesh_clip::pair_measure` (`include/fuse/backend/supermesh_clip.hpp`), a FUSE-owned
   port of the r3d/r2d routines the builder needs (`r3d_orient`, `r3d_init_tet`, `r3d_clip`,
   `r3d_reduce`, `r2d_init_poly`, `r2d_clip`, `r2d_reduce`, polynomial order 0; Powell & Abel 2015),
-  annotated `KOKKOS_INLINE_FUNCTION`. The host path's `intersect()` calls it per pair, and Device mode
-  runs it in `fuse::device::clip_measures`; r3d itself is no longer a build dependency (its notice
+  annotated `KOKKOS_INLINE_FUNCTION`. Both execution spaces run it in `fuse::device::clip_measures`
+  (the nested reference loop calls it through `intersect()`); r3d itself is no longer a build dependency (its notice
   stays in THIRD-PARTY-NOTICES.md). With one function, the same candidate set and the same summation
-  order on every broad phase, the weights are bitwise equal on Host and Device under
+  order on both execution spaces, the weights are bitwise equal on Host and Device under
   `FUSE_FP_REPRODUCIBLE` (`-ffp-contract=off`, and `--fmad=false` for `supermesh.cpp` under nvcc,
   `src/CMakeLists.txt`); `SupermeshDevice.ThreeDimensionalDeviceClipMatchesHostBitwise` and
   `SupermeshDevice.TwoDimensionalDeviceClipMatchesHostBitwise` assert exact equality of every triplet
@@ -360,8 +365,8 @@ they have not been re-measured with the device-direct Transport path.
 
 ## Open items
 
-- The 1D supermesh case stays on the host brute-force loop in every execution space: the device
-  box test has no `axis1d` parameter (see the Supermesh item above).
+- The 1D supermesh case stays on the host nested loop in every execution space: the index's box
+  test has no `axis1d` analogue (see the Supermesh item above).
 - `MeshView::measure()` has no device-callable form: the distributed nodal remap's H^T input gather
   runs on the host regardless of `Space`.
 - `DistVector`, the accelerators (Aitken, IQN-ILS, IQN-IMVJ) and the Newton solves are host-only:

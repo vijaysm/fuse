@@ -1598,10 +1598,10 @@ if(FUSE_ENABLE_MPI)
   fuse_add_mpi_test(parallel arithmetic_field_mpi LIBS fuse::runtime fuse::backend MPI::MPI_CXX RANKS 2 3 DEVICE_TWIN)
 endif()
 fuse_add_gtest(backend supermesh THROWS)
-# Device-resident arcs: build_supermesh_weights' broad phase dispatches to
-# fuse::device::candidate_pairs, and (GitHub issue #15) the clip itself to
-# fuse::device::clip_measures, for dim >= 2 when FUSE_EXECUTION_SPACE=device
-# (read via fuse::search::resolve_execution_space()).
+# Device-resident arcs: build_supermesh_weights runs its indexed pipeline
+# (BoxIndex query, fuse::device::clip_measures, fuse::device::pair_sums) on
+# the device for dim >= 2 when FUSE_EXECUTION_SPACE=device (read via
+# fuse::search::resolve_execution_space()).
 # The SupermeshDevice.* rows (supermesh_test.cpp) set/restore the variable
 # themselves, so this twin additionally re-exercises every PRE-EXISTING row
 # in the file under the device interpreter.
@@ -1624,6 +1624,10 @@ target_include_directories(fuse_backend_supermesh_test PRIVATE ${CMAKE_SOURCE_DI
 # Device-resident arcs: the candidate-pair broad phase
 # (supermesh_candidates_device.hpp) checked directly on Host and Device spaces.
 fuse_add_gtest(backend supermesh_candidates_device)
+# The supermesh's per-(target cell, source cell) summation
+# (supermesh_pair_sums.hpp) against the sequential std::map loop, bitwise, on
+# Host and Device spaces.
+fuse_add_gtest(backend supermesh_pair_sums)
 # The supermesh clip (supermesh_clip.hpp, the FUSE-owned r3d/r2d port the host
 # path and the device kernel share; GitHub issue #15) checked directly on Host
 # and Device spaces against closed-form references.

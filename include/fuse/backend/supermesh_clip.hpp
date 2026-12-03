@@ -45,6 +45,7 @@
 /// returns 0.
 
 #include <cstddef>
+#include <cstdint>
 
 #include <Kokkos_Core.hpp>
 
@@ -479,35 +480,49 @@ KOKKOS_INLINE_FUNCTION double pair_measure(const double t_in[4][3], const double
 
 namespace fuse::device {
 
-/// Runs `pair_measure` over every candidate pair named by a
-/// `fuse::device::candidate_pairs` CSR (`supermesh_candidates_device.hpp`),
-/// one Kokkos thread per target simplex, writing each pair's measure at the
-/// SAME CSR slot its source index occupies -- so the caller's existing
-/// accumulation loop (iterate `offsets`/`src_index` in order) needs only to
-/// read `measures(slot)` instead of calling `pair_measure` itself.
-template <class Space>
+/// Runs `pair_measure` over every candidate pair of a CSR (`offsets`, size
+/// n_t + 1, into `src_index`), one Kokkos thread per PAIR rather than per
+/// target simplex, so a target with many candidates does not hold up its
+/// warp. Each pair's measure lands at the CSR slot its source index
+/// occupies; every slot is computed by the same `pair_measure` call on the
+/// same inputs whatever the thread layout, so the measures are bitwise those
+/// of a sequential loop over the CSR. `OffsetView` and `IndexView` are any
+/// rank-1 integer views in `Space` (the supermesh passes the `std::size_t`
+/// CSR `fuse::search::BoxIndex` returns).
+template <class Space, class OffsetView, class IndexView>
 [[nodiscard]] Kokkos::View<double*, Space> clip_measures(
     const Kokkos::View<double* [4][3], Space>& t_verts,
-    const Kokkos::View<double* [4][3], Space>& s_verts,
-    const Kokkos::View<int*, Space>& offsets, const Kokkos::View<int*, Space>& src_index, int dim) {
+    const Kokkos::View<double* [4][3], Space>& s_verts, const OffsetView& offsets,
+    const IndexView& src_index, int dim) {
   using ExecSpace = typename Space::execution_space;
-  const int nt = static_cast<int>(t_verts.extent(0));
+  using Policy = Kokkos::RangePolicy<ExecSpace, Kokkos::IndexType<std::int64_t>>;
+  const auto nt = static_cast<std::int64_t>(t_verts.extent(0));
+  const auto np = static_cast<std::int64_t>(src_index.extent(0));
   Kokkos::View<double*, Space> measures(
       Kokkos::view_alloc("fuse::device::supermesh_clip_measures", Kokkos::WithoutInitializing),
       src_index.extent(0));
+  Kokkos::View<int*, Space> pair_target(
+      Kokkos::view_alloc("fuse::device::supermesh_pair_target", Kokkos::WithoutInitializing),
+      src_index.extent(0));
   Kokkos::parallel_for(
-      "fuse::device::supermesh_clip", Kokkos::RangePolicy<ExecSpace>(0, nt),
-      KOKKOS_LAMBDA(const int t) {
-        double tv[4][3];
-        for (int v = 0; v < 4; ++v)
-          for (int k = 0; k < 3; ++k) tv[v][k] = t_verts(t, v, k);
-        for (int slot = offsets(t); slot < offsets(t + 1); ++slot) {
-          const int s = src_index(slot);
-          double sv[4][3];
-          for (int v = 0; v < 4; ++v)
-            for (int k = 0; k < 3; ++k) sv[v][k] = s_verts(s, v, k);
-          measures(slot) = fuse::supermesh_clip::pair_measure(tv, sv, dim);
+      "fuse::device::supermesh_pair_target", Policy(0, nt), KOKKOS_LAMBDA(const std::int64_t t) {
+        for (auto slot = offsets(t); slot < offsets(t + 1); ++slot) {
+          pair_target(slot) = static_cast<int>(t);
         }
+      });
+  Kokkos::parallel_for(
+      "fuse::device::supermesh_clip", Policy(0, np), KOKKOS_LAMBDA(const std::int64_t slot) {
+        const int t = pair_target(slot);
+        const auto s = src_index(slot);
+        double tv[4][3];
+        double sv[4][3];
+        for (int v = 0; v < 4; ++v) {
+          for (int k = 0; k < 3; ++k) {
+            tv[v][k] = t_verts(t, v, k);
+            sv[v][k] = s_verts(s, v, k);
+          }
+        }
+        measures(slot) = fuse::supermesh_clip::pair_measure(tv, sv, dim);
       });
   return measures;
 }

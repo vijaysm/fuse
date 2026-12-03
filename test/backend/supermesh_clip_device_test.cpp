@@ -30,8 +30,7 @@ constexpr bool kHasDeviceBackend =
 
 /// Flat 12-double layout (4 vertices x 3 coordinates): a rank-1 Kokkos::View
 /// has the SAME default layout on every execution space, unlike a rank >= 2
-/// view (supermesh.cpp's own `device_candidate_pairs` comment documents that
-/// pitfall) -- so no `create_mirror_view` dance is needed just to move one
+/// view (whose layout differs between host and device mirrors) -- so no `create_mirror_view` dance is needed just to move one
 /// pair's vertices to a device buffer for this test.
 template <class Space>
 double device_pair_measure(const double t[4][3], const double s[4][3], int dim) {

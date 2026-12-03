@@ -692,7 +692,7 @@ TEST(Supermesh, ObservedOrderOnANonMatchingPairIsAtLeastOne) {
   //
   // ONE DIMENSION HERE: the 1D candidate search stays a brute-force box test
   // unconditionally (axis1d has no indexed analogue -- see
-  // host_indexed_candidate_pairs's own comment, supermesh.cpp), so a 1D
+  // indexed_pair_sums's own comment, supermesh.cpp), so a 1D
   // study is cheap regardless. The 3D kernel is additionally pinned against
   // the closed-form tensor product above, which is a stronger statement
   // about the geometry than a convergence slope is. The separate 3D
@@ -797,8 +797,8 @@ TEST(Supermesh, HostIndexedCandidatesMatchBruteForceIn2DAnd3D) {
   // reference must produce bitwise identical weights: both apply the same
   // per-axis box test, visit candidates for a given target simplex in the
   // same ascending source-index order, and visit target simplices in the
-  // same order, so the accumulation into `acc` happens in the same order
-  // either way (host_indexed_candidate_pairs's own comment, supermesh.cpp).
+  // same order, so every (target, source) sum adds its measures in the same
+  // order either way (indexed_pair_sums's own comment, supermesh.cpp).
   //
   // 2D: a coprime planar triangulation pair, no shared interior lines.
   {
@@ -861,7 +861,7 @@ TEST(Supermesh, HostIndexedCandidatesMatchBruteForceIn2DAnd3D) {
 TEST(Supermesh, ThreeDimensionalObservedOrderOnANonMatchingPairIsAtLeastOne) {
   // 3D analogue of ObservedOrderOnANonMatchingPairIsAtLeastOne (above), now
   // affordable because the host broad phase for dim >= 2 is a spatial index
-  // (host_indexed_candidate_pairs, supermesh.cpp) instead of the O(n_t *
+  // (indexed_pair_sums, supermesh.cpp) instead of the O(n_t *
   // n_s) nested loop: the finest pair here (12x12x12 -> 20x20x20, 10368 and
   // 48000 simplices) would be roughly half a billion candidate box tests
   // under the old all-pairs search.
@@ -1603,9 +1603,9 @@ TEST(RemapPartial, SourceWiderThanTargetTruncatesWhenConservationIsNotAsked) {
 }
 
 // ===========================================================================
-// Device-resident arcs: the broad
-// phase (fuse::device::candidate_pairs) under Device, standing in front of
-// the UNCHANGED host clip. Host mode (no guard below) is
+// Device-resident arcs: the indexed supermesh (BoxIndex query, clip and
+// per-row sums; indexed_pair_sums, supermesh.cpp) on the device, which must
+// give the host's bits. Host mode (no guard below) is
 // covered by every test above; these rows set
 // FUSE_EXECUTION_SPACE directly (build_supermesh_weights's own
 // fuse::search::resolve_execution_space() reads it, mirroring
@@ -1692,9 +1692,9 @@ void report_device_difference(const fuse::RemapWeights& host_w, const fuse::Rema
 TEST(SupermeshDevice, ThreeDimensionalDeviceClipMatchesHostBitwise) {
   // Same 3x3x3 -> 4x4x4 pair as ThreeDimensionalNonMatchingIsExactlyConservative
   // (above): no interior face plane shared, every weight from a genuine
-  // clip. dim == 3 is exactly device_candidate_pairs's own box test, so the
-  // candidate set and the accumulation order are the host's, and the clip is
-  // the same function (expect_device_matches_host above).
+  // clip. The device runs the host's index query, clip and per-row sums on
+  // its own memory space, so the candidate set, the clip and the summation
+  // order are the host's (expect_device_matches_host above).
   auto p = pair_of("generated:box:3x3x3", "generated:box:4x4x4");
   ASSERT_TRUE(p != nullptr);
 
@@ -1752,8 +1752,8 @@ TEST(SupermeshDevice, TwoDimensionalDeviceClipMatchesHostBitwise) {
 }
 
 TEST(SupermeshDevice, OneDimensionalStaysOnHostBroadPhaseUnderDeviceToo) {
-  // dim == 1 never takes the device broad phase (device_candidate_pairs's
-  // own comment: its box test has no axis1d parameter) -- this is the
+  // dim == 1 never takes the indexed path (indexed_pair_sums's own
+  // comment: the index has no analogue of axis1d) -- this is the
   // regression check that Device mode's result for a 1D pair is still
   // produced by the SAME brute-force loop Host mode uses, not a silently
   // wrong device-filtered one.
@@ -1920,6 +1920,87 @@ TEST(SupermeshDevice, UnstructuredGenusOneDeviceClipMatchesHostBitwise) {
 #if !FUSE_FP_REPRODUCIBLE
   GTEST_SKIP() << "FUSE_FP_REPRODUCIBLE=0: bitwise host/device equality is not promised";
 #endif
+}
+
+/// Sets or unsets one environment variable for a scope and restores it, as
+/// the guards above do for theirs.
+class ScopedEnv {
+ public:
+  ScopedEnv(const char* name, const char* value) : name_(name) {
+    const char* prev = std::getenv(name);
+    had_ = prev != nullptr;
+    if (had_) prev_ = prev;
+    if (value != nullptr) {
+      setenv(name, value, /*overwrite=*/1);
+    } else {
+      unsetenv(name);
+    }
+  }
+  ~ScopedEnv() {
+    if (had_) {
+      setenv(name_, prev_.c_str(), /*overwrite=*/1);
+    } else {
+      unsetenv(name_);
+    }
+  }
+  ScopedEnv(const ScopedEnv&) = delete;
+  ScopedEnv& operator=(const ScopedEnv&) = delete;
+
+ private:
+  const char* name_;
+  bool had_ = false;
+  std::string prev_;
+};
+
+void expect_bitwise_equal(const fuse::RemapWeights& a, const fuse::RemapWeights& b,
+                          const char* what) {
+  ASSERT_EQ(a.row.size(), b.row.size()) << what;
+  EXPECT_EQ(a.row, b.row) << what;
+  EXPECT_EQ(a.col, b.col) << what;
+  for (std::size_t k = 0; k < a.val.size(); ++k) {
+    EXPECT_EQ(a.val[k], b.val[k]) << what << " entry " << k;
+  }
+  EXPECT_EQ(a.max_row_defect, b.max_row_defect) << what;
+  EXPECT_EQ(a.max_col_defect, b.max_col_defect) << what;
+  EXPECT_EQ(a.min_src_coverage, b.min_src_coverage) << what;
+  EXPECT_EQ(a.min_tgt_coverage, b.min_tgt_coverage) << what;
+}
+
+TEST(Supermesh, TargetBatchSizeLeavesTheWeightsBitwiseUnchanged) {
+  // indexed_pair_sums (supermesh.cpp) clips the target cells in batches of
+  // whole cells; a row's sum never spans two batches, so the batch size must
+  // not move a bit. Hexahedral cells (several simplices each) and a batch of
+  // 7 simplices put most batch boundaries between cells of a split hex
+  // mesh. Runs on whichever execution space this ctest row selects.
+  auto p = pair_of("generated:box:3x3x3", "generated:box:4x4x4");
+  ASSERT_TRUE(p != nullptr);
+  fuse::RemapWeights whole;
+  {
+    ScopedEnv batch("FUSE_SUPERMESH_BATCH_SIMPLICES", nullptr);
+    const auto r = fuse::build_supermesh_weights(*p->src, *p->tgt, 3);
+    ASSERT_TRUE(r.ok()) << r.error().code << ": " << r.error().message;
+    whole = r.value();
+  }
+  for (const char* size : {"1", "7", "100"}) {
+    ScopedEnv batch("FUSE_SUPERMESH_BATCH_SIMPLICES", size);
+    const auto r = fuse::build_supermesh_weights(*p->src, *p->tgt, 3);
+    ASSERT_TRUE(r.ok()) << r.error().code << ": " << r.error().message;
+    expect_bitwise_equal(whole, r.value(), size);
+  }
+}
+
+TEST(Supermesh, UnstructuredGenusOneIndexedMatchesBruteForceBitwise) {
+  // The indexed pipeline against the nested-loop std::map reference on the
+  // unstructured genus-1 pair: same candidate set, same summation order.
+  const TetSoupView src(genus1_fixture("source"), 0.0, 0.0, 0.0);
+  const TetSoupView tgt(genus1_fixture("target"), 0.0, 0.0, 0.0);
+  SupermeshExecutionSpaceEnvGuard host("host");
+  const auto indexed = fuse::build_supermesh_weights(src, tgt, 3);
+  ASSERT_TRUE(indexed.ok()) << indexed.error().code << ": " << indexed.error().message;
+  SupermeshHostBruteForceEnvGuard guard;
+  const auto brute = fuse::build_supermesh_weights(src, tgt, 3);
+  ASSERT_TRUE(brute.ok()) << brute.error().code << ": " << brute.error().message;
+  expect_bitwise_equal(indexed.value(), brute.value(), "genus-1");
 }
 
 // ===========================================================================

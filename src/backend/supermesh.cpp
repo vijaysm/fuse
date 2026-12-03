@@ -7,12 +7,14 @@
 #include <cstdlib>
 #include <map>
 #include <string>
+#include <type_traits>
+#include <utility>
 #include <vector>
 
 #include <Kokkos_Core.hpp>
 
-#include "fuse/backend/supermesh_candidates_device.hpp"
 #include "fuse/backend/supermesh_clip.hpp"
+#include "fuse/backend/supermesh_pair_sums.hpp"
 #include "fuse/base/error.hpp"
 #include "fuse/search/box_index.hpp"
 #include "fuse/search/types.hpp"
@@ -125,86 +127,6 @@ struct Simplex {
   return supermesh_clip::pair_measure(tv, sv, dim);
 }
 
-/// The host-side CSR of a device-accelerated broad phase: for each target
-/// simplex `t` (by position in `ts`), every source simplex index `s` (by
-/// position in `ss`) whose box overlaps, found by
-/// `fuse::device::candidate_pairs` (supermesh_candidates_device.hpp) rather
-/// than this file's own nested `boxes_overlap` loop.
-///
-/// ONLY CALLED for `dim >= 2`: `fuse::device::boxes_overlap_on_space` tests
-/// axes `0 .. dim - 1` unconditionally, exactly `boxes_overlap`'s own
-/// `dim >= 2` branch above -- the SAME per-axis test, so the candidate set
-/// this returns is IDENTICAL to what the brute-force loop below would keep.
-/// `boxes_overlap`'s `dim == 1` branch tests a SINGLE CALLER-CHOSEN axis
-/// (`axis1d`, picked per pair of meshes further down in
-/// `build_supermesh_weights`, not always axis 0) -- a test the device
-/// kernel has no `axis1d` parameter for, so using it for `dim == 1` would
-/// silently filter on the wrong axis whenever `axis1d != 0`. The 1D case
-/// stays on the existing brute-force loop unconditionally, in every
-/// execution space, for exactly this reason.
-struct HostCandidateCsr {
-  std::vector<int> offsets;    ///< size ts.size() + 1
-  std::vector<int> src_index;  ///< size offsets.back(); CSR columns into `ss`
-};
-
-[[nodiscard]] HostCandidateCsr device_candidate_pairs(const std::vector<Simplex>& ts,
-                                                      const std::vector<Simplex>& ss, int dim) {
-  using Space = Kokkos::DefaultExecutionSpace::memory_space;
-  const std::size_t nt = ts.size();
-  const std::size_t ns = ss.size();
-
-  // A defect class to avoid here (see mls_weights.cpp's
-  // build_mls_weights_device, which has the identical hazard for the MLS
-  // builder and documents it in full):
-  // a `double* [3]` rank-2 view's PER-SPACE default layout differs between
-  // Host and Cuda, so a plain HostSpace mirror is layout-incompatible with
-  // a same-shape device view and `Kokkos::deep_copy` cannot bridge both a
-  // memory-space and a layout change at once. `Kokkos::create_mirror_view`
-  // derives the mirror's layout FROM the device view instead of assuming
-  // Host's own default, which is the fix.
-  Kokkos::View<double* [3], Space> t_lo_d(
-      Kokkos::view_alloc("fuse::supermesh_t_lo_d", Kokkos::WithoutInitializing), nt);
-  Kokkos::View<double* [3], Space> t_hi_d(
-      Kokkos::view_alloc("fuse::supermesh_t_hi_d", Kokkos::WithoutInitializing), nt);
-  Kokkos::View<double* [3], Space> s_lo_d(
-      Kokkos::view_alloc("fuse::supermesh_s_lo_d", Kokkos::WithoutInitializing), ns);
-  Kokkos::View<double* [3], Space> s_hi_d(
-      Kokkos::view_alloc("fuse::supermesh_s_hi_d", Kokkos::WithoutInitializing), ns);
-  auto t_lo_h = Kokkos::create_mirror_view(t_lo_d);
-  auto t_hi_h = Kokkos::create_mirror_view(t_hi_d);
-  auto s_lo_h = Kokkos::create_mirror_view(s_lo_d);
-  auto s_hi_h = Kokkos::create_mirror_view(s_hi_d);
-  for (std::size_t i = 0; i < nt; ++i) {
-    for (int k = 0; k < 3; ++k) {
-      t_lo_h(i, k) = ts[i].lo[k];
-      t_hi_h(i, k) = ts[i].hi[k];
-    }
-  }
-  for (std::size_t i = 0; i < ns; ++i) {
-    for (int k = 0; k < 3; ++k) {
-      s_lo_h(i, k) = ss[i].lo[k];
-      s_hi_h(i, k) = ss[i].hi[k];
-    }
-  }
-  Kokkos::deep_copy(t_lo_d, t_lo_h);
-  Kokkos::deep_copy(t_hi_d, t_hi_h);
-  Kokkos::deep_copy(s_lo_d, s_lo_h);
-  Kokkos::deep_copy(s_hi_d, s_hi_h);
-
-  const fuse::device::CandidatePairs<Space> pairs =
-      fuse::device::candidate_pairs<Space>(t_lo_d, t_hi_d, s_lo_d, s_hi_d, dim);
-
-  auto offsets_h = Kokkos::create_mirror_view(pairs.offsets);
-  Kokkos::deep_copy(offsets_h, pairs.offsets);
-  auto src_index_h = Kokkos::create_mirror_view(pairs.src_index);
-  Kokkos::deep_copy(src_index_h, pairs.src_index);
-
-  HostCandidateCsr out;
-  out.offsets.assign(offsets_h.data(), offsets_h.data() + offsets_h.extent(0));
-  out.src_index.assign(src_index_h.data(), src_index_h.data() + src_index_h.extent(0));
-  return out;
-}
-
 [[nodiscard]] search::Box to_search_box(const Simplex& s) {
   search::Box b;
   b.lo = search::Point{s.lo[0], s.lo[1], s.lo[2]};
@@ -224,107 +146,169 @@ struct HostCandidateCsr {
   return forced;
 }
 
-/// The host broad phase for `dim >= 2`: `search::BoxIndex` (ArborX BVH)
-/// built once over the SOURCE simplices' boxes, queried once with every
-/// TARGET simplex's box (`BoxIndex::query_boxes`, box_index.hpp) --
-/// replacing the O(n_t * n_s) nested loop below with an O(n_s log n_s +
-/// n_t log n_s + hits) tree build and batched query. `query_boxes` applies
-/// the SAME exact per-axis overlap test (`ArborX::intersects(Box)` against
-/// an unpadded tree) that `boxes_overlap`'s `dim >= 2` branch does -- no
-/// padding, no tolerance -- so the candidate set, and therefore the
-/// resulting weights, are identical to the nested loop's, not merely
-/// close (verified directly, not just inferred: see the test cited above).
-/// Excluded for `dim == 1` for the identical reason `device_candidate_pairs`
-/// is: the box test here has no analogue of the 1D path's caller-chosen
-/// single axis (`axis1d`), so it would silently filter on the wrong axis
-/// whenever that axis is not axis 0 -- the 1D case stays on the nested loop
-/// unconditionally, in every execution space and regardless of this flag.
-[[nodiscard]] Result<HostCandidateCsr> host_indexed_candidate_pairs(
-    const std::vector<Simplex>& ts, const std::vector<Simplex>& ss) {
-  std::vector<search::Box> s_boxes;
-  s_boxes.reserve(ss.size());
-  for (const Simplex& s : ss) s_boxes.push_back(to_search_box(s));
-  auto index = search::BoxIndex::build(std::move(s_boxes), search::ExecutionSpace::Host);
-  if (!index.ok()) return index.error();
+/// The supermesh's per-(target cell, source cell) measures, one row per
+/// target cell with its source cells ascending: the order `std::map` keyed
+/// on (target, source) iterates in.
+struct PairSumsHost {
+  std::vector<std::size_t> row_offsets;  ///< size n_rows + 1
+  std::vector<int> cols;
+  std::vector<double> sums;
+};
 
-  std::vector<search::Box> t_boxes;
-  t_boxes.reserve(ts.size());
-  for (const Simplex& t : ts) t_boxes.push_back(to_search_box(t));
-  const Result<search::QueryResult> queried = index.value().query_boxes(t_boxes);
-  if (!queried.ok()) return queried.error();
-
-  HostCandidateCsr out;
-  out.offsets.reserve(queried.value().offsets.size());
-  for (const std::size_t off : queried.value().offsets) {
-    out.offsets.push_back(static_cast<int>(off));
-  }
-  out.src_index.reserve(queried.value().indices.size());
-  for (const std::size_t idx : queried.value().indices) {
-    out.src_index.push_back(static_cast<int>(idx));
-  }
-  return out;
+/// Target simplices per batch of `indexed_pair_sums`, which bounds the
+/// candidate CSR and the measures it holds at once. Whole target cells go in
+/// a batch, so a row's sum never spans two batches and the result does not
+/// depend on this number; `FUSE_SUPERMESH_BATCH_SIMPLICES` overrides it so a
+/// test can prove that.
+[[nodiscard]] std::size_t batch_simplices() {
+  constexpr std::size_t kDefault = std::size_t{1} << 22;
+  const char* env = std::getenv("FUSE_SUPERMESH_BATCH_SIMPLICES");  // not cached, as above
+  if (env == nullptr) return kDefault;
+  char* end = nullptr;
+  const unsigned long long v = std::strtoull(env, &end, 10);
+  return (end != env && *end == '\0' && v > 0) ? static_cast<std::size_t>(v) : kDefault;
 }
 
-/// The clip itself (GitHub issue #15), run as a device kernel for every CSR
-/// pair `device_candidate_pairs` kept: `fuse::device::clip_measures`
-/// (supermesh_clip.hpp) runs the same `pair_measure` this file's
-/// `intersect()` calls, so the measure returned at CSR slot `idx` is the one
-/// `intersect(ts[t], ss[src_index[idx]], dim, axis1d)` computes on the host,
-/// bit for bit under FUSE_FP_REPRODUCIBLE, for every `dim >= 2` pair (the only case this is called
-/// for -- `axis1d` is a `dim == 1` concept and plays no role here).
-[[nodiscard]] std::vector<double> device_clip_measures(const std::vector<Simplex>& ts,
-                                                        const std::vector<Simplex>& ss,
-                                                        const HostCandidateCsr& csr, int dim) {
-  using Space = Kokkos::DefaultExecutionSpace::memory_space;
-  const std::size_t nt = ts.size();
+/// The indexed supermesh for `dim >= 2`, on the memory space `Space`
+/// (`Kokkos::HostSpace` for the host, the default execution space's memory
+/// space for the device): a `search::BoxIndex` (ArborX BVH) over the source
+/// simplices' boxes is queried with every target simplex's box, each
+/// candidate pair is clipped by `fuse::device::clip_measures`, and
+/// `fuse::device::pair_sums` adds the pairs' measures per (target cell,
+/// source cell). The index applies the same exact, unpadded per-axis overlap
+/// test as `boxes_overlap`'s `dim >= 2` branch and returns each target's
+/// candidates in ascending order on either space, and `pair_sums` adds them
+/// in the sequential loop's order, so the sums are bitwise those of the
+/// nested loop below (`FUSE_SUPERMESH_HOST_BRUTE_FORCE`) on either space
+/// (`HostIndexedCandidatesMatchBruteForceIn2DAnd3D`,
+/// `UnstructuredGenusOneDeviceClipMatchesHostBitwise`, supermesh_test.cpp).
+///
+/// Not used for `dim == 1`: the 1D box test filters on a single
+/// caller-chosen axis (`axis1d`), which the index has no analogue of, so the
+/// 1D case stays on the nested loop in every execution space.
+template <class Space>
+[[nodiscard]] Result<PairSumsHost> indexed_pair_sums(const std::vector<Simplex>& ts,
+                                                     const std::vector<Simplex>& ss,
+                                                     std::size_t n_rows, int dim) {
+  constexpr bool kOnHost = std::is_same_v<Space, Kokkos::HostSpace>;
+  using DeviceMem = Kokkos::DefaultExecutionSpace::memory_space;
+  using SizeView = Kokkos::View<std::size_t*, Space>;
+
+  // Source side, once: vertices, parent cells and the index.
   const std::size_t ns = ss.size();
-
-  // [4][3]: up to 4 vertices (a tetrahedron; only the first dim + 1 rows
-  // are meaningful for a 2D pair), 3 coordinates each. Same
-  // create_mirror_view discipline as device_candidate_pairs above and for
-  // the identical reason (per-space default layout for a rank >= 2 view).
-  Kokkos::View<double* [4][3], Space> t_verts_d(
-      Kokkos::view_alloc("fuse::supermesh_t_verts_d", Kokkos::WithoutInitializing), nt);
-  Kokkos::View<double* [4][3], Space> s_verts_d(
-      Kokkos::view_alloc("fuse::supermesh_s_verts_d", Kokkos::WithoutInitializing), ns);
-  auto t_verts_h = Kokkos::create_mirror_view(t_verts_d);
-  auto s_verts_h = Kokkos::create_mirror_view(s_verts_d);
-  for (std::size_t i = 0; i < nt; ++i) {
-    for (int v = 0; v < 4; ++v) {
-      t_verts_h(i, v, 0) = ts[i].p[v].x;
-      t_verts_h(i, v, 1) = ts[i].p[v].y;
-      t_verts_h(i, v, 2) = ts[i].p[v].z;
+  Kokkos::View<double* [4][3], Space> s_verts(
+      Kokkos::view_alloc("fuse::supermesh_s_verts", Kokkos::WithoutInitializing), ns);
+  Kokkos::View<int*, Space> s_parent(
+      Kokkos::view_alloc("fuse::supermesh_s_parent", Kokkos::WithoutInitializing), ns);
+  {
+    auto verts_h = Kokkos::create_mirror_view(s_verts);
+    auto parent_h = Kokkos::create_mirror_view(s_parent);
+    for (std::size_t i = 0; i < ns; ++i) {
+      for (int v = 0; v < 4; ++v) {
+        verts_h(i, v, 0) = ss[i].p[v].x;
+        verts_h(i, v, 1) = ss[i].p[v].y;
+        verts_h(i, v, 2) = ss[i].p[v].z;
+      }
+      parent_h(i) = static_cast<int>(ss[i].parent);
     }
+    Kokkos::deep_copy(s_verts, verts_h);
+    Kokkos::deep_copy(s_parent, parent_h);
   }
-  for (std::size_t i = 0; i < ns; ++i) {
-    for (int v = 0; v < 4; ++v) {
-      s_verts_h(i, v, 0) = ss[i].p[v].x;
-      s_verts_h(i, v, 1) = ss[i].p[v].y;
-      s_verts_h(i, v, 2) = ss[i].p[v].z;
+  std::vector<search::Box> s_boxes;
+  s_boxes.reserve(ns);
+  for (const Simplex& s : ss) s_boxes.push_back(to_search_box(s));
+  Result<search::BoxIndex> index = [&]() -> Result<search::BoxIndex> {
+    if constexpr (kOnHost) {
+      return search::BoxIndex::build(std::move(s_boxes), search::ExecutionSpace::Host);
+    } else {
+      Kokkos::View<search::Box*, DeviceMem> boxes_d(
+          Kokkos::view_alloc("fuse::supermesh_s_boxes", Kokkos::WithoutInitializing), ns);
+      auto boxes_h = Kokkos::create_mirror_view(boxes_d);
+      for (std::size_t i = 0; i < ns; ++i) boxes_h(i) = s_boxes[i];
+      Kokkos::deep_copy(boxes_d, boxes_h);
+      return search::BoxIndex::build_device_resident(Kokkos::View<const search::Box*, DeviceMem>(boxes_d));
     }
+  }();
+  if (!index.ok()) return index.error();
+
+  // Target cells own contiguous simplex ranges (`lift` emits a cell's
+  // simplices together, cells in order).
+  std::vector<std::size_t> cell_first(n_rows + 1, 0);
+  for (const Simplex& t : ts) ++cell_first[t.parent + 1];
+  for (std::size_t r = 0; r < n_rows; ++r) cell_first[r + 1] += cell_first[r];
+
+  PairSumsHost out;
+  out.row_offsets.assign(1, 0);
+  out.row_offsets.reserve(n_rows + 1);
+  const std::size_t budget = batch_simplices();
+  std::size_t r0 = 0;
+  while (r0 < n_rows) {
+    std::size_t r1 = r0 + 1;
+    while (r1 < n_rows && cell_first[r1 + 1] - cell_first[r0] <= budget) ++r1;
+    const std::size_t t0 = cell_first[r0];
+    const std::size_t nb = cell_first[r1] - t0;
+
+    Kokkos::View<double* [4][3], Space> t_verts(
+        Kokkos::view_alloc("fuse::supermesh_t_verts", Kokkos::WithoutInitializing), nb);
+    Kokkos::View<std::size_t*, Space> row_simplices(
+        Kokkos::view_alloc("fuse::supermesh_row_simplices", Kokkos::WithoutInitializing),
+        r1 - r0 + 1);
+    {
+      auto verts_h = Kokkos::create_mirror_view(t_verts);
+      for (std::size_t i = 0; i < nb; ++i) {
+        for (int v = 0; v < 4; ++v) {
+          verts_h(i, v, 0) = ts[t0 + i].p[v].x;
+          verts_h(i, v, 1) = ts[t0 + i].p[v].y;
+          verts_h(i, v, 2) = ts[t0 + i].p[v].z;
+        }
+      }
+      Kokkos::deep_copy(t_verts, verts_h);
+      auto rows_h = Kokkos::create_mirror_view(row_simplices);
+      for (std::size_t r = r0; r <= r1; ++r) rows_h(r - r0) = cell_first[r] - t0;
+      Kokkos::deep_copy(row_simplices, rows_h);
+    }
+    std::vector<search::Box> t_boxes;
+    t_boxes.reserve(nb);
+    for (std::size_t i = 0; i < nb; ++i) t_boxes.push_back(to_search_box(ts[t0 + i]));
+
+    SizeView offsets;
+    SizeView indices;
+    if constexpr (kOnHost) {
+      const Result<search::QueryResult> q = index.value().query_boxes(t_boxes);
+      if (!q.ok()) return q.error();
+      offsets = SizeView(Kokkos::view_alloc("fuse::supermesh_offsets", Kokkos::WithoutInitializing),
+                         q.value().offsets.size());
+      indices = SizeView(Kokkos::view_alloc("fuse::supermesh_indices", Kokkos::WithoutInitializing),
+                         q.value().indices.size());
+      std::copy(q.value().offsets.begin(), q.value().offsets.end(), offsets.data());
+      std::copy(q.value().indices.begin(), q.value().indices.end(), indices.data());
+    } else {
+      Kokkos::View<search::Box*, DeviceMem> boxes_d(
+          Kokkos::view_alloc("fuse::supermesh_t_boxes", Kokkos::WithoutInitializing), nb);
+      auto boxes_h = Kokkos::create_mirror_view(boxes_d);
+      for (std::size_t i = 0; i < nb; ++i) boxes_h(i) = t_boxes[i];
+      Kokkos::deep_copy(boxes_d, boxes_h);
+      const Result<search::QueryResultView> q = index.value().query_boxes_device_resident(
+          Kokkos::View<const search::Box*, DeviceMem>(boxes_d));
+      if (!q.ok()) return q.error();
+      offsets = q.value().offsets;
+      indices = q.value().indices;
+    }
+
+    const Kokkos::View<double*, Space> measures =
+        fuse::device::clip_measures<Space>(t_verts, s_verts, offsets, indices, dim);
+    const fuse::device::PairSums<Space> sums = fuse::device::pair_sums<Space>(
+        row_simplices, offsets, indices, s_parent, measures);
+
+    auto row_h = Kokkos::create_mirror_view_and_copy(Kokkos::HostSpace{}, sums.row_offsets);
+    auto cols_h = Kokkos::create_mirror_view_and_copy(Kokkos::HostSpace{}, sums.cols);
+    auto sums_h = Kokkos::create_mirror_view_and_copy(Kokkos::HostSpace{}, sums.sums);
+    const std::size_t base = out.cols.size();
+    for (std::size_t r = 1; r < row_h.extent(0); ++r) out.row_offsets.push_back(base + row_h(r));
+    out.cols.insert(out.cols.end(), cols_h.data(), cols_h.data() + cols_h.extent(0));
+    out.sums.insert(out.sums.end(), sums_h.data(), sums_h.data() + sums_h.extent(0));
+    r0 = r1;
   }
-  Kokkos::deep_copy(t_verts_d, t_verts_h);
-  Kokkos::deep_copy(s_verts_d, s_verts_h);
-
-  Kokkos::View<int*, Space> offsets_d(
-      Kokkos::view_alloc("fuse::supermesh_clip_offsets_d", Kokkos::WithoutInitializing),
-      csr.offsets.size());
-  Kokkos::View<int*, Space> src_index_d(
-      Kokkos::view_alloc("fuse::supermesh_clip_src_index_d", Kokkos::WithoutInitializing),
-      csr.src_index.size());
-  auto offsets_h = Kokkos::create_mirror_view(offsets_d);
-  auto src_index_h = Kokkos::create_mirror_view(src_index_d);
-  for (std::size_t i = 0; i < csr.offsets.size(); ++i) offsets_h(i) = csr.offsets[i];
-  for (std::size_t i = 0; i < csr.src_index.size(); ++i) src_index_h(i) = csr.src_index[i];
-  Kokkos::deep_copy(offsets_d, offsets_h);
-  Kokkos::deep_copy(src_index_d, src_index_h);
-
-  const Kokkos::View<double*, Space> measures_d =
-      fuse::device::clip_measures<Space>(t_verts_d, s_verts_d, offsets_d, src_index_d, dim);
-  auto measures_h = Kokkos::create_mirror_view(measures_d);
-  Kokkos::deep_copy(measures_h, measures_d);
-
-  std::vector<double> out(measures_h.data(), measures_h.data() + measures_h.extent(0));
   return out;
 }
 
@@ -455,14 +439,6 @@ Result<RemapWeights> build_supermesh_weights(const MeshView& src,
   w.n_cols = src.entity_count(dim);
   w.order = 1;
 
-  // Accumulated supermesh measure per (target cell, source cell). A map keyed
-  // on the pair, not a dense matrix: the supermesh of two resolved meshes is
-  // extremely sparse, and a dense n_rows x n_cols would be the dominant cost
-  // and the dominant memory at any realistic size.
-  std::map<std::pair<std::size_t, std::size_t>, double> acc;
-  std::vector<double> src_covered(w.n_cols, 0.0);
-  std::vector<double> tgt_covered(w.n_rows, 0.0);
-
   // --- the negligible-overlap floor ----------------------------------------
   //
   // Two simplices that merely SHARE A FACE have an intersection of measure
@@ -490,111 +466,103 @@ Result<RemapWeights> build_supermesh_weights(const MeshView& src,
   // audit (`kCoverageTol` there), so the two paths reject on the same
   // threshold, and unit-testable directly (test/backend/supermesh_test.cpp).
 
-  // The broad phase leaves the nested O(n_t * n_s) box-test loop for every
-  // `dim >= 2` pair. Device: `fuse::device::candidate_pairs`, and the clip
-  // itself runs as `fuse::device::clip_measures` (supermesh_clip.hpp,
-  // GitHub issue #15), the same `pair_measure` `intersect()` calls. Host:
-  // `search::BoxIndex` (host_indexed_candidate_pairs, above) with the host
-  // `intersect()`, unless `FUSE_SUPERMESH_HOST_BRUTE_FORCE` asks for the
-  // nested loop (host_brute_force_forced, above), kept as the reference a
-  // spatial index must reproduce (`HostIndexedCandidatesMatchBruteForceIn2DAnd3D`,
-  // supermesh_test.cpp). `dim == 1` always takes the nested loop
-  // (device_candidate_pairs's own comment states why). Every broad phase
-  // applies the same per-axis box test as `boxes_overlap`'s `dim >= 2`
-  // branch and lists each target's candidates in ascending source order, so
-  // the candidate set and the summation order into `acc` do not depend on
-  // which one ran; with one clip function, neither do the weights' bits.
+  // Accumulated supermesh measure per (target cell, source cell), held as
+  // one sparse row per target cell (`PairSumsHost`), never as a dense
+  // n_rows x n_cols matrix: the supermesh of two resolved meshes is extremely
+  // sparse. Every `dim >= 2` pair takes the indexed pipeline
+  // (`indexed_pair_sums`, above) on the host or, under
+  // `FUSE_EXECUTION_SPACE=device`, on the device: the same index query, clip
+  // and per-row summation code, so the two give the same bits. The nested
+  // O(n_t * n_s) loop below stays as the reference the index must reproduce
+  // (`FUSE_SUPERMESH_HOST_BRUTE_FORCE`, host_brute_force_forced, above) and
+  // for `dim == 1` (`indexed_pair_sums`'s own comment states why). Each path
+  // adds a pair's measures in the same order -- target simplices in order,
+  // each target's candidates in ascending source order -- so which one ran
+  // does not change a bit of the weights.
   const auto space_r = search::resolve_execution_space();
   if (!space_r.ok()) return space_r.error();
-  const bool device_broad_phase = space_r.value() == search::ExecutionSpace::Device && dim >= 2;
-  const bool host_indexed_broad_phase =
-      !device_broad_phase && dim >= 2 && !host_brute_force_forced();
+  const bool on_device = space_r.value() == search::ExecutionSpace::Device;
+  const bool indexed = dim >= 2 && (on_device || !host_brute_force_forced());
 
-  if (device_broad_phase) {
-    const HostCandidateCsr csr = device_candidate_pairs(ts, ss, dim);
-    const std::vector<double> measures = device_clip_measures(ts, ss, csr, dim);
-    for (std::size_t t = 0; t < ts.size(); ++t) {
-      for (int idx = csr.offsets[t]; idx < csr.offsets[t + 1]; ++idx) {
-        const std::size_t s = static_cast<std::size_t>(csr.src_index[idx]);
-        const double m = measures[static_cast<std::size_t>(idx)];
-        if (m <= 0.0) continue;
-        acc[{ts[t].parent, ss[s].parent}] += m;
-        src_covered[ss[s].parent] += m;
-        tgt_covered[ts[t].parent] += m;
-      }
-    }
-  } else if (host_indexed_broad_phase) {
-    const Result<HostCandidateCsr> csr_r = host_indexed_candidate_pairs(ts, ss);
-    if (!csr_r.ok()) return csr_r.error();
-    const HostCandidateCsr& csr = csr_r.value();
-    for (std::size_t t = 0; t < ts.size(); ++t) {
-      for (int idx = csr.offsets[t]; idx < csr.offsets[t + 1]; ++idx) {
-        const std::size_t s = static_cast<std::size_t>(csr.src_index[idx]);
-        const double m = intersect(ts[t], ss[s], dim, axis1d);
-        if (m <= 0.0) continue;
-        acc[{ts[t].parent, ss[s].parent}] += m;
-        src_covered[ss[s].parent] += m;
-        tgt_covered[ts[t].parent] += m;
-      }
-    }
+  PairSumsHost pairs;
+  if (indexed) {
+    Result<PairSumsHost> r =
+        on_device ? indexed_pair_sums<Kokkos::DefaultExecutionSpace::memory_space>(ts, ss, w.n_rows, dim)
+                  : indexed_pair_sums<Kokkos::HostSpace>(ts, ss, w.n_rows, dim);
+    if (!r.ok()) return r.error();
+    pairs = std::move(r).value();
   } else {
     // Brute force over bounding-box-compatible pairs: the 1D path always
     // (axis1d has no indexed analogue, see above), or any dimension when
     // `FUSE_SUPERMESH_HOST_BRUTE_FORCE` forces the reference. O(n_t * n_s)
     // box tests -- the honest reference: exact, no tuning parameter, and
     // the candidate set a spatial index must reproduce exactly.
+    std::map<std::pair<std::size_t, std::size_t>, double> acc;
     for (const Simplex& t : ts) {
       for (const Simplex& s : ss) {
         if (!boxes_overlap(t, s, dim, axis1d)) continue;
         const double m = intersect(t, s, dim, axis1d);
+        // A pair whose boxes overlap but whose cells only touch has m == 0;
+        // it is no overlap and must not become a matrix entry.
         if (m <= 0.0) continue;
         acc[{t.parent, s.parent}] += m;
-        src_covered[s.parent] += m;
-        tgt_covered[t.parent] += m;
       }
     }
+    pairs.row_offsets.assign(w.n_rows + 1, 0);
+    pairs.cols.reserve(acc.size());
+    pairs.sums.reserve(acc.size());
+    for (const auto& [key, measure] : acc) {
+      ++pairs.row_offsets[key.first + 1];
+      pairs.cols.push_back(static_cast<int>(key.second));
+      pairs.sums.push_back(measure);
+    }
+    for (std::size_t r = 0; r < w.n_rows; ++r) pairs.row_offsets[r + 1] += pairs.row_offsets[r];
   }
 
   // --- assemble, and audit while assembling --------------------------------
-  w.row.reserve(acc.size());
-  w.col.reserve(acc.size());
-  w.val.reserve(acc.size());
+
+  w.row.reserve(pairs.cols.size());
+  w.col.reserve(pairs.cols.size());
+  w.val.reserve(pairs.cols.size());
   double min_w = 1.0;
   std::vector<double> row_sum(w.n_rows, 0.0);
   std::vector<double> col_sum(w.n_cols, 0.0);  // Extensive's own "amount preserved" check
   std::size_t dropped = 0;
-  for (const auto& [key, measure] : acc) {
-    const auto [j, i] = key;
-    // Extensive divides by the SOURCE cell's own measure (so the column
-    // sums to 1, the amount fully redistributed); Intensive (and the
-    // unchanged default) divides by the TARGET cell's, as always.
-    const double divisor = extensive ? src.measure(dim, i) : tgt.measure(dim, j);
-    if (!(divisor > 0.0)) {
-      return Failure{"E-REMAP-MEASURE",
-                     std::string(extensive ? "source" : "target") + " entity " +
-                         std::to_string(extensive ? i : j) + " has measure " +
-                         std::to_string(divisor) +
-                         "; dividing by it would give an infinite weight"};
+  for (std::size_t j = 0; j < w.n_rows; ++j) {
+    for (std::size_t k = pairs.row_offsets[j]; k < pairs.row_offsets[j + 1]; ++k) {
+      const auto i = static_cast<std::size_t>(pairs.cols[k]);
+      const double measure = pairs.sums[k];
+      // Extensive divides by the SOURCE cell's own measure (so the column
+      // sums to 1, the amount fully redistributed); Intensive (and the
+      // unchanged default) divides by the TARGET cell's, as always.
+      const double divisor = extensive ? src.measure(dim, i) : tgt.measure(dim, j);
+      if (!(divisor > 0.0)) {
+        return Failure{"E-REMAP-MEASURE",
+                       std::string(extensive ? "source" : "target") + " entity " +
+                           std::to_string(extensive ? i : j) + " has measure " +
+                           std::to_string(divisor) +
+                           "; dividing by it would give an infinite weight"};
+      }
+      const double val = measure / divisor;
+      if (val < kNegligible) {
+        ++dropped;
+        continue;
+      }
+      w.row.push_back(static_cast<std::int32_t>(j));
+      w.col.push_back(static_cast<std::int32_t>(i));
+      w.val.push_back(val);
+      row_sum[j] += val;
+      col_sum[i] += val;
+      min_w = std::min(min_w, val);
     }
-    const double val = measure / divisor;
-    if (val < kNegligible) {
-      ++dropped;
-      continue;
-    }
-    w.row.push_back(static_cast<std::int32_t>(j));
-    w.col.push_back(static_cast<std::int32_t>(i));
-    w.val.push_back(val);
-    row_sum[j] += val;
-    col_sum[i] += val;
-    min_w = std::min(min_w, val);
   }
-  // `acc.empty()` (no candidate pair overlapped at all) is
+  // An empty `pairs` (no candidate pair overlapped at all) is
   // not the only way `w.val` ends up empty -- every accumulated entry
   // falling below `kNegligible` and being dropped does too, and the loop
-  // above only updates `min_w` for a KEPT entry, so an all-dropped `acc`
+  // above only updates `min_w` for a KEPT entry, so an all-dropped `pairs`
   // would otherwise leave `min_w` at its initial 1.0. `RemapWeights`
   // documents zero for an empty matrix (`min_weight`'s own contract); key
-  // on `w.val`, the matrix actually returned, not on `acc`, the
+  // on `w.val`, the matrix actually returned, not on `pairs`, the
   // pre-filter accumulator.
   w.min_weight = w.val.empty() ? 0.0 : min_w;
 
@@ -608,8 +576,8 @@ Result<RemapWeights> build_supermesh_weights(const MeshView& src,
   // Coverage in the SUPERMESH's own measure, so it is a pure geometric
   // fraction and inherits nothing from either mesh's measure convention.
   // Coverage from the KEPT entries, so it describes the matrix returned.
-  std::fill(src_covered.begin(), src_covered.end(), 0.0);
-  std::fill(tgt_covered.begin(), tgt_covered.end(), 0.0);
+  std::vector<double> src_covered(w.n_cols, 0.0);
+  std::vector<double> tgt_covered(w.n_rows, 0.0);
   for (std::size_t k = 0; k < w.val.size(); ++k) {
     const auto j = static_cast<std::size_t>(w.row[k]);
     const auto i = static_cast<std::size_t>(w.col[k]);
