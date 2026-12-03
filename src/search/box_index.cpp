@@ -98,10 +98,14 @@ QueryResult to_result(const Kokkos::View<std::size_t*, HostMemorySpace>& indices
   QueryResult r;
   r.offsets.assign(offsets.data(), offsets.data() + offsets.extent(0));
   r.indices.assign(indices.data(), indices.data() + indices.extent(0));
-  for (std::size_t q = 0; q + 1 < r.offsets.size(); ++q) {
-    std::sort(r.indices.begin() + static_cast<std::ptrdiff_t>(r.offsets[q]),
-              r.indices.begin() + static_cast<std::ptrdiff_t>(r.offsets[q + 1]));
-  }
+  // One query's hits per host thread: each segment's sorted order is unique,
+  // so the result does not depend on the thread count.
+  const std::size_t* off = r.offsets.data();
+  std::size_t* idx = r.indices.data();
+  const auto nq = static_cast<std::int64_t>(r.offsets.empty() ? 0 : r.offsets.size() - 1);
+  Kokkos::parallel_for(
+      "fuse::search::sort_host_segments", Kokkos::RangePolicy<HostExecutionSpace>(0, nq),
+      [=](std::int64_t q) { std::sort(idx + off[q], idx + off[q + 1]); });
   return r;
 }
 

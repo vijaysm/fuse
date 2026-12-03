@@ -148,7 +148,7 @@ tree of each kind; which one is live is `BoxIndex::device_`.
 **Inputs and outputs.** The pre-existing `std::vector<Box>`/`std::vector<Point>` overloads of
 `build`/`query_points`/`query_nearest` keep working unchanged, copying to the device internally
 when `Device` is resolved, and copying the result back to a `std::vector`-based `QueryResult`
-(sorted on the host, where `std::sort`'s O(k log k) applies). A device-resident caller that wants to
+(sorted on the host, one query per host thread, where `std::sort`'s O(k log k) applies). A device-resident caller that wants to
 skip that round trip calls `build_device_resident`/`query_points_device_resident`/
 `query_boxes_device_resident`/`query_nearest_device_resident` instead -- DISTINCT NAMES, not overloads of `build`/`query_points`/
 `query_nearest`: `BoxIndex::build({})` (an empty braced-init-list, no other argument to break the
