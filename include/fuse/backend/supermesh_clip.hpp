@@ -63,9 +63,16 @@ inline constexpr double kOneSixth = 0.166666666666666666666666666666666666666666
 /// the index of the k-th neighbour in the SAME buffer. `nbrs` always has
 /// three slots (the 3D shape); the 2D port below uses only the first two,
 /// matching r2d_vertex's own narrower pnbrs[2].
+///
+/// No default member initializers, like r3d's C structs: every field the clip
+/// reads is written first (init_tet/init_poly_2d, then each inserted vertex),
+/// and zero-filling all kClipMaxVerts vertices of every ClipPoly cost about 12%
+/// of a 3D pair_measure and 27% of a 2D one on the host (Apple M-series,
+/// clang 21: 134 -> 118 ns and 57 -> 42 ns per pair). Results are unchanged
+/// bit for bit, including under -ftrivial-auto-var-init=pattern.
 struct ClipVertex {
-  int nbrs[3] = {-1, -1, -1};
-  double pos[3] = {0.0, 0.0, 0.0};
+  int nbrs[3];
+  double pos[3];
 };
 
 /// Mirrors r3d_poly/r2d_poly: a fixed-size vertex buffer plus a live count.
