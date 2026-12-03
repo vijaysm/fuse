@@ -6,6 +6,7 @@
 
 #include "fuse/backend/moab_backend.hpp"
 #include "fuse/backend/cell_simplices.hpp"
+#include "fuse/backend/native_mesh.hpp"
 
 // ONE OF THE TWO TRANSLATION UNITS THAT MAY SEE MOAB (Global Constraints
 // dependency rule); the other is src/backend/intx_weights.cpp, which needs the
@@ -597,6 +598,123 @@ class MoabMeshView final : public MeshView {
       out.vertices.push_back(vidx);
     }
     return out;
+  }
+
+  // --- bulk export to native mesh arrays (moab_mesh_arrays) ---------------
+  //
+  // The whole dimension-`dim` mesh in one pass: every vertex's coordinates
+  // (one MOAB call), global id and ownership, and every cell's corners as a
+  // CSR of local vertex indices in MOAB's corner order, which is
+  // cell_simplices.hpp's. Refuses, as the per-cell queries do, a cell whose
+  // type has no native equivalent or that carries more nodes than corners (a
+  // higher-order element), and a vertex numbering `global_id` would refuse.
+  [[nodiscard]] Result<native::MeshArrays<Kokkos::HostSpace>> export_arrays(int dim) const {
+    if (dim < 1 || dim > 3) {
+      return Failure{"E-MESH-DIM", "moab_mesh_arrays: dimension " + std::to_string(dim) +
+                                       " is outside [1, 3]"};
+    }
+    const DimData& vd = dims_[0];
+    const DimData& cd = dims_[static_cast<std::size_t>(dim)];
+    if (!vd.gid_error.empty()) return Failure{"E-MESH-GID", "moab_mesh_arrays: " + vd.gid_error};
+    const std::size_t nv = vd.handles.size();
+    const std::size_t nc = cd.handles.size();
+    using Host = Kokkos::HostSpace;
+    native::MeshArrays<Host> a;
+    a.dim = dim;
+    a.vertex_coords = Kokkos::View<double* [3], Kokkos::LayoutRight, Host>(
+        Kokkos::view_alloc("moab_vertex_coords", Kokkos::WithoutInitializing), nv);
+    a.vertex_gid = Kokkos::View<std::int64_t*, Host>(
+        Kokkos::view_alloc("moab_vertex_gid", Kokkos::WithoutInitializing), nv);
+    a.vertex_owner = Kokkos::View<int*, Host>("moab_vertex_owner", nv);
+    a.vertex_is_owned = Kokkos::View<bool*, Host>(
+        Kokkos::view_alloc("moab_vertex_is_owned", Kokkos::WithoutInitializing), nv);
+    if (nv > 0) {
+      const moab::ErrorCode rval =
+          mb_->get_coords(vd.handles.data(), static_cast<int>(nv), a.vertex_coords.data());
+      if (rval != moab::MB_SUCCESS) {
+        return Failure{"E-MOAB-COORDS",
+                       "moab_mesh_arrays: MOAB could not read the vertex coordinates: " +
+                           moab_text(*mb_, rval)};
+      }
+    }
+    for (std::size_t v = 0; v < nv; ++v) {
+      a.vertex_gid(v) = static_cast<std::int64_t>(vd.global_ids[v]);
+      a.vertex_is_owned(v) = vd.owned[v] != 0;
+    }
+    // Vertex handles are ascending; a contiguous run maps by subtraction.
+    const bool contiguous =
+        nv > 0 && vd.handles.back() - vd.handles.front() + 1 == static_cast<moab::EntityHandle>(nv);
+    a.cell_vertex_offsets = Kokkos::View<int*, Host>(
+        Kokkos::view_alloc("moab_cell_offsets", Kokkos::WithoutInitializing), nc + 1);
+    a.cell_type = Kokkos::View<std::uint8_t*, Host>(
+        Kokkos::view_alloc("moab_cell_type", Kokkos::WithoutInitializing), nc);
+    a.cell_gid = Kokkos::View<std::int64_t*, Host>(
+        Kokkos::view_alloc("moab_cell_gid", Kokkos::WithoutInitializing), nc);
+    a.cell_owner = Kokkos::View<int*, Host>("moab_cell_owner", nc);
+    a.cell_is_owned = Kokkos::View<bool*, Host>(
+        Kokkos::view_alloc("moab_cell_is_owned", Kokkos::WithoutInitializing), nc);
+    std::vector<int> corners;
+    corners.reserve(nc * 8);
+    a.cell_vertex_offsets(0) = 0;
+    for (std::size_t c = 0; c < nc; ++c) {
+      const moab::EntityHandle h = cd.handles[c];
+      const moab::EntityType type = mb_->type_from_handle(h);
+      const moab::EntityHandle* conn = nullptr;
+      int nconn = 0;
+      std::vector<moab::EntityHandle> storage;
+      if (mb_->get_connectivity(h, conn, nconn, /*corners_only=*/false, &storage) !=
+              moab::MB_SUCCESS ||
+          conn == nullptr || nconn <= 0) {
+        return Failure{"E-MESH-CONNECTIVITY", "moab_mesh_arrays: MOAB could not read the "
+                                              "connectivity of entity " + std::to_string(h)};
+      }
+      native::CellType ct = native::CellType::Point;
+      switch (type) {
+        case moab::MBEDGE: ct = native::CellType::Segment; break;
+        case moab::MBTRI: ct = native::CellType::Triangle; break;
+        case moab::MBQUAD: ct = native::CellType::Quad; break;
+        case moab::MBPOLYGON: ct = native::CellType::Polygon; break;
+        case moab::MBTET: ct = native::CellType::Tet; break;
+        case moab::MBPYRAMID: ct = native::CellType::Pyramid; break;
+        case moab::MBPRISM: ct = native::CellType::Prism; break;
+        case moab::MBHEX: ct = native::CellType::Hex; break;
+        default:
+          return Failure{"E-MESH-NO-CELL-VERTICES",
+                         "moab_mesh_arrays: entity " + std::to_string(c) + " is a " +
+                             moab::CN::EntityTypeName(type) +
+                             ", which has no native cell type"};
+      }
+      if (type != moab::MBPOLYGON && nconn != moab::CN::VerticesPerEntity(type)) {
+        return Failure{"E-MESH-NO-CELL-VERTICES",
+                       "moab_mesh_arrays: entity " + std::to_string(c) + " is a higher-order " +
+                           moab::CN::EntityTypeName(type) + " with " + std::to_string(nconn) +
+                           " nodes; its corners describe a different, straight-sided cell"};
+      }
+      for (int k = 0; k < nconn; ++k) {
+        const std::size_t vidx = contiguous ? static_cast<std::size_t>(conn[k] - vd.handles.front())
+                                            : index_of(0, conn[k]);
+        if (vidx == kNoIndex || vidx >= nv) {
+          return Failure{"E-MESH-NO-CELL-VERTICES",
+                         "moab_mesh_arrays: corner " + std::to_string(k) + " of entity " +
+                             std::to_string(c) + " is not among this view's vertices"};
+        }
+        corners.push_back(static_cast<int>(vidx));
+      }
+      a.cell_vertex_offsets(c + 1) = static_cast<int>(corners.size());
+      a.cell_type(c) = static_cast<std::uint8_t>(ct);
+      a.cell_gid(c) = cd.gid_error.empty() ? static_cast<std::int64_t>(cd.global_ids[c])
+                                           : static_cast<std::int64_t>(c + 1);
+      a.cell_is_owned(c) = cd.owned[c] != 0;
+    }
+    a.cell_vertex_indices = Kokkos::View<int*, Host>(
+        Kokkos::view_alloc("moab_cell_indices", Kokkos::WithoutInitializing), corners.size());
+    std::copy(corners.begin(), corners.end(), a.cell_vertex_indices.data());
+    a.cell_face_offsets = Kokkos::View<int*, Host>("moab_cell_face_offsets", nc + 1);
+    a.cell_face_indices = Kokkos::View<int*, Host>("moab_cell_face_indices", 0);
+    a.cell_face_flip = Kokkos::View<bool*, Host>("moab_cell_face_flip", 0);
+    a.face_vertex_offsets = Kokkos::View<int*, Host>("moab_face_vertex_offsets", 1);
+    a.face_vertex_indices = Kokkos::View<int*, Host>("moab_face_vertex_indices", 0);
+    return a;
   }
 
   // --- used by the backend, not part of MeshView ---------------------------
@@ -3468,6 +3586,15 @@ Result<void> MoabMeshBackend::set_communicator(int fortran_comm_handle) {
   impl_->base_loader.pcomm = impl_->pcomm.get();
   return Result<void>::success();
 #endif
+}
+
+Result<native::MeshArrays<Kokkos::HostSpace>> moab_mesh_arrays(const MeshView& view, int dim) {
+  const auto* mv = dynamic_cast<const moab_detail::MoabMeshView*>(&view);
+  if (mv == nullptr) {
+    return Failure{"E-MESH-BACKEND",
+                   "moab_mesh_arrays: the view does not belong to the MOAB backend"};
+  }
+  return mv->export_arrays(dim);
 }
 
 }  // namespace fuse

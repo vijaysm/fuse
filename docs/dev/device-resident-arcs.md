@@ -172,7 +172,9 @@ MOAB-backed meshes stay host-resident; their weights are built on the host and m
   space straight from the mesh arrays, with the boxes formed on the same space; any other view is
   lifted cell by cell through `MeshView` and copied there. The two lifts give the same simplices and
   measures to the bit (`Supermesh.ArrayLiftMatchesThePerCellLiftBitwise`,
-  `SupermeshDevice.ArrayLiftOnTheDeviceMatchesTheHostBitwise`). The builder's phases are Kokkos profiling regions
+  `SupermeshDevice.ArrayLiftOnTheDeviceMatchesTheHostBitwise`). A MOAB mesh reaches the array lift
+  through `moab_mesh_arrays` (moab_backend.hpp), a bulk export of its coordinates, global ids and
+  corner lists. The builder's phases are Kokkos profiling regions
   (`fuse::supermesh::lift`, `::pairs`, `::source_index`, `::batch`, `::measures`,
   `::assemble_and_audit`), so kokkos-tools' space-time-stack reports the host phases next to the
   device kernels.
@@ -428,7 +430,9 @@ than a different algorithm. The algorithm is r3d's (Powell and Abel 2015).
 
 - The 1D supermesh case stays on the host nested loop in every execution space: the index's box
   test has no `axis1d` analogue (see the Supermesh item above).
-- A `MeshView` other than `NativeMeshView` is still lifted cell by cell on the host.
+- A `MeshView` other than `NativeMeshView` is still lifted cell by cell on the host; a MOAB mesh
+  avoids that through `moab_mesh_arrays` and the `MeshArrays` overload, which the coupler's MOAB
+  dispatch (MOAB's own intersection for MOAB pairs, intx_weights.cpp) does not use yet.
 - In one kokkos-tools run on the 80^3 -> 107^3 pair, ArborX's first-pass exclusive scan took 11 s
   on the device against a 2.2 s whole build without the tool; not yet explained.
 - `MeshView::measure()` has no device-callable form: the distributed nodal remap's H^T input gather

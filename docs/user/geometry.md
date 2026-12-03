@@ -685,7 +685,7 @@ solid that was clipped (`Supermesh.NonPlanarHexMeshesAreExactlyConservativeUnder
 the fixed table on the same jittered pair is refused, as the sahex meshes were).
 The split needs the cell's corners (`MeshView::cell_vertices`) and its
 vertices' global ids; a view without corners falls back to `simplex_points`.
-A native mesh is
+A native mesh, or a MOAB mesh exported with `fuse::moab_mesh_arrays`, is
 lifted to simplices in a Kokkos kernel on the same execution space as the rest
 of the build (`build_supermesh_weights` also takes `fuse::native::MeshArrays`
 directly), with the same result to the bit as the per-cell lift.
