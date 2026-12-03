@@ -316,6 +316,54 @@ TEST(BoxIndex, EnvironmentVariableSelectsDeviceLikeRunnerConfig) {
   EXPECT_EQ(idx.value().executes_on_device(), kHasDeviceBackend);
 }
 
+TEST(BoxIndex, DeviceResidentBoxQueriesMatchBruteForceAndTheVectorQuery) {
+  // query_boxes_device_resident sorts every query's hits on the device; the
+  // CSR must equal both the brute-force overlap reference and query_boxes on
+  // the same index, entry for entry (the supermesh relies on this order).
+  using MemSpace = Kokkos::DefaultExecutionSpace::memory_space;
+  for (int dim = 1; dim <= 3; ++dim) {
+    const auto boxes = random_boxes(dim, 60, 101 + static_cast<std::uint64_t>(dim));
+    const auto queries = random_boxes(dim, 45, 202 + static_cast<std::uint64_t>(dim));
+
+    Kokkos::View<Box*, MemSpace> boxes_view("test_boxes_device", boxes.size());
+    auto boxes_mirror = Kokkos::create_mirror_view(boxes_view);
+    for (std::size_t i = 0; i < boxes.size(); ++i) boxes_mirror(i) = boxes[i];
+    Kokkos::deep_copy(boxes_view, boxes_mirror);
+    Kokkos::View<Box*, MemSpace> queries_view("test_queries_device", queries.size());
+    auto queries_mirror = Kokkos::create_mirror_view(queries_view);
+    for (std::size_t i = 0; i < queries.size(); ++i) queries_mirror(i) = queries[i];
+    Kokkos::deep_copy(queries_view, queries_mirror);
+
+    auto idx = BoxIndex::build_device_resident(Kokkos::View<const Box*, MemSpace>(boxes_view));
+    ASSERT_TRUE(idx.ok()) << idx.error().message;
+    auto qrv = idx.value().query_boxes_device_resident(
+        Kokkos::View<const Box*, MemSpace>(queries_view));
+    ASSERT_TRUE(qrv.ok()) << qrv.error().message;
+    auto offsets_mirror = Kokkos::create_mirror_view(qrv.value().offsets);
+    Kokkos::deep_copy(offsets_mirror, qrv.value().offsets);
+    auto indices_mirror = Kokkos::create_mirror_view(qrv.value().indices);
+    Kokkos::deep_copy(indices_mirror, qrv.value().indices);
+
+    const auto vector_qr = idx.value().query_boxes(queries);
+    ASSERT_TRUE(vector_qr.ok());
+    ASSERT_EQ(offsets_mirror.extent(0), queries.size() + 1) << "dim " << dim;
+    ASSERT_EQ(offsets_mirror.extent(0), vector_qr.value().offsets.size());
+    ASSERT_EQ(indices_mirror.extent(0), vector_qr.value().indices.size());
+    for (std::size_t i = 0; i < offsets_mirror.extent(0); ++i) {
+      EXPECT_EQ(offsets_mirror(i), vector_qr.value().offsets[i]) << "dim " << dim;
+    }
+    for (std::size_t i = 0; i < indices_mirror.extent(0); ++i) {
+      EXPECT_EQ(indices_mirror(i), vector_qr.value().indices[i]) << "dim " << dim;
+    }
+    for (std::size_t q = 0; q < queries.size(); ++q) {
+      const auto expected = brute_force_overlaps(boxes, queries[q]);
+      const std::vector<std::size_t> got(indices_mirror.data() + offsets_mirror(q),
+                                         indices_mirror.data() + offsets_mirror(q + 1));
+      EXPECT_EQ(got, expected) << "dim " << dim << " query " << q;
+    }
+  }
+}
+
 TEST(BoxIndex, ViewBasedBuildAndQueryMatchVectorBasedOnTheSameIndex) {
   using MemSpace = Kokkos::DefaultExecutionSpace::memory_space;
   auto boxes = random_boxes(2, 50);

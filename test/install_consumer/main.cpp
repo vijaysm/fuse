@@ -1,5 +1,5 @@
 // Links only fuse::base -- the layer with no PRIVATE third-party dependency
-// that a fetched-not-installed package (yaml-cpp, r3d) would leave
+// that a fetched-not-installed package (yaml-cpp) would leave
 // unresolved at final link (cmake/fuse-couplerConfig.cmake.in explains why).
 // The point of this program is only that it configures, builds and runs
 // against an INSTALLED fuse-coupler, proving find_package(fuse-coupler)

@@ -147,4 +147,108 @@ enum class CellShape {
   return false;
 }
 
+
+/// A decomposition of the 3D shapes that CONFORMS across shared faces: two
+/// cells that share a quadrilateral face cut it along the same diagonal, so
+/// their simplices meet face to face and neither overlaps the other. The fixed
+/// tables of `simplex_corners` cut each face along whichever diagonal the
+/// cell's own corner numbering gives, so two neighbours can cut a shared face
+/// differently; where that face is not planar, their simplices then overlap
+/// on one side of it and leave a gap on the other.
+///
+/// The rule is Dompierre, Labbe, Vallet and Camarero's ("How to subdivide
+/// pyramids, prisms and hexahedra into tetrahedra", 8th International Meshing
+/// Roundtable, 1999): every quadrilateral face is cut along the diagonal
+/// through its corner of lowest vertex id. The cell is then cut by the pulling
+/// triangulation from its own corner of lowest id `p`: each face that does not
+/// contain `p` is triangulated by that rule and each triangle is joined to `p`.
+/// A face that contains `p` is cut, implicitly, along the diagonal through
+/// `p`, which is its own lowest corner, so every face follows the rule. No
+/// vertex is added, and the simplex count is the same as `simplex_corners`':
+/// 6 for a hexahedron, 3 for a prism, 2 for a pyramid (`cell_simplex_count`).
+///
+/// `vid` holds a vertex id per corner (`corners` entries), the same id for a
+/// vertex in every cell that uses it -- a global id, or a local index within
+/// one mesh. Ties are broken by corner position, so the result is defined
+/// for any input. Shapes other than the three above decompose exactly as
+/// `simplex_corners` does. Returns false, having written nothing, when the
+/// shape, corner count or simplex index is out of range.
+namespace cell_simplices_detail {
+
+template <class Id>
+KOKKOS_INLINE_FUNCTION constexpr bool lower(const Id* vid, int a, int b) noexcept {
+  return vid[a] < vid[b] || (vid[a] == vid[b] && a < b);
+}
+
+template <class Id>
+KOKKOS_INLINE_FUNCTION constexpr bool pulled_simplex(const int (*faces)[4], int nfaces,
+                                                     int ncorners, const Id* vid,
+                                                     std::size_t s, int* out) noexcept {
+  int p = 0;
+  for (int k = 1; k < ncorners; ++k) {
+    if (lower(vid, k, p)) p = k;
+  }
+  std::size_t next = 0;
+  for (int f = 0; f < nfaces; ++f) {
+    const int* c = faces[f];
+    const int n = c[3] < 0 ? 3 : 4;
+    bool has_p = false;
+    for (int k = 0; k < n; ++k) has_p = has_p || c[k] == p;
+    if (has_p) continue;
+    if (n == 3) {
+      if (next == s) {
+        out[0] = p; out[1] = c[0]; out[2] = c[1]; out[3] = c[2];
+        return true;
+      }
+      ++next;
+      continue;
+    }
+    int m = 0;
+    for (int k = 1; k < 4; ++k) {
+      if (lower(vid, c[k], c[m])) m = k;
+    }
+    // The diagonal through the face's lowest corner: 0-2 or 1-3.
+    const int t[2][3] = {
+        {c[m % 2], c[m % 2 + 1], c[m % 2 + 2]},
+        {c[m % 2], c[m % 2 + 2], c[(m % 2 + 3) % 4]}};
+    for (int h = 0; h < 2; ++h) {
+      if (next == s) {
+        out[0] = p; out[1] = t[h][0]; out[2] = t[h][1]; out[3] = t[h][2];
+        return true;
+      }
+      ++next;
+    }
+  }
+  return false;
+}
+
+}  // namespace cell_simplices_detail
+
+template <class Id>
+[[nodiscard]] KOKKOS_INLINE_FUNCTION constexpr bool conforming_simplex_corners(
+    CellShape shape, std::size_t corners, const Id* vid, std::size_t s, int* out) noexcept {
+  if (out == nullptr || vid == nullptr || s >= cell_simplex_count(shape, corners)) return false;
+  // The faces, corners in cyclic order; a triangle has -1 in its fourth slot.
+  // Local tables, as in simplex_corners, so a device kernel can index them.
+  switch (shape) {
+    case CellShape::Hex: {
+      constexpr int faces[6][4] = {{0, 1, 5, 4}, {1, 2, 6, 5}, {2, 3, 7, 6},
+                                   {3, 0, 4, 7}, {0, 3, 2, 1}, {4, 5, 6, 7}};
+      return cell_simplices_detail::pulled_simplex(faces, 6, 8, vid, s, out);
+    }
+    case CellShape::Prism: {
+      constexpr int faces[5][4] = {
+          {0, 1, 4, 3}, {1, 2, 5, 4}, {2, 0, 3, 5}, {0, 2, 1, -1}, {3, 4, 5, -1}};
+      return cell_simplices_detail::pulled_simplex(faces, 5, 6, vid, s, out);
+    }
+    case CellShape::Pyramid: {
+      constexpr int faces[5][4] = {
+          {0, 3, 2, 1}, {0, 1, 4, -1}, {1, 2, 4, -1}, {2, 3, 4, -1}, {3, 0, 4, -1}};
+      return cell_simplices_detail::pulled_simplex(faces, 5, 5, vid, s, out);
+    }
+    default:
+      return simplex_corners(shape, corners, s, out);
+  }
+}
+
 }  // namespace fuse

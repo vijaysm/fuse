@@ -148,6 +148,15 @@ class BoxIndex {
   /// candidate set returned is identical, not merely similar.
   [[nodiscard]] Result<QueryResult> query_boxes(const std::vector<Box>& boxes) const;
 
+  /// Device-resident counterpart of `query_boxes`: `boxes` and the returned
+  /// hits never leave `Kokkos::DefaultExecutionSpace::memory_space`, and the
+  /// hits of every query are sorted ascending on that space, so the CSR is
+  /// identical to the one `query_boxes` returns for the same boxes. Requires
+  /// an index made by `build_device_resident`, as
+  /// `query_points_device_resident` does.
+  [[nodiscard]] Result<QueryResultView> query_boxes_device_resident(
+      Kokkos::View<const Box*, Kokkos::DefaultExecutionSpace::memory_space> boxes) const;
+
   /// For every point in `points`, the `k` nearest boxes by distance to the
   /// box (0 if the point is inside it), `k` EXPLICITLY capped to `size()`
   /// by this facade (not merely inherited from whatever clamping ArborX's

@@ -491,7 +491,7 @@ IQN-ILS+QR2/severed/two "long" variants/Newton/Newton-nonlinear) plus residual h
 summary statistics. The reference was captured by actually building and running the example in
 a tier-0 tree (with two
 `FETCHCONTENT_SOURCE_DIR` overrides pointing at an already-populated `_deps/` to
-avoid a network clone of r3d/yaml-cpp), with `OMP_PROC_BIND=false OMP_PLACES=threads`: Kokkos'
+avoid a network clone of yaml-cpp), with `OMP_PROC_BIND=false OMP_PLACES=threads`: Kokkos'
 own OpenMP initialization prints a 5-line, environment-dependent advisory banner only when
 `OMP_PROC_BIND` is unset, and with it set the remaining 48 lines reproduced byte for byte across
 three separate runs. The full captured output is `python/tests/golden/dn_heat_full_output.txt`.

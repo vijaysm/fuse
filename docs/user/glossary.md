@@ -81,7 +81,7 @@ References are listed at the end; a bracketed number points into that list.
 | "conservative" remap | conservative remapping | The integral of the field over the domain is preserved, by integrating over the common refinement (supermesh) of the two meshes [12, 13]. |
 | "consistent" remap, `consistent-transpose` | consistent interpolation, and its transpose | Target values interpolated from the source; the transpose maps target loads back to source nodes and conserves their sum, the usual pairing in fluid–structure interaction. |
 | MLS remap | moving least-squares interpolation | Meshless interpolation from a point cloud. |
-| supermesh, `intx` | common refinement (intersection mesh) | The mesh of all intersections of source and target cells [12, 13]. |
+| supermesh, `intx` | common refinement (intersection mesh) | The mesh of all intersections of source and target cells [12, 13]; FUSE clips its simplices with r3d's algorithm [22]. |
 | `RemapPlan`, "weights" | remapping weight matrix | The sparse matrix that applies the remap. |
 
 ## Parallel layout
@@ -199,3 +199,4 @@ functions refuse with `E-MULTISCALE-NOT-IMPLEMENTED` / `E-SURROGATE-NOT-IMPLEMEN
 19. IEEE Std 754-2019 (Revision of IEEE Std 754-2008). *IEEE Standard for Floating-Point Arithmetic*. IEEE, 2019.
 20. Posit Working Group. *Standard for Posit Arithmetic (2022)*. 2022.
 21. J. L. Gustafson and I. Yonemoto. Beating floating point at its own game: posit arithmetic. *Supercomput. Front. Innov.* 4(2):71-86, 2017.
+22. D. M. Powell and T. Abel. An exact general remeshing scheme applied to physically conservative voxelization. *J. Comput. Phys.* 297:340-356, 2015.

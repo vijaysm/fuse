@@ -454,10 +454,9 @@ add_library(fuse-coupler-search
 add_library(fuse::search ALIAS fuse-coupler-search)
 target_compile_features(fuse-coupler-search PUBLIC cxx_std_20)
 target_link_libraries(fuse-coupler-search PUBLIC fuse::base)
-# PRIVATE: ArborX is an implementation detail of this layer only, exactly the
-# way r3d is private to fuse-coupler-backend below. $<BUILD_LOCAL_INTERFACE:...>
-# for the same reason fuse-coupler-model's yaml-cpp link and
-# fuse-coupler-backend's r3d link use it: a FETCHED ArborX has no installable
+# PRIVATE: ArborX is an implementation detail of this layer only.
+# $<BUILD_LOCAL_INTERFACE:...> for the same reason fuse-coupler-model's
+# yaml-cpp link uses it: a FETCHED ArborX has no installable
 # package of its own to sit alongside in this library's install(EXPORT) set,
 # whether or not THIS configure happened to find one instead.
 target_link_libraries(fuse-coupler-search PRIVATE $<BUILD_LOCAL_INTERFACE:ArborX::ArborX>)
@@ -525,6 +524,16 @@ add_library(fuse-coupler-backend
   backend/remap_halo_instructions.cpp
 )
 add_library(fuse::backend ALIAS fuse-coupler-backend)
+# The device half of FUSE_FP_REPRODUCIBLE (cmake/FuseFpPolicy.cmake) for the
+# supermesh clip: the host path and the device kernel call the same
+# fuse::supermesh_clip functions, and nvcc contracts a*b+c into a fused
+# multiply-add by default, so without --fmad=false the GPU rounds differently
+# from the host. With it the two are bitwise equal. --fmad affects only the
+# device code of this file. Every translation unit that runs the clip in a
+# device kernel needs it; test/CMakeLists.txt gives it to the clip test too.
+if(FUSE_FP_REPRODUCIBLE AND FUSE_CXX_COMPILES_AS_NVCC)
+  set_source_files_properties(backend/supermesh.cpp PROPERTIES COMPILE_OPTIONS "--fmad=false")
+endif()
 target_compile_features(fuse-coupler-backend PUBLIC cxx_std_20)
 target_link_libraries(fuse-coupler-backend PUBLIC fuse::schedule)
 # fuse::search sits BELOW fuse::backend (docs/dev/layering.md), added here by
@@ -540,13 +549,6 @@ target_link_libraries(fuse-coupler-backend PUBLIC fuse::search)
 # fuse-coupler-num links it -- no public mls_weights.hpp type names
 # fuse::linalg, so a consumer of fuse::backend never needs to see it.
 target_link_libraries(fuse-coupler-backend PRIVATE fuse::linalg)
-# PRIVATE: r3d is the supermesh kernel, used inside backend/supermesh.cpp only.
-# No public header mentions it, so a consumer never needs it on an include path
-# and never links it -- which is what keeps the geometric kernel swappable.
-# Same reasoning as fuse-coupler-model's yaml-cpp link above: r3d has no
-# installed-package path at all today (cmake/FuseDependencies.cmake fetches
-# it unconditionally), so it cannot be exported alongside fuse-coupler-backend.
-target_link_libraries(fuse-coupler-backend PRIVATE $<BUILD_LOCAL_INTERFACE:r3d::r3d>)
 # native_migration.cpp is this layer's own single MPI translation unit (the
 # exchange step only -- docs/dev/layering.md), the same isolation
 # fuse::partition's collectives.cpp uses one layer up.
@@ -797,9 +799,7 @@ add_library(fuse::abi ALIAS fuse-abi-shared)
 # fuse::model (pulled in PRIVATE, via fuse-abi-objects, for YAML load/save)
 # dynamically depends on libyaml-cpp at RUNTIME whenever the yaml-cpp this
 # build resolved is itself a shared library -- true of a found system
-# package, never true of r3d (always built from source as a static
-# archive, the other PRIVATE $<BUILD_LOCAL_INTERFACE:...> dependency this
-# library pulls in the same way). Kokkos is in the same position (always a
+# package. Kokkos is in the same position (always a
 # found, external SHARED library, at a path this project's own
 # CMAKE_PREFIX_PATH resolved, never on the system's default search path or
 # in ldconfig's cache) -- and once FUSE_ENABLE_MOAB is ON, so are MOAB and

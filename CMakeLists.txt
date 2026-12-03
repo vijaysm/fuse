@@ -88,8 +88,8 @@ include(FuseDependencies)
 fuse_resolve_dependencies()
 
 # Floating-point contraction policy: AFTER fuse_resolve_dependencies(),
-# once every FetchContent_MakeAvailable call it makes (r3d, yaml-cpp on a
-# machine with no installed copy) has already run, so the contraction
+# once every FetchContent_MakeAvailable call it makes (yaml-cpp and ArborX on
+# a machine with no installed copy) has already run, so the contraction
 # flag reaches fuse's own src/test/examples/tools targets below without
 # reaching into vendored third-party sources (cmake/FuseFpPolicy.cmake's
 # own comment explains why that exclusion is deliberate).

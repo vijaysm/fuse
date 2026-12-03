@@ -5,9 +5,17 @@
 #include <string_view>
 #include <vector>
 
+#include <Kokkos_Core.hpp>
+
 #include "fuse/backend/mesh_view.hpp"
+#include "fuse/base/result.hpp"
 
 namespace fuse {
+
+namespace native {
+template <class MemorySpace>
+struct MeshArrays;
+}  // namespace native
 
 /// What `MoabMeshBackend::sphere_radius` measured about one mesh's vertices,
 /// read as a sphere about the origin -- the two numbers a DRIVER needs to
@@ -497,5 +505,17 @@ class MoabMeshBackend final : public MeshBackend {
   struct Impl;
   std::unique_ptr<Impl> impl_;
 };
+
+/// The dimension-`dim` cells of a MOAB backend view as native mesh arrays
+/// (`fuse::native::MeshArrays`, host memory), in one bulk pass: vertex
+/// coordinates, global ids and ownership, and each cell's corners in MOAB's
+/// (= cell_simplices.hpp's) corner order. This is what lets
+/// `build_supermesh_weights`'s array overload lift a large MOAB mesh on the
+/// device instead of cell by cell through `MeshView`. Refuses
+/// `E-MESH-BACKEND` for a view of another backend, `E-MESH-NO-CELL-VERTICES`
+/// for a cell type with no native equivalent or a higher-order element, and
+/// `E-MESH-GID` when the vertices have no usable global numbering.
+[[nodiscard]] Result<native::MeshArrays<Kokkos::HostSpace>> moab_mesh_arrays(const MeshView& view,
+                                                                             int dim);
 
 }  // namespace fuse

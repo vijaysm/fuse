@@ -194,6 +194,11 @@ by, and primarily driven by, decisions from earlier codes, among them KARMA, Cou
 PETSc, and a variety of other computational science codes that the author has had the opportunity
 to work on over the years.
 
+The exact simplex clipping behind the conservative supermesh remap is a port of r3d/r2d by Devon
+Powell (https://github.com/devonmpowell/r3d): D. M. Powell and T. Abel, *An exact general remeshing
+scheme applied to physically conservative voxelization*, J. Comput. Phys. 297 (2015) 340-356. Its
+notice is in [`THIRD-PARTY-NOTICES.md`](THIRD-PARTY-NOTICES.md).
+
 ## Contributing and support
 
 Bug reports and feature requests go to the
