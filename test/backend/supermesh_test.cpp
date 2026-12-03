@@ -1770,6 +1770,159 @@ TEST(SupermeshDevice, OneDimensionalStaysOnHostBroadPhaseUnderDeviceToo) {
 }
 
 // ===========================================================================
+// Unstructured tetrahedral meshes of a genus-1 solid: the unit cube with the
+// square tunnel [3/8, 5/8]^2 x [0, 1] removed, volume 15/16. Each of the 8
+// boxes around the tunnel is a Delaunay tetrahedralization of its corners and
+// random interior points (tools/fixtures/genus1_tet_meshes.py), with different
+// seeds and densities for source (954 tetrahedra) and target (1410), so the
+// two have unrelated connectivity and neither conforms across box faces.
+// Coordinates are integers in units of 2^-12.
+// ===========================================================================
+
+namespace {
+
+class TetSoupView final : public fuse::MeshView {
+ public:
+  TetSoupView(const std::string& file, double shift_x, double shift_y, double shift_z) {
+    std::FILE* f = std::fopen(file.c_str(), "r");
+    if (f == nullptr) {
+      ADD_FAILURE() << "cannot open " << file;
+      return;
+    }
+    char line[256];
+    long nv = 0, nt = 0;
+    while (std::fgets(line, sizeof line, f) != nullptr) {
+      if (line[0] == '#') continue;
+      if (std::sscanf(line, "%ld %ld", &nv, &nt) == 2) break;
+    }
+    verts_.resize(static_cast<std::size_t>(nv));
+    for (auto& v : verts_) {
+      long x = 0, y = 0, z = 0;
+      if (std::fscanf(f, "%ld %ld %ld", &x, &y, &z) != 3) ADD_FAILURE() << "short vertex list in " << file;
+      v = fuse::Point{static_cast<double>(x) / 4096.0 + shift_x, static_cast<double>(y) / 4096.0 + shift_y,
+                      static_cast<double>(z) / 4096.0 + shift_z};
+    }
+    tets_.resize(static_cast<std::size_t>(nt));
+    for (auto& tet : tets_) {
+      if (std::fscanf(f, "%zu %zu %zu %zu", &tet[0], &tet[1], &tet[2], &tet[3]) != 4)
+        ADD_FAILURE() << "short tetrahedron list in " << file;
+    }
+    std::fclose(f);
+  }
+
+  [[nodiscard]] int dimension() const override { return 3; }
+  [[nodiscard]] std::size_t entity_count(int dim) const override {
+    return dim == 3 ? tets_.size() : (dim == 0 ? verts_.size() : 0);
+  }
+  [[nodiscard]] std::size_t owned_count(int dim) const override { return entity_count(dim); }
+  [[nodiscard]] bool is_owned(int, std::size_t) const override { return true; }
+  [[nodiscard]] std::size_t global_id(int, std::size_t i) const override { return i; }
+  [[nodiscard]] fuse::Point centroid(int, std::size_t i) const override {
+    fuse::Point c{0.0, 0.0, 0.0};
+    for (const std::size_t v : tets_[i]) {
+      c.x += verts_[v].x / 4.0;
+      c.y += verts_[v].y / 4.0;
+      c.z += verts_[v].z / 4.0;
+    }
+    return c;
+  }
+  // From edge vectors, which are exact under the power-of-two shifts the
+  // translation test applies, so the measure is translation invariant too.
+  [[nodiscard]] double measure(int, std::size_t i) const override {
+    const auto& q = tets_[i];
+    const fuse::Point& o = verts_[q[0]];
+    double e[3][3];
+    for (int k = 0; k < 3; ++k) {
+      const fuse::Point& p = verts_[q[k + 1]];
+      e[k][0] = p.x - o.x;
+      e[k][1] = p.y - o.y;
+      e[k][2] = p.z - o.z;
+    }
+    const double det = e[0][0] * (e[1][1] * e[2][2] - e[1][2] * e[2][1]) -
+                       e[0][1] * (e[1][0] * e[2][2] - e[1][2] * e[2][0]) +
+                       e[0][2] * (e[1][0] * e[2][1] - e[1][1] * e[2][0]);
+    return std::abs(det) / 6.0;
+  }
+  [[nodiscard]] std::size_t simplex_count(int dim, std::size_t) const override { return dim == 3 ? 1 : 0; }
+  void simplex_points(int, std::size_t i, std::size_t, fuse::Point* out) const override {
+    for (int k = 0; k < 4; ++k) out[k] = verts_[tets_[i][static_cast<std::size_t>(k)]];
+  }
+
+ private:
+  std::vector<fuse::Point> verts_;
+  std::vector<std::array<std::size_t, 4>> tets_;
+};
+
+std::string genus1_fixture(const char* which) {
+  return std::string{FUSE_TEST_DATA_DIR} + "/supermesh_genus1_" + which + ".tets";
+}
+
+}  // namespace
+
+TEST(Supermesh, UnstructuredGenusOneTetMeshesAreExactlyConservative) {
+  const TetSoupView src(genus1_fixture("source"), 0.0, 0.0, 0.0);
+  const TetSoupView tgt(genus1_fixture("target"), 0.0, 0.0, 0.0);
+  const auto r = fuse::build_supermesh_weights(src, tgt, 3);
+  ASSERT_TRUE(r.ok()) << r.error().code << ": " << r.error().message;
+  const fuse::RemapWeights& w = r.value();
+  EXPECT_EQ(w.n_rows, 1410u);
+  EXPECT_EQ(w.n_cols, 954u);
+  EXPECT_NEAR(w.src_measure_total, 15.0 / 16.0, 1e-13) << "the cube minus the tunnel";
+  EXPECT_NEAR(w.tgt_measure_total, 15.0 / 16.0, 1e-13);
+  // Both meshes tile the same polyhedral domain exactly, so every cell is
+  // fully covered and the map is conservative to rounding.
+  EXPECT_LT(w.max_row_defect, 1e-13) << "constants not preserved";
+  EXPECT_LT(w.max_col_defect, 1e-13) << "mass not conserved";
+  EXPECT_NEAR(w.min_src_coverage, 1.0, 1e-13);
+  EXPECT_NEAR(w.min_tgt_coverage, 1.0, 1e-13);
+  EXPECT_GE(w.min_weight, 0.0);
+  EXPECT_TRUE(w.monotone);
+  const std::vector<double> f(w.n_cols, 3.75);
+  for (const double g : apply_map(w, f)) EXPECT_NEAR(g, 3.75, 1e-13);
+}
+
+TEST(Supermesh, UnstructuredGenusOneWeightsAreTranslationInvariant) {
+  // A power-of-two shift keeps every coordinate exact, and the clip works
+  // relative to each target simplex's first vertex, so the weights must not
+  // change in a single bit.
+  const TetSoupView src(genus1_fixture("source"), 0.0, 0.0, 0.0);
+  const TetSoupView tgt(genus1_fixture("target"), 0.0, 0.0, 0.0);
+  const TetSoupView src_far(genus1_fixture("source"), 1048576.0, -2097152.0, 524288.0);
+  const TetSoupView tgt_far(genus1_fixture("target"), 1048576.0, -2097152.0, 524288.0);
+  const auto at_origin = fuse::build_supermesh_weights(src, tgt, 3);
+  const auto far = fuse::build_supermesh_weights(src_far, tgt_far, 3);
+  ASSERT_TRUE(at_origin.ok()) << at_origin.error().code << ": " << at_origin.error().message;
+  ASSERT_TRUE(far.ok()) << far.error().code << ": " << far.error().message;
+  EXPECT_EQ(at_origin.value().row, far.value().row);
+  EXPECT_EQ(at_origin.value().col, far.value().col);
+  EXPECT_EQ(at_origin.value().val, far.value().val);
+}
+
+TEST(SupermeshDevice, UnstructuredGenusOneDeviceClipMatchesHostBitwise) {
+  const TetSoupView src(genus1_fixture("source"), 0.0, 0.0, 0.0);
+  const TetSoupView tgt(genus1_fixture("target"), 0.0, 0.0, 0.0);
+  fuse::RemapWeights host_w;
+  {
+    SupermeshExecutionSpaceEnvGuard guard("host");
+    const auto r = fuse::build_supermesh_weights(src, tgt, 3);
+    ASSERT_TRUE(r.ok()) << r.error().code << ": " << r.error().message;
+    host_w = r.value();
+  }
+  fuse::RemapWeights device_w;
+  {
+    SupermeshExecutionSpaceEnvGuard guard("device");
+    const auto r = fuse::build_supermesh_weights(src, tgt, 3);
+    ASSERT_TRUE(r.ok()) << r.error().code << ": " << r.error().message;
+    device_w = r.value();
+  }
+  report_device_difference(host_w, device_w, "genus-1 unstructured");
+  expect_device_matches_host(host_w, device_w);
+#if !FUSE_FP_REPRODUCIBLE
+  GTEST_SKIP() << "FUSE_FP_REPRODUCIBLE=0: bitwise host/device equality is not promised";
+#endif
+}
+
+// ===========================================================================
 // The normalisation convention
 // build_supermesh_weights applies is chosen by its own Conservation argument.
 // Both tests below use a STRICT, convention-specific assertion (amount
