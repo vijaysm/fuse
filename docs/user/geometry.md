@@ -639,8 +639,9 @@ Measured on a Perlmutter GPU node (64-core AMD EPYC 7763, NVIDIA A100), whole
 
 | Pair (source x target simplices) | 1 thread | 64 threads | A100 |
 |---|---|---|---|
-| unstructured genus-1 tetrahedra (131,362 x 197,808) | 4.89 s | 0.26 s | 0.19 s |
-| hexahedra 80^3 -> 107^3 (3,072,000 x 7,350,258) | 45.5 s | 2.99 s | 2.18 s |
+| unstructured genus-1 tetrahedra (131,362 x 197,808) | 4.92 s | 0.29 s | 0.20 s |
+| hexahedra 80^3 -> 107^3 (3,072,000 x 7,350,258) | 46.2 s | 3.19 s | 2.16 s |
+| MOAB hexahedra with non-planar faces, 515,268 -> 3,943,955 cells (3,091,608 x 23,663,730), from `moab_mesh_arrays` | -- | 6.46 s | 3.03 s |
 
 The full table, the kernel breakdown and a comparison of the clip with r3d are
 in [](../dev/device-resident-arcs.md), "Measurements".
@@ -682,7 +683,10 @@ pulling triangulation from its own lowest vertex, which keeps the counts at 6,
 their corner numbering. A cell's measure, for the weights and the coverage
 audit, is the sum of the same simplices' measures, so the audit checks the
 solid that was clipped (`Supermesh.NonPlanarHexMeshesAreExactlyConservativeUnderTheConformingSplit`;
-the fixed table on the same jittered pair is refused, as the sahex meshes were).
+the fixed table on the same jittered pair is refused). The 515,268- and
+3,943,955-hexahedron MOAB meshes of the Performance table, refused under the
+fixed table with a coverage of 1.000192, are conservative under the conforming
+split to 1.8e-13.
 The split needs the cell's corners (`MeshView::cell_vertices`) and its
 vertices' global ids; a view without corners falls back to `simplex_points`.
 A native mesh, or a MOAB mesh exported with `fuse::moab_mesh_arrays`, is

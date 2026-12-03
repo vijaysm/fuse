@@ -382,41 +382,48 @@ they have not been re-measured with the device-direct Transport path.
 
 `build_supermesh_weights` timed end to end by a standalone driver (best of two runs on the host,
 three on the device; `FUSE_FP_REPRODUCIBLE=ON`, Release, Kokkos OpenMP and CUDA) on a Perlmutter GPU
-node: AMD EPYC 7763 (64 cores) and an NVIDIA A100-SXM4-40GB, at fix-15 5795ff11 (gpu-check-15
-ae6090f7). Genus-1 is the unstructured tetrahedral pair of the genus-1 solid (one simplex per cell,
-`tools/fixtures/genus1_tet_meshes.py --seed 101 --points 20000` and `--seed 202 --points 30000`); the hex pairs are unit-cube grids
-split into six tetrahedra per cell.
+node: AMD EPYC 7763 (64 cores) and an NVIDIA A100-SXM4-40GB, at supermesh-conforming-lift e90110af
+(with the Kokkos target fix, e08b1ca6). Genus-1 is the unstructured tetrahedral pair of the genus-1
+solid (one simplex per cell, `tools/fixtures/genus1_tet_meshes.py --seed 101 --points 20000` and
+`--seed 202 --points 30000`); the hex pairs are unit-cube grids split into six tetrahedra per cell.
 
 | pair | source x target simplices | entries | host, 1 thread (s) | host, 64 threads (s) | A100 (s) | weights hash |
 |---|---|---|---|---|---|---|
-| genus-1 | 131,362 x 197,808 | 3,369,326 | 4.89 | 0.26 | 0.19 | 52e4bc10a5c53a6e |
-| hex 40^3 -> 53^3 | 384,000 x 893,262 | 778,688 | 5.55 | 0.38 | 0.27 | 9733ddeb6025aa26 |
-| hex 80^3 -> 107^3 | 3,072,000 x 7,350,258 | 6,434,856 | 45.5 | 2.99 | 2.18 | 5769bd526da5d0c6 |
+| genus-1 | 131,362 x 197,808 | 3,369,326 | 4.92 | 0.29 | 0.20 | 4cb9dcd5959da2ba |
+| hex 40^3 -> 53^3 | 384,000 x 893,262 | 778,688 | 5.48 | 0.43 | 0.28 | 73c53faacce50dc4 |
+| hex 80^3 -> 107^3 | 3,072,000 x 7,350,258 | 6,434,856 | 46.2 | 3.19 | 2.16 | a16966fbd1a40634 |
 
 The hash (FNV-1a over every row, column and value bit) is the same on the host and the device, on a
 Milan CPU node and on Apple silicon: the weights are bitwise reproducible across execution spaces
-and machines. The previous host path (a `std::map`
-accumulation after a sequential clip loop) took 4.55 s on the genus-1 pair on Apple silicon, against
-3.87 s for the new pipeline on one thread and 0.73 s on eight.
+and machines. It changed with the conforming split (at fix-15 5795ff11 the three hashes were
+52e4bc10a5c53a6e, 9733ddeb6025aa26 and 5769bd526da5d0c6, and the times, 1 thread / 64 threads /
+A100, were 4.89 / 0.26 / 0.19 s, 5.55 / 0.38 / 0.27 s and 45.5 / 2.99 / 2.18 s) because
+each cell's measure is now the sum of its simplices' measures rather than `MeshView::measure`, which
+rounds differently. The previous host path (a `std::map` accumulation after a sequential clip loop)
+took 4.55 s on the genus-1 pair on Apple silicon, against 3.87 s for the new pipeline on one thread
+and 0.73 s on eight.
 
-On the sahex pair (MOAB meshes of 515,268 and 3,943,955 hexahedra: 3,091,608 and 23,663,730
-simplices) the builder takes 8.1 s on the A100 and 11.0 s on 64 host threads (9.4 s and 11.3 s in
-the reverse direction), against 152 s for the previous sequential host path and 186 s with the
-vendored r3d before it. Both execution spaces then refuse the result with `E-REMAP-INTX`
-(coverage 1.000192 of source cell 8680; 1.000857 of cell 44851 in reverse), identically: these
-hexahedra have non-planar faces, and the six-tetrahedron split of `cell_simplices.hpp` cuts a shared
-face along whichever diagonal each neighbour's corner numbering gives, so neighbouring cells'
-tetrahedra overlap slightly where the two cuts disagree (see [](../user/geometry.md), "How a cell
-becomes simplices"). The audit's 1e-9 tolerance reports that overlap rather than hiding it.
+On the sahex pair (MOAB meshes of 515,268 and 3,943,955 linear hexahedra with non-planar faces:
+3,091,608 and 23,663,730 simplices) the builder takes 3.03 s on the A100 and 6.46 s on 64 host
+threads from the arrays of `moab_mesh_arrays` (0.24 s to export both meshes), and 6.97 s and 10.52 s
+when the MOAB views are lifted cell by cell through `MeshView` (reverse direction: 4.40 s and 6.98 s
+from arrays, 8.65 s and 10.96 s cell by cell). All four builds give the same weights to the bit (hash
+8ad9b96215e399c4; ea5c84f49d8a1464 in reverse) and pass the coverage audit: largest row defect
+1.8e-13, smallest coverage 1 - 1.8e-13 (reverse: largest column defect 3.8e-12, smallest coverage
+1 - 3.8e-12). With the earlier fixed six-tetrahedron table the same pair took 8.1 s (A100) and
+11.0 s (64 threads), against 152 s for the sequential host path before it and 186 s with the vendored
+r3d, and both execution spaces refused it with `E-REMAP-INTX` (coverage 1.000192 of source cell 8680;
+1.000857 of cell 44851 in reverse): neighbouring cells cut a shared non-planar face along different
+diagonals, so their tetrahedra overlapped. The conforming split cuts each face the same way from both
+sides (see [](../user/geometry.md), "How a cell becomes simplices").
 
-kokkos-tools' space-time-stack splits the 8.3 s sahex device build into the target batches, 3.67 s
-(the clip kernel 1.93 s, the ArborX query 0.08 s, the per-query sort 0.12 s, the row merge 0.10 s,
-the rest host-side packing), lifting the MOAB cells to simplices, 2.95 s, reading the cell measures,
-1.25 s, and the assembly and audit, 0.15 s. Lifting and the measures go through `MeshView`'s
-per-cell virtual calls into MOAB and run serially on the host in both execution spaces; they are now
-half of the device build. On 64 host threads the batches take 6.35 s (the clip 1.96 s) and the
-other phases the same. Before the measures were read once per cell, the assembly read them once per
-entry and the sahex builds took 16.3 s (A100) and 22.0 s (64 threads).
+In kokkos-tools' space-time-stack on the A100 (one run building the forward pair cell by cell and
+then from arrays) the lift kernel (`fuse::device::supermesh_lift`) takes 0.025 s for both meshes
+(0.056 s on 64 host threads), the clip kernel about 1.95 s per build, ArborX's query 0.12 s, the
+per-query sort 0.12 s and the row count and write 0.10 s; the assembly and audit take about 0.17 s
+on the host. The difference between the per-cell and array builds, about 4 s, is the per-cell lift
+through `MeshView`'s virtual calls into MOAB, which no longer runs when the arrays are given. The
+clip is now about two thirds of a device build.
 
 The clip itself (`pair_measure`, one pair at a time over the same candidate pairs, Milan, `-O3`)
 is faster than the vendored r3d it was ported from: 159.5 against 253.1 ns per pair on a structured
