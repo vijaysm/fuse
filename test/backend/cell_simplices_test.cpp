@@ -11,9 +11,12 @@
 // only correct for a general hexahedron if every tet contains the main
 // diagonal, and on a cube a wrong table can still sum correctly by symmetry.
 
+#include <algorithm>
 #include <array>
 #include <cmath>
 #include <cstddef>
+#include <numeric>
+#include <set>
 #include <vector>
 
 #include <gtest/gtest.h>
@@ -252,4 +255,179 @@ TEST(CellSimplices, ANonPlanarHexHasNoSingleVolumeAndThatIsWhyTheTableIsFixed) {
       << "the faces of this cell are non-planar, so the two decompositions "
          "should NOT agree; if they do, the reference decomposition above is "
          "no longer independent of the table";
+}
+
+// ---- the conforming split (conforming_simplex_corners) ----------------------
+
+namespace {
+
+/// The cell's tets under the conforming split for vertex ids `vid`.
+std::vector<std::array<int, 4>> conforming_tets(CellShape shape, std::size_t corners,
+                                                const std::vector<long>& vid) {
+  std::vector<std::array<int, 4>> out;
+  const std::size_t n = fuse::cell_simplex_count(shape, corners);
+  for (std::size_t s = 0; s < n; ++s) {
+    std::array<int, 4> t{};
+    EXPECT_TRUE(fuse::conforming_simplex_corners(shape, corners, vid.data(), s, t.data()));
+    out.push_back(t);
+  }
+  return out;
+}
+
+/// The triangles the tets put on face `face` (corner indices, each sorted).
+std::set<std::array<int, 3>> face_triangles(const std::vector<std::array<int, 4>>& tets,
+                                            const std::vector<int>& face) {
+  std::set<std::array<int, 3>> tris;
+  for (const auto& t : tets) {
+    for (int drop = 0; drop < 4; ++drop) {
+      std::array<int, 3> tri{};
+      int w = 0;
+      for (int k = 0; k < 4; ++k) {
+        if (k != drop) tri[w++] = t[k];
+      }
+      const bool on_face = std::all_of(tri.begin(), tri.end(), [&](int c) {
+        return std::find(face.begin(), face.end(), c) != face.end();
+      });
+      if (on_face) {
+        std::sort(tri.begin(), tri.end());
+        tris.insert(tri);
+      }
+    }
+  }
+  return tris;
+}
+
+const std::vector<std::vector<int>> kHexFaces = {{0, 1, 5, 4}, {1, 2, 6, 5}, {2, 3, 7, 6},
+                                                 {3, 0, 4, 7}, {0, 3, 2, 1}, {4, 5, 6, 7}};
+
+}  // namespace
+
+TEST(CellSimplices, ConformingSplitFillsTheCellForEveryVertexOrdering) {
+  // Every one of the 8! orderings of the vertex ids, on the planar-faced
+  // affine hexahedron above: the six tets fill it exactly and none is
+  // degenerate. Likewise for all 6! prism and 5! pyramid orderings.
+  const double m[3][3] = {{1.2, 0.3, 0.1}, {0.0, 0.9, 0.4}, {0.2, 0.1, 1.1}};
+  const std::vector<P> cube{{0, 0, 0}, {1, 0, 0}, {1, 1, 0}, {0, 1, 0},
+                            {0, 0, 1}, {1, 0, 1}, {1, 1, 1}, {0, 1, 1}};
+  std::vector<P> hex;
+  for (const P& c : cube) {
+    hex.push_back(P{m[0][0] * c[0] + m[0][1] * c[1] + m[0][2] * c[2],
+                    m[1][0] * c[0] + m[1][1] * c[1] + m[1][2] * c[2],
+                    m[2][0] * c[0] + m[2][1] * c[1] + m[2][2] * c[2]});
+  }
+  const double hex_volume = std::abs(m[0][0] * (m[1][1] * m[2][2] - m[1][2] * m[2][1]) -
+                                     m[0][1] * (m[1][0] * m[2][2] - m[1][2] * m[2][0]) +
+                                     m[0][2] * (m[1][0] * m[2][1] - m[1][1] * m[2][0]));
+  const std::vector<P> prism{{0, 0, 0},     {1, 0, 0},     {0, 1, 0},
+                             {0.4, 0.3, 1}, {1.4, 0.3, 1}, {0.4, 1.3, 1}};
+  const std::vector<P> pyramid{{0, 0, 0}, {1, 0, 0}, {1, 1, 0}, {0, 1, 0}, {0.1, 0.2, 1}};
+  struct Case {
+    CellShape shape;
+    const std::vector<P>* corners;
+    double volume;
+  };
+  for (const Case& c : {Case{CellShape::Hex, &hex, hex_volume}, Case{CellShape::Prism, &prism, 0.5},
+                        Case{CellShape::Pyramid, &pyramid, 1.0 / 3.0}}) {
+    const std::size_t nc = c.corners->size();
+    std::vector<long> vid(nc);
+    std::iota(vid.begin(), vid.end(), 10L);
+    std::size_t orderings = 0;
+    do {
+      double total = 0.0;
+      double smallest = 1e300;
+      for (const auto& t : conforming_tets(c.shape, nc, vid)) {
+        const auto& p = *c.corners;
+        const double v = tet_volume(p[t[0]], p[t[1]], p[t[2]], p[t[3]]);
+        total += v;
+        smallest = std::min(smallest, v);
+      }
+      ASSERT_NEAR(total, c.volume, 1e-13) << "ordering " << orderings;
+      ASSERT_GT(smallest, 1e-3) << "ordering " << orderings << " has a degenerate tet";
+      ++orderings;
+    } while (std::next_permutation(vid.begin(), vid.end()));
+    EXPECT_GT(orderings, 0u);
+  }
+}
+
+TEST(CellSimplices, ConformingSplitCutsEveryFaceThroughItsLowestCorner) {
+  // The property that makes neighbours conform: on each quadrilateral face the
+  // tets induce exactly two triangles, sharing the diagonal through the
+  // face's corner of lowest id, whatever the ordering.
+  std::vector<long> vid(8);
+  std::iota(vid.begin(), vid.end(), 0L);
+  do {
+    const auto tets = conforming_tets(CellShape::Hex, 8, vid);
+    for (const auto& f : kHexFaces) {
+      const auto tris = face_triangles(tets, f);
+      ASSERT_EQ(tris.size(), 2u);
+      int low = 0;
+      for (int k = 1; k < 4; ++k) {
+        if (vid[f[k]] < vid[f[low]]) low = k;
+      }
+      const int a = f[low];
+      const int b = f[(low + 2) % 4];
+      for (const auto& tri : tris) {
+        EXPECT_TRUE(std::count(tri.begin(), tri.end(), a) == 1 &&
+                    std::count(tri.begin(), tri.end(), b) == 1)
+            << "a face triangle does not contain the diagonal through the lowest corner";
+      }
+    }
+  } while (std::next_permutation(vid.begin(), vid.end()));
+}
+
+TEST(CellSimplices, NeighboursCutTheirSharedFaceAlike) {
+  // Two hexes sharing a face, their corners numbered independently (the
+  // second cell's corner order is rotated against the first's), with random
+  // global ids on the 12 vertices. The conforming split puts the same two
+  // triangles on the shared face from both sides; the fixed table does not
+  // for some numberings, which is the overlap the coverage audit reported on
+  // meshes with non-planar faces.
+  // Cell A: vertices 0..7. Cell B shares A's face {1,2,6,5} as its face
+  // {0,3,7,4}, traversed the other way round (B's corners 0,3,7,4 are global
+  // 2,1,5,6), so the fixed table cuts it along 2-5 in B and along 1-6 in A.
+  const std::array<int, 8> a_vertices{0, 1, 2, 3, 4, 5, 6, 7};
+  const std::array<int, 8> b_vertices{2, 9, 8, 1, 6, 11, 10, 5};
+  const std::vector<int> a_face{1, 2, 6, 5};  // cell A's corners of the shared face
+  const std::vector<int> b_face{0, 3, 7, 4};  // cell B's corners of the same face
+  std::vector<long> gid(12);
+  std::iota(gid.begin(), gid.end(), 100L);
+  unsigned state = 7;
+  int differing_fixed = 0;
+  for (int trial = 0; trial < 2000; ++trial) {
+    for (std::size_t k = gid.size() - 1; k > 0; --k) {  // Fisher-Yates
+      state = state * 1103515245u + 12345u;
+      std::swap(gid[k], gid[(state >> 8) % (k + 1)]);
+    }
+    std::vector<long> a_vid(8);
+    std::vector<long> b_vid(8);
+    for (int k = 0; k < 8; ++k) {
+      a_vid[k] = gid[static_cast<std::size_t>(a_vertices[k])];
+      b_vid[k] = gid[static_cast<std::size_t>(b_vertices[k])];
+    }
+    const auto to_global = [](const std::set<std::array<int, 3>>& tris,
+                              const std::array<int, 8>& map) {
+      std::set<std::array<int, 3>> g;
+      for (auto t : tris) {
+        for (int& c : t) c = map[static_cast<std::size_t>(c)];
+        std::sort(t.begin(), t.end());
+        g.insert(t);
+      }
+      return g;
+    };
+    const auto a_tris = to_global(face_triangles(conforming_tets(CellShape::Hex, 8, a_vid), a_face), a_vertices);
+    const auto b_tris = to_global(face_triangles(conforming_tets(CellShape::Hex, 8, b_vid), b_face), b_vertices);
+    ASSERT_EQ(a_tris, b_tris) << "trial " << trial;
+
+    std::vector<std::array<int, 4>> a_fixed(6);
+    std::vector<std::array<int, 4>> b_fixed(6);
+    for (std::size_t s = 0; s < 6; ++s) {
+      EXPECT_TRUE(fuse::simplex_corners(CellShape::Hex, 8, s, a_fixed[s].data()));
+      EXPECT_TRUE(fuse::simplex_corners(CellShape::Hex, 8, s, b_fixed[s].data()));
+    }
+    if (to_global(face_triangles(a_fixed, a_face), a_vertices) !=
+        to_global(face_triangles(b_fixed, b_face), b_vertices)) {
+      ++differing_fixed;
+    }
+  }
+  EXPECT_EQ(differing_fixed, 2000) << "the fixed table should cut this shared face two ways";
 }
