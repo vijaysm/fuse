@@ -623,6 +623,28 @@ test/backend/supermesh_test.cpp, prints the measured order and per-level
 errors). In 3D the kernel is additionally pinned against the closed form,
 which says more about the geometry than a convergence slope does.
 
+## Performance
+
+The conservative map is built by one pipeline on the host or the GPU: a
+bounding-volume hierarchy over the source simplices (ArborX) finds the candidate
+pairs, each pair is clipped, and each (target cell, source cell) sum adds its
+pairs' measures in a fixed order. On the host the pipeline runs on Kokkos'
+host execution space (OpenMP threads when Kokkos is built with OpenMP);
+`FUSE_EXECUTION_SPACE=device` runs it on the GPU. The weights are bitwise the
+same either way, and on every machine measured, under `FUSE_FP_REPRODUCIBLE=ON`
+(see [](build.md)).
+
+Measured on a Perlmutter GPU node (64-core AMD EPYC 7763, NVIDIA A100), whole
+`build_supermesh_weights` call:
+
+| Pair (source x target simplices) | 1 thread | 64 threads | A100 |
+|---|---|---|---|
+| unstructured genus-1 tetrahedra (131,362 x 197,808) | 4.89 s | 0.26 s | 0.19 s |
+| hexahedra 80^3 -> 107^3 (3,072,000 x 7,350,258) | 45.5 s | 2.99 s | 2.18 s |
+
+The full table, the kernel breakdown and a comparison of the clip with r3d are
+in [](../dev/device-resident-arcs.md), "Measurements".
+
 ## How a cell becomes simplices
 
 Every backend presents its cells to the clipping kernel as simplices, so that
@@ -642,6 +664,15 @@ report a defect that is really a convention mismatch. One table removes that
 possibility, and
 `CellSimplices.ANonPlanarHexHasNoSingleVolumeAndThatIsWhyTheTableIsFixed`
 records the fact.
+
+The same holds between two cells of one mesh. The table splits a hexahedron
+about its 0-6 diagonal, so each face is cut along whichever diagonal that
+cell's corner numbering gives, and two neighbours need not cut a shared face
+the same way. Where that face is non-planar their tetrahedra overlap slightly
+on one side and leave a gap on the other, and the supermesh's coverage audit
+refuses the result (`E-REMAP-INTX`, a cell covered more than its own measure)
+rather than return weights that are not conservative. A hexahedral mesh with
+planar faces, or any tetrahedral mesh, is unaffected.
 
 The tables are `constexpr` and device-callable, so a kernel can decompose a
 cell in place instead of asking the host for its corner list.

@@ -367,10 +367,63 @@ remap's exchange and the halo fill are staged through host buffers on that MPI. 
 generation on the host and is the same in both rows. These numbers are from the host-staged path;
 they have not been re-measured with the device-direct Transport path.
 
+### Supermesh weights
+
+`build_supermesh_weights` timed end to end by a standalone driver (best of two runs on the host,
+three on the device; `FUSE_FP_REPRODUCIBLE=ON`, Release, Kokkos OpenMP and CUDA) on a Perlmutter GPU
+node: AMD EPYC 7763 (64 cores) and an NVIDIA A100-SXM4-40GB, at fix-15 5795ff11 (gpu-check-15
+ae6090f7). Genus-1 is the unstructured tetrahedral pair of the genus-1 solid (one simplex per cell,
+`tools/fixtures/genus1_tet_meshes.py --seed 101 --points 20000` and `--seed 202 --points 30000`); the hex pairs are unit-cube grids
+split into six tetrahedra per cell.
+
+| pair | source x target simplices | entries | host, 1 thread (s) | host, 64 threads (s) | A100 (s) | weights hash |
+|---|---|---|---|---|---|---|
+| genus-1 | 131,362 x 197,808 | 3,369,326 | 4.89 | 0.26 | 0.19 | 52e4bc10a5c53a6e |
+| hex 40^3 -> 53^3 | 384,000 x 893,262 | 778,688 | 5.55 | 0.38 | 0.27 | 9733ddeb6025aa26 |
+| hex 80^3 -> 107^3 | 3,072,000 x 7,350,258 | 6,434,856 | 45.5 | 2.99 | 2.18 | 5769bd526da5d0c6 |
+
+The hash (FNV-1a over every row, column and value bit) is the same on the host and the device, on a
+Milan CPU node and on Apple silicon: the weights are bitwise reproducible across execution spaces
+and machines. The previous host path (a `std::map`
+accumulation after a sequential clip loop) took 4.55 s on the genus-1 pair on Apple silicon, against
+3.87 s for the new pipeline on one thread and 0.73 s on eight.
+
+On the sahex pair (MOAB meshes of 515,268 and 3,943,955 hexahedra: 3,091,608 and 23,663,730
+simplices) the builder takes 8.1 s on the A100 and 11.0 s on 64 host threads (9.4 s and 11.3 s in
+the reverse direction), against 152 s for the previous sequential host path and 186 s with the
+vendored r3d before it. Both execution spaces then refuse the result with `E-REMAP-INTX`
+(coverage 1.000192 of source cell 8680; 1.000857 of cell 44851 in reverse), identically: these
+hexahedra have non-planar faces, and the six-tetrahedron split of `cell_simplices.hpp` cuts a shared
+face along whichever diagonal each neighbour's corner numbering gives, so neighbouring cells'
+tetrahedra overlap slightly where the two cuts disagree (see [](../user/geometry.md), "How a cell
+becomes simplices"). The audit's 1e-9 tolerance reports that overlap rather than hiding it.
+
+kokkos-tools' space-time-stack splits the 8.3 s sahex device build into the target batches, 3.67 s
+(the clip kernel 1.93 s, the ArborX query 0.08 s, the per-query sort 0.12 s, the row merge 0.10 s,
+the rest host-side packing), lifting the MOAB cells to simplices, 2.95 s, reading the cell measures,
+1.25 s, and the assembly and audit, 0.15 s. Lifting and the measures go through `MeshView`'s
+per-cell virtual calls into MOAB and run serially on the host in both execution spaces; they are now
+half of the device build. On 64 host threads the batches take 6.35 s (the clip 1.96 s) and the
+other phases the same. Before the measures were read once per cell, the assembly read them once per
+entry and the sahex builds took 16.3 s (A100) and 22.0 s (64 threads).
+
+The clip itself (`pair_measure`, one pair at a time over the same candidate pairs, Milan, `-O3`)
+is faster than the vendored r3d it was ported from: 159.5 against 253.1 ns per pair on a structured
+3D pair, 1.49x faster in 2D, 248.6 against 318.8 ns on the genus-1 pair, and 168.6 against 242.7 ns
+over 6,005,592 pairs of a sahex sub-box. With r3d's vertex buffer cut to the port's 32
+(`R3D_MAX_VERTS`, 512 by default) the structured 3D ratio is 1.13x and the genus-1 ratio 1.05x: most
+of the difference is the smaller buffer and leaving the vertices uninitialised, as r3d does, rather
+than a different algorithm. The algorithm is r3d's (Powell and Abel 2015).
+
 ## Open items
 
 - The 1D supermesh case stays on the host nested loop in every execution space: the index's box
   test has no `axis1d` analogue (see the Supermesh item above).
+- Lifting a mesh to simplices and reading its cell measures run serially through `MeshView`'s
+  per-cell calls, about half of a device supermesh build on a 4M-hexahedron MOAB mesh (see
+  "Measurements"). A device-callable or batched `MeshView` access would remove it.
+- In one kokkos-tools run on the 80^3 -> 107^3 pair, ArborX's first-pass exclusive scan took 11 s
+  on the device against a 2.2 s whole build without the tool; not yet explained.
 - `MeshView::measure()` has no device-callable form: the distributed nodal remap's H^T input gather
   runs on the host regardless of `Space`.
 - `DistVector`, the accelerators (Aitken, IQN-ILS, IQN-IMVJ) and the Newton solves are host-only:
