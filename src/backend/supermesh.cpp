@@ -17,6 +17,8 @@
 
 #include "fuse/backend/cell_simplices.hpp"
 #include "fuse/backend/supermesh_clip.hpp"
+#include "fuse/backend/native_mesh.hpp"
+#include "fuse/backend/supermesh_lift.hpp"
 #include "fuse/backend/supermesh_pair_sums.hpp"
 #include "fuse/base/error.hpp"
 #include "fuse/search/box_index.hpp"
@@ -255,61 +257,165 @@ struct PairSumsHost {
 /// Not used for `dim == 1`: the 1D box test filters on a single
 /// caller-chosen axis (`axis1d`), which the index has no analogue of, so the
 /// 1D case stays on the nested loop in every execution space.
+/// A mesh lifted to simplices on memory space `Space`: every simplex's
+/// corners (`verts`, rows above `dim` zero) and owning cell (`parent`, cells
+/// contiguous and in order), and on the host each cell's simplex range
+/// (`cell_first`, size n_cells + 1) and measure (`measure`, the sum of its
+/// simplices' measures in simplex order).
 template <class Space>
-[[nodiscard]] Result<PairSumsHost> indexed_pair_sums(const std::vector<Simplex>& ts,
-                                                     const std::vector<Simplex>& ss,
+struct LiftedMesh {
+  Kokkos::View<double* [4][3], Space> verts;
+  Kokkos::View<int*, Space> parent;
+  std::vector<std::size_t> cell_first;
+  std::vector<double> measure;
+};
+
+/// The per-cell host lift, copied to `Space`.
+template <class Space>
+[[nodiscard]] LiftedMesh<Space> pack_lifted(const Lifted& l) {
+  LiftedMesh<Space> out;
+  const std::size_t ns = l.simplices.size();
+  out.verts = Kokkos::View<double* [4][3], Space>(
+      Kokkos::view_alloc("fuse::supermesh_verts", Kokkos::WithoutInitializing), ns);
+  out.parent = Kokkos::View<int*, Space>(
+      Kokkos::view_alloc("fuse::supermesh_parent", Kokkos::WithoutInitializing), ns);
+  auto verts_h = Kokkos::create_mirror_view(Kokkos::WithoutInitializing, out.verts);
+  auto parent_h = Kokkos::create_mirror_view(Kokkos::WithoutInitializing, out.parent);
+  for (std::size_t i = 0; i < ns; ++i) {
+    for (int v = 0; v < 4; ++v) {
+      verts_h(i, v, 0) = l.simplices[i].p[static_cast<std::size_t>(v)].x;
+      verts_h(i, v, 1) = l.simplices[i].p[static_cast<std::size_t>(v)].y;
+      verts_h(i, v, 2) = l.simplices[i].p[static_cast<std::size_t>(v)].z;
+    }
+    parent_h(i) = static_cast<int>(l.simplices[i].parent);
+  }
+  Kokkos::deep_copy(out.verts, verts_h);
+  Kokkos::deep_copy(out.parent, parent_h);
+  out.measure = l.measure;
+  out.cell_first.assign(l.measure.size() + 1, 0);
+  for (const Simplex& sx : l.simplices) ++out.cell_first[sx.parent + 1];
+  for (std::size_t c = 0; c < l.measure.size(); ++c) out.cell_first[c + 1] += out.cell_first[c];
+  return out;
+}
+
+/// A lifted mesh back on the host as `Simplex`es, for the nested reference loop.
+template <class Space>
+[[nodiscard]] std::vector<Simplex> unpack_lifted(const LiftedMesh<Space>& m, int dim) {
+  auto verts_h = Kokkos::create_mirror_view_and_copy(Kokkos::HostSpace{}, m.verts);
+  auto parent_h = Kokkos::create_mirror_view_and_copy(Kokkos::HostSpace{}, m.parent);
+  std::vector<Simplex> out(verts_h.extent(0));
+  for (std::size_t i = 0; i < out.size(); ++i) {
+    Simplex& sx = out[i];
+    for (int v = 0; v < 4; ++v) {
+      sx.p[static_cast<std::size_t>(v)] = Point{verts_h(i, v, 0), verts_h(i, v, 1), verts_h(i, v, 2)};
+    }
+    sx.parent = static_cast<std::size_t>(parent_h(i));
+    for (int k = 0; k < 3; ++k) {
+      sx.lo[k] = coord(sx.p[0], k);
+      sx.hi[k] = sx.lo[k];
+    }
+    for (int v = 1; v <= dim; ++v) {
+      for (int k = 0; k < 3; ++k) {
+        sx.lo[k] = std::min(sx.lo[k], coord(sx.p[static_cast<std::size_t>(v)], k));
+        sx.hi[k] = std::max(sx.hi[k], coord(sx.p[static_cast<std::size_t>(v)], k));
+      }
+    }
+  }
+  return out;
+}
+
+/// The `CellShape` the array lift uses for a native `CellType`, or nothing
+/// when it has no table here (a point, a general polygon or a polyhedron,
+/// which keep the per-cell path).
+[[nodiscard]] std::optional<CellShape> array_shape(native::CellType t) {
+  switch (t) {
+    case native::CellType::Triangle: return CellShape::Triangle;
+    case native::CellType::Quad: return CellShape::Quad;
+    case native::CellType::Tet: return CellShape::Tet;
+    case native::CellType::Pyramid: return CellShape::Pyramid;
+    case native::CellType::Prism: return CellShape::Prism;
+    case native::CellType::Hex: return CellShape::Hex;
+    default: return std::nullopt;
+  }
+}
+
+/// The lift from mesh arrays (fuse::native::MeshArrays) as a kernel on
+/// `Space` (fuse::device::lift_cells): the same simplices, in the same order,
+/// and the same per-cell measures as the per-cell host lift above. Nothing
+/// (an empty optional) when the arrays hold another dimension or a cell type
+/// with no table here; the caller then takes the per-cell path or refuses.
+template <class Space, class ArraySpace>
+[[nodiscard]] std::optional<LiftedMesh<Space>> lift_arrays(const native::MeshArrays<ArraySpace>& a,
+                                                           int dim) {
+  if (a.dim != dim) return std::nullopt;
+  const std::size_t nc = a.cell_count();
+  auto type_h = Kokkos::create_mirror_view_and_copy(Kokkos::HostSpace{}, a.cell_type);
+  auto off_h = Kokkos::create_mirror_view_and_copy(Kokkos::HostSpace{}, a.cell_vertex_offsets);
+  Kokkos::View<std::uint8_t*, Kokkos::HostSpace> shape_h(
+      Kokkos::view_alloc("fuse::supermesh_shape_h", Kokkos::WithoutInitializing), nc);
+  LiftedMesh<Space> out;
+  out.cell_first.assign(nc + 1, 0);
+  for (std::size_t c = 0; c < nc; ++c) {
+    const auto shape = array_shape(static_cast<native::CellType>(type_h(c)));
+    if (!shape || shape_dimension(*shape) != dim) return std::nullopt;
+    const auto corners = static_cast<std::size_t>(off_h(c + 1) - off_h(c));
+    const std::size_t count = cell_simplex_count(*shape, corners);
+    if (count == 0 || corners > 8) return std::nullopt;
+    shape_h(c) = static_cast<std::uint8_t>(*shape);
+    out.cell_first[c + 1] = out.cell_first[c] + count;
+  }
+  const std::size_t ns = out.cell_first[nc];
+  Kokkos::View<std::uint8_t*, Space> shape_d(
+      Kokkos::view_alloc("fuse::supermesh_shape", Kokkos::WithoutInitializing), nc);
+  Kokkos::deep_copy(shape_d, shape_h);
+  Kokkos::View<std::size_t*, Space> first_d(
+      Kokkos::view_alloc("fuse::supermesh_cell_first", Kokkos::WithoutInitializing), nc + 1);
+  {
+    auto first_h = Kokkos::create_mirror_view(Kokkos::WithoutInitializing, first_d);
+    for (std::size_t c = 0; c <= nc; ++c) first_h(c) = out.cell_first[c];
+    Kokkos::deep_copy(first_d, first_h);
+  }
+  const auto coords = Kokkos::create_mirror_view_and_copy(Space{}, a.vertex_coords);
+  const auto ids = Kokkos::create_mirror_view_and_copy(Space{}, a.vertex_gid);
+  const auto offsets = Kokkos::create_mirror_view_and_copy(Space{}, a.cell_vertex_offsets);
+  const auto indices = Kokkos::create_mirror_view_and_copy(Space{}, a.cell_vertex_indices);
+  out.verts = Kokkos::View<double* [4][3], Space>(
+      Kokkos::view_alloc("fuse::supermesh_verts", Kokkos::WithoutInitializing), ns);
+  out.parent = Kokkos::View<int*, Space>(
+      Kokkos::view_alloc("fuse::supermesh_parent", Kokkos::WithoutInitializing), ns);
+  Kokkos::View<double*, Space> measure_d(
+      Kokkos::view_alloc("fuse::supermesh_cell_measure", Kokkos::WithoutInitializing), nc);
+  fuse::device::lift_cells<Space>(coords, ids, offsets, indices, shape_d, first_d, dim, out.verts,
+                                  out.parent, measure_d);
+  auto measure_h = Kokkos::create_mirror_view_and_copy(Kokkos::HostSpace{}, measure_d);
+  out.measure.assign(measure_h.data(), measure_h.data() + nc);
+  return out;
+}
+
+template <class Space>
+[[nodiscard]] Result<PairSumsHost> indexed_pair_sums(const LiftedMesh<Space>& t,
+                                                     const LiftedMesh<Space>& s,
                                                      std::size_t n_rows, int dim) {
   constexpr bool kOnHost = std::is_same_v<Space, Kokkos::HostSpace>;
   using DeviceMem = Kokkos::DefaultExecutionSpace::memory_space;
   Kokkos::Profiling::ScopedRegion pairs_region("fuse::supermesh::pairs");
   using SizeView = Kokkos::View<std::size_t*, Space>;
 
-  // Source side, once: vertices, parent cells and the index.
+  // Source side, once: the boxes and the index over them.
   std::optional<Kokkos::Profiling::ScopedRegion> source_region(std::in_place, "fuse::supermesh::source_index");
-  const std::size_t ns = ss.size();
-  Kokkos::View<double* [4][3], Space> s_verts(
-      Kokkos::view_alloc("fuse::supermesh_s_verts", Kokkos::WithoutInitializing), ns);
-  Kokkos::View<int*, Space> s_parent(
-      Kokkos::view_alloc("fuse::supermesh_s_parent", Kokkos::WithoutInitializing), ns);
-  {
-    auto verts_h = Kokkos::create_mirror_view(Kokkos::WithoutInitializing, s_verts);
-    auto parent_h = Kokkos::create_mirror_view(Kokkos::WithoutInitializing, s_parent);
-    for (std::size_t i = 0; i < ns; ++i) {
-      for (int v = 0; v < 4; ++v) {
-        verts_h(i, v, 0) = ss[i].p[v].x;
-        verts_h(i, v, 1) = ss[i].p[v].y;
-        verts_h(i, v, 2) = ss[i].p[v].z;
-      }
-      parent_h(i) = static_cast<int>(ss[i].parent);
-    }
-    Kokkos::deep_copy(s_verts, verts_h);
-    Kokkos::deep_copy(s_parent, parent_h);
-  }
-  std::vector<search::Box> s_boxes;
-  s_boxes.reserve(ns);
-  for (const Simplex& s : ss) s_boxes.push_back(to_search_box(s));
+  const auto s_boxes = fuse::device::simplex_boxes<Space>(s.verts, dim);
   Result<search::BoxIndex> index = [&]() -> Result<search::BoxIndex> {
     if constexpr (kOnHost) {
-      return search::BoxIndex::build(std::move(s_boxes), search::ExecutionSpace::Host);
+      std::vector<search::Box> boxes(s_boxes.data(), s_boxes.data() + s_boxes.extent(0));
+      return search::BoxIndex::build(std::move(boxes), search::ExecutionSpace::Host);
     } else {
-      Kokkos::View<search::Box*, DeviceMem> boxes_d(
-          Kokkos::view_alloc("fuse::supermesh_s_boxes", Kokkos::WithoutInitializing), ns);
-      auto boxes_h = Kokkos::create_mirror_view(Kokkos::WithoutInitializing, boxes_d);
-      for (std::size_t i = 0; i < ns; ++i) boxes_h(i) = s_boxes[i];
-      Kokkos::deep_copy(boxes_d, boxes_h);
-      return search::BoxIndex::build_device_resident(Kokkos::View<const search::Box*, DeviceMem>(boxes_d));
+      return search::BoxIndex::build_device_resident(Kokkos::View<const search::Box*, DeviceMem>(s_boxes));
     }
   }();
   if (!index.ok()) return index.error();
-
   source_region.reset();
 
-  // Target cells own contiguous simplex ranges (`lift` emits a cell's
-  // simplices together, cells in order).
-  std::vector<std::size_t> cell_first(n_rows + 1, 0);
-  for (const Simplex& t : ts) ++cell_first[t.parent + 1];
-  for (std::size_t r = 0; r < n_rows; ++r) cell_first[r + 1] += cell_first[r];
-
+  const std::vector<std::size_t>& cell_first = t.cell_first;
   PairSumsHost out;
   out.row_offsets.assign(1, 0);
   out.row_offsets.reserve(n_rows + 1);
@@ -322,33 +428,22 @@ template <class Space>
     const std::size_t nb = cell_first[r1] - t0;
     Kokkos::Profiling::ScopedRegion batch_region("fuse::supermesh::batch");
 
-    Kokkos::View<double* [4][3], Space> t_verts(
-        Kokkos::view_alloc("fuse::supermesh_t_verts", Kokkos::WithoutInitializing), nb);
+    const auto t_verts = Kokkos::subview(t.verts, std::make_pair(t0, t0 + nb), Kokkos::ALL, Kokkos::ALL);
     Kokkos::View<std::size_t*, Space> row_simplices(
         Kokkos::view_alloc("fuse::supermesh_row_simplices", Kokkos::WithoutInitializing),
         r1 - r0 + 1);
     {
-      auto verts_h = Kokkos::create_mirror_view(Kokkos::WithoutInitializing, t_verts);
-      for (std::size_t i = 0; i < nb; ++i) {
-        for (int v = 0; v < 4; ++v) {
-          verts_h(i, v, 0) = ts[t0 + i].p[v].x;
-          verts_h(i, v, 1) = ts[t0 + i].p[v].y;
-          verts_h(i, v, 2) = ts[t0 + i].p[v].z;
-        }
-      }
-      Kokkos::deep_copy(t_verts, verts_h);
       auto rows_h = Kokkos::create_mirror_view(Kokkos::WithoutInitializing, row_simplices);
       for (std::size_t r = r0; r <= r1; ++r) rows_h(r - r0) = cell_first[r] - t0;
       Kokkos::deep_copy(row_simplices, rows_h);
     }
-    std::vector<search::Box> t_boxes;
-    t_boxes.reserve(nb);
-    for (std::size_t i = 0; i < nb; ++i) t_boxes.push_back(to_search_box(ts[t0 + i]));
+    const auto t_boxes = fuse::device::simplex_boxes<Space>(t_verts, dim);
 
     SizeView offsets;
     SizeView indices;
     if constexpr (kOnHost) {
-      const Result<search::QueryResult> q = index.value().query_boxes(t_boxes);
+      const std::vector<search::Box> boxes(t_boxes.data(), t_boxes.data() + t_boxes.extent(0));
+      const Result<search::QueryResult> q = index.value().query_boxes(boxes);
       if (!q.ok()) return q.error();
       offsets = SizeView(Kokkos::view_alloc("fuse::supermesh_offsets", Kokkos::WithoutInitializing),
                          q.value().offsets.size());
@@ -357,22 +452,17 @@ template <class Space>
       std::copy(q.value().offsets.begin(), q.value().offsets.end(), offsets.data());
       std::copy(q.value().indices.begin(), q.value().indices.end(), indices.data());
     } else {
-      Kokkos::View<search::Box*, DeviceMem> boxes_d(
-          Kokkos::view_alloc("fuse::supermesh_t_boxes", Kokkos::WithoutInitializing), nb);
-      auto boxes_h = Kokkos::create_mirror_view(Kokkos::WithoutInitializing, boxes_d);
-      for (std::size_t i = 0; i < nb; ++i) boxes_h(i) = t_boxes[i];
-      Kokkos::deep_copy(boxes_d, boxes_h);
       const Result<search::QueryResultView> q = index.value().query_boxes_device_resident(
-          Kokkos::View<const search::Box*, DeviceMem>(boxes_d));
+          Kokkos::View<const search::Box*, DeviceMem>(t_boxes));
       if (!q.ok()) return q.error();
       offsets = q.value().offsets;
       indices = q.value().indices;
     }
 
     const Kokkos::View<double*, Space> measures =
-        fuse::device::clip_measures<Space>(t_verts, s_verts, offsets, indices, dim);
+        fuse::device::clip_measures<Space>(t_verts, s.verts, offsets, indices, dim);
     const fuse::device::PairSums<Space> sums = fuse::device::pair_sums<Space>(
-        row_simplices, offsets, indices, s_parent, measures);
+        row_simplices, offsets, indices, s.parent, measures);
 
     auto row_h = Kokkos::create_mirror_view_and_copy(Kokkos::HostSpace{}, sums.row_offsets);
     auto cols_h = Kokkos::create_mirror_view_and_copy(Kokkos::HostSpace{}, sums.cols);
@@ -388,138 +478,20 @@ template <class Space>
 
 }  // namespace
 
-Result<RemapWeights> build_supermesh_weights(const MeshView& src,
-                                             const MeshView& tgt, int dim,
-                                             Conservation conservation) {
-  // Extensive normalises by the SOURCE cell's own measure (columns sum to 1,
-  // the whole source amount redistributed); every other value (Intensive,
-  // and None for a caller that has not threaded a channel's declared
-  // conservation through) uses the target-measure normalisation (rows sum
-  // to 1).
+namespace {
+
+/// The weights from the per-(target cell, source cell) sums and the cells'
+/// measures: normalisation by the convention, the negligible-overlap floor,
+/// and the coverage audit. Shared by every lift and every pair search.
+[[nodiscard]] Result<RemapWeights> assemble_weights(const PairSumsHost& pairs,
+                                                    const std::vector<double>& src_m,
+                                                    const std::vector<double>& tgt_m,
+                                                    std::size_t n_rows, std::size_t n_cols,
+                                                    int dim, Conservation conservation) {
   const bool extensive = conservation == Conservation::Extensive;
-  if (dim < 1 || dim > 3) {
-    return Failure{"E-REMAP-DIM",
-                   "supermesh weights are defined for entity dimension 1, 2 "
-                   "or 3, not " +
-                       std::to_string(dim)};
-  }
-
-  // Kokkos profiling regions name the builder's phases for a Kokkos tool
-  // (kokkos-tools' space-time-stack, say); they cost nothing without one.
-  Kokkos::Profiling::ScopedRegion build_region("fuse::supermesh::build");
-  auto s_lift = [&] {
-    Kokkos::Profiling::ScopedRegion region("fuse::supermesh::lift");
-    return lift(src, dim, "source");
-  }();
-  if (!s_lift.ok()) return s_lift.error();
-  auto t_lift = [&] {
-    Kokkos::Profiling::ScopedRegion region("fuse::supermesh::lift");
-    return lift(tgt, dim, "target");
-  }();
-  if (!t_lift.ok()) return t_lift.error();
-  const std::vector<Simplex>& ss = s_lift.value().simplices;
-  const std::vector<Simplex>& ts = t_lift.value().simplices;
-
-  // The 2D kernel is PLANAR: it clips in (x, y) and ignores z. Handed a
-  // surface embedded in three-space -- a codimension-1 mesh, the box skin for
-  // instance -- it would silently return the measure of the shadow on the
-  // xy-plane, which is a plausible number and the wrong one. Reject instead.
-  //
-  // Supporting it properly needs a surface parameterisation (or great-circle
-  // geometry for the spherical case, which is what the TempestRemap tier is
-  // for), not a different clipper.
-  if (dim == 2) {
-    const auto out_of_plane = [](const std::vector<Simplex>& v) {
-      double zlo = 0.0, zhi = 0.0;
-      bool first = true;
-      for (const Simplex& s : v) {
-        for (int k = 0; k <= 2; ++k) {
-          const double z = s.p[k].z;
-          if (first) { zlo = zhi = z; first = false; }
-          zlo = std::min(zlo, z);
-          zhi = std::max(zhi, z);
-        }
-      }
-      return zhi - zlo;
-    };
-    const double spread = std::max(out_of_plane(ss), out_of_plane(ts));
-    if (spread > 0.0) {
-      return Failure{
-          "E-REMAP-NONPLANAR",
-          "the 2D supermesh kernel clips in the xy-plane, and these surfaces "
-          "span " + std::to_string(spread) +
-              " in z. Projecting them would return the measure of their "
-              "shadow, which is a plausible wrong answer; a surface pair needs "
-              "a parameterisation (or great-circle geometry on the sphere, "
-              "which the TempestRemap tier provides)"};
-    }
-  }
-
-  // The 1D kernel (`intersect`'s `dim == 1` branch) is a single coordinate
-  // subtraction, with no analogue of the check just above.
-  // Reading `.x` unconditionally has two silent failure modes: a
-  // line laid out along y or z has every pair of "intervals" degenerate to
-  // the SAME constant x, so every overlap computes to exactly 0 -- an
-  // EMPTY matrix returned as SUCCESS, indistinguishable from a target
-  // field correctly left at zero; and a genuinely diagonal line would have
-  // its x-SHADOW measured instead of its own length, a plausible but wrong
-  // number for exactly the reason the dim == 2 check above refuses
-  // projection rather than risk it.
-  //
-  // Both are closed the SAME way: find the single coordinate axis along
-  // which these segments actually vary (not necessarily x -- a beam laid
-  // out along y or z is handled, matching
-  // `build_consistent_interp_weights_1d`'s own axis choice,
-  // consistent_interp.hpp), and refuse outright, the SAME way the dim == 2
-  // check does, when the segments are not aligned with any SINGLE
-  // coordinate axis -- i.e. when projecting onto the chosen axis would
-  // measure a shadow, not a length.
-  int axis1d = 0;
-  if (dim == 1) {
-    double lo[3], hi[3];
-    bool first = true;
-    const auto fold = [&](const std::vector<Simplex>& v) {
-      for (const Simplex& s : v) {
-        for (int vtx = 0; vtx <= 1; ++vtx) {
-          for (int k = 0; k < 3; ++k) {
-            const double c = coord(s.p[vtx], k);
-            if (first) { lo[k] = hi[k] = c; }
-            lo[k] = std::min(lo[k], c);
-            hi[k] = std::max(hi[k], c);
-          }
-          first = false;
-        }
-      }
-    };
-    fold(ss);
-    fold(ts);
-    double spread[3] = {hi[0] - lo[0], hi[1] - lo[1], hi[2] - lo[2]};
-    for (int k = 1; k < 3; ++k) {
-      if (spread[k] > spread[axis1d]) axis1d = k;
-    }
-    const double diameter = spread[axis1d];
-    const double tol = std::max(diameter, 1.0) * supermesh_detail::kSupermeshCoverageTol;
-    int nonzero_axes = 0;
-    for (int k = 0; k < 3; ++k) {
-      if (spread[k] > tol) ++nonzero_axes;
-    }
-    if (nonzero_axes > 1) {
-      return Failure{
-          "E-REMAP-NONPLANAR",
-          "the 1D supermesh kernel clips along a single coordinate axis, and "
-          "these segments vary along more than one (spread x=" +
-              std::to_string(spread[0]) + " y=" + std::to_string(spread[1]) +
-              " z=" + std::to_string(spread[2]) +
-              "). Projecting onto one axis would measure the segments' "
-              "SHADOW, not their own length -- a plausible wrong answer; a "
-              "non-axis-aligned 1D interface needs an arc-length "
-              "parameterisation, not a coordinate subtraction"};
-    }
-  }
-
   RemapWeights w;
-  w.n_rows = tgt.entity_count(dim);
-  w.n_cols = src.entity_count(dim);
+  w.n_rows = n_rows;
+  w.n_cols = n_cols;
   w.order = 1;
 
   // --- the negligible-overlap floor ----------------------------------------
@@ -549,74 +521,6 @@ Result<RemapWeights> build_supermesh_weights(const MeshView& src,
   // audit (`kCoverageTol` there), so the two paths reject on the same
   // threshold, and unit-testable directly (test/backend/supermesh_test.cpp).
 
-  // Accumulated supermesh measure per (target cell, source cell), held as
-  // one sparse row per target cell (`PairSumsHost`), never as a dense
-  // n_rows x n_cols matrix: the supermesh of two resolved meshes is extremely
-  // sparse. Every `dim >= 2` pair takes the indexed pipeline
-  // (`indexed_pair_sums`, above) on the host or, under
-  // `FUSE_EXECUTION_SPACE=device`, on the device: the same index query, clip
-  // and per-row summation code, so the two give the same bits. The nested
-  // O(n_t * n_s) loop below stays as the reference the index must reproduce
-  // (`FUSE_SUPERMESH_HOST_BRUTE_FORCE`, host_brute_force_forced, above) and
-  // for `dim == 1` (`indexed_pair_sums`'s own comment states why). Each path
-  // adds a pair's measures in the same order -- target simplices in order,
-  // each target's candidates in ascending source order -- so which one ran
-  // does not change a bit of the weights.
-  const auto space_r = search::resolve_execution_space();
-  if (!space_r.ok()) return space_r.error();
-  const bool on_device = space_r.value() == search::ExecutionSpace::Device;
-  const bool indexed = dim >= 2 && (on_device || !host_brute_force_forced());
-
-  PairSumsHost pairs;
-  if (indexed) {
-    Result<PairSumsHost> r =
-        on_device ? indexed_pair_sums<Kokkos::DefaultExecutionSpace::memory_space>(ts, ss, w.n_rows, dim)
-                  : indexed_pair_sums<Kokkos::HostSpace>(ts, ss, w.n_rows, dim);
-    if (!r.ok()) return r.error();
-    pairs = std::move(r).value();
-  } else {
-    // Brute force over bounding-box-compatible pairs: the 1D path always
-    // (axis1d has no indexed analogue, see above), or any dimension when
-    // `FUSE_SUPERMESH_HOST_BRUTE_FORCE` forces the reference. O(n_t * n_s)
-    // box tests -- the honest reference: exact, no tuning parameter, and
-    // the candidate set a spatial index must reproduce exactly.
-    std::map<std::pair<std::size_t, std::size_t>, double> acc;
-    for (const Simplex& t : ts) {
-      for (const Simplex& s : ss) {
-        if (!boxes_overlap(t, s, dim, axis1d)) continue;
-        const double m = intersect(t, s, dim, axis1d);
-        // A pair whose boxes overlap but whose cells only touch has m == 0;
-        // it is no overlap and must not become a matrix entry.
-        if (m <= 0.0) continue;
-        acc[{t.parent, s.parent}] += m;
-      }
-    }
-    pairs.row_offsets.assign(w.n_rows + 1, 0);
-    pairs.cols.reserve(acc.size());
-    pairs.sums.reserve(acc.size());
-    for (const auto& [key, measure] : acc) {
-      ++pairs.row_offsets[key.first + 1];
-      pairs.cols.push_back(static_cast<int>(key.second));
-      pairs.sums.push_back(measure);
-    }
-    for (std::size_t r = 0; r < w.n_rows; ++r) pairs.row_offsets[r + 1] += pairs.row_offsets[r];
-  }
-
-  // Each cell's measure, once. For dim >= 2 it is the sum of the cell's own
-  // simplices' measures (lift, above), so the audit compares the overlaps with
-  // the solid that was clipped; a 1D segment's length is the view's own.
-  std::vector<double> src_m;
-  std::vector<double> tgt_m;
-  if (dim >= 2) {
-    src_m = s_lift.value().measure;
-    tgt_m = t_lift.value().measure;
-  } else {
-    Kokkos::Profiling::ScopedRegion region("fuse::supermesh::measures");
-    src_m.resize(w.n_cols);
-    tgt_m.resize(w.n_rows);
-    for (std::size_t i = 0; i < w.n_cols; ++i) src_m[i] = src.measure(dim, i);
-    for (std::size_t j = 0; j < w.n_rows; ++j) tgt_m[j] = tgt.measure(dim, j);
-  }
   Kokkos::Profiling::ScopedRegion assemble_region("fuse::supermesh::assemble_and_audit");
 
   // --- assemble, and audit while assembling --------------------------------
@@ -771,6 +675,229 @@ Result<RemapWeights> build_supermesh_weights(const MeshView& src,
   // Extensive matrix should not expect it to mean "bound preserving" there.
   w.monotone = (w.min_weight >= 0.0) && (w.max_row_defect <= 1e-12);
   return w;
+}
+
+/// The nested O(n_t * n_s) reference loop with `std::map` accumulation, for
+/// lifted simplices on the host.
+[[nodiscard]] PairSumsHost nested_pair_sums(const std::vector<Simplex>& ts,
+                                            const std::vector<Simplex>& ss, std::size_t n_rows,
+                                            int dim, int axis1d) {
+  PairSumsHost pairs;
+  // Brute force over bounding-box-compatible pairs: the 1D path always
+  // (axis1d has no indexed analogue, see above), or any dimension when
+  // `FUSE_SUPERMESH_HOST_BRUTE_FORCE` forces the reference. O(n_t * n_s)
+  // box tests -- the honest reference: exact, no tuning parameter, and
+  // the candidate set a spatial index must reproduce exactly.
+  std::map<std::pair<std::size_t, std::size_t>, double> acc;
+  for (const Simplex& t : ts) {
+    for (const Simplex& s : ss) {
+      if (!boxes_overlap(t, s, dim, axis1d)) continue;
+      const double m = intersect(t, s, dim, axis1d);
+      // A pair whose boxes overlap but whose cells only touch has m == 0;
+      // it is no overlap and must not become a matrix entry.
+      if (m <= 0.0) continue;
+      acc[{t.parent, s.parent}] += m;
+    }
+  }
+  pairs.row_offsets.assign(n_rows + 1, 0);
+  pairs.cols.reserve(acc.size());
+  pairs.sums.reserve(acc.size());
+  for (const auto& [key, measure] : acc) {
+    ++pairs.row_offsets[key.first + 1];
+    pairs.cols.push_back(static_cast<int>(key.second));
+    pairs.sums.push_back(measure);
+  }
+  for (std::size_t r = 0; r < n_rows; ++r) pairs.row_offsets[r + 1] += pairs.row_offsets[r];
+  return pairs;
+}
+
+/// Lifts a view on `Space`: from its mesh arrays when it is a
+/// `native::NativeMeshView` whose cells all have a table here (the kernel,
+/// no per-cell calls), otherwise cell by cell through the view.
+template <class Space>
+[[nodiscard]] Result<LiftedMesh<Space>> make_lifted(const MeshView& m, int dim, const char* which) {
+  Kokkos::Profiling::ScopedRegion region("fuse::supermesh::lift");
+  if (const auto* nv = dynamic_cast<const native::NativeMeshView*>(&m)) {
+    auto arrays = lift_arrays<Space>(nv->device_arrays(), dim);
+    if (arrays) return std::move(*arrays);
+  }
+  auto l = lift(m, dim, which);
+  if (!l.ok()) return l.error();
+  return pack_lifted<Space>(l.value());
+}
+
+/// The dim >= 2 supermesh from two lifted meshes on `Space`.
+template <class Space>
+[[nodiscard]] Result<RemapWeights> build_from_lifted(const LiftedMesh<Space>& s,
+                                                     const LiftedMesh<Space>& t,
+                                                     std::size_t n_rows, std::size_t n_cols,
+                                                     int dim, Conservation conservation,
+                                                     bool brute_force) {
+  if (dim == 2) {
+    const double spread = std::max(fuse::device::z_spread<Space>(s.verts),
+                                   fuse::device::z_spread<Space>(t.verts));
+    if (spread > 0.0) {
+      return Failure{
+          "E-REMAP-NONPLANAR",
+          "the 2D supermesh kernel clips in the xy-plane, and these surfaces "
+          "span " + std::to_string(spread) +
+              " in z. Projecting them would return the measure of their "
+              "shadow, which is a plausible wrong answer; a surface pair needs "
+              "a parameterisation (or great-circle geometry on the sphere, "
+              "which the TempestRemap tier provides)"};
+    }
+  }
+  PairSumsHost pairs;
+  if (brute_force) {
+    pairs = nested_pair_sums(unpack_lifted(t, dim), unpack_lifted(s, dim), n_rows, dim, 0);
+  } else {
+    Result<PairSumsHost> r = indexed_pair_sums<Space>(t, s, n_rows, dim);
+    if (!r.ok()) return r.error();
+    pairs = std::move(r).value();
+  }
+  return assemble_weights(pairs, s.measure, t.measure, n_rows, n_cols, dim, conservation);
+}
+
+template <class Space>
+[[nodiscard]] Result<RemapWeights> build_indexed(const MeshView& src, const MeshView& tgt, int dim,
+                                                 Conservation conservation, bool brute_force) {
+  auto s = make_lifted<Space>(src, dim, "source");
+  if (!s.ok()) return s.error();
+  auto t = make_lifted<Space>(tgt, dim, "target");
+  if (!t.ok()) return t.error();
+  return build_from_lifted<Space>(s.value(), t.value(), tgt.entity_count(dim),
+                                  src.entity_count(dim), dim, conservation, brute_force);
+}
+
+[[nodiscard]] Result<RemapWeights> refuse_dim(int dim) {
+  return Failure{"E-REMAP-DIM",
+                 "supermesh weights are defined for entity dimension 1, 2 "
+                 "or 3, not " +
+                     std::to_string(dim)};
+}
+
+}  // namespace
+
+Result<RemapWeights> build_supermesh_weights(const MeshView& src,
+                                             const MeshView& tgt, int dim,
+                                             Conservation conservation) {
+  if (dim < 1 || dim > 3) return refuse_dim(dim);
+  // Kokkos profiling regions name the builder's phases for a Kokkos tool
+  // (kokkos-tools' space-time-stack, say); they cost nothing without one.
+  Kokkos::Profiling::ScopedRegion build_region("fuse::supermesh::build");
+
+  // Every `dim >= 2` pair takes the indexed pipeline (`indexed_pair_sums`)
+  // on the host or, under `FUSE_EXECUTION_SPACE=device`, on the device: the
+  // same lift, index query, clip and per-row summation code, so the two give
+  // the same bits. The nested O(n_t * n_s) loop stays as the reference the
+  // index must reproduce (`FUSE_SUPERMESH_HOST_BRUTE_FORCE`) and for
+  // `dim == 1` (`indexed_pair_sums`'s own comment states why). Each path adds
+  // a pair's measures in the same order, so which one ran does not change a
+  // bit of the weights.
+  const auto space_r = search::resolve_execution_space();
+  if (!space_r.ok()) return space_r.error();
+  const bool on_device = space_r.value() == search::ExecutionSpace::Device;
+  if (dim >= 2) {
+    return on_device
+               ? build_indexed<Kokkos::DefaultExecutionSpace::memory_space>(src, tgt, dim,
+                                                                            conservation, false)
+               : build_indexed<Kokkos::HostSpace>(src, tgt, dim, conservation,
+                                                  host_brute_force_forced());
+  }
+
+  auto s_lift = lift(src, dim, "source");
+  if (!s_lift.ok()) return s_lift.error();
+  auto t_lift = lift(tgt, dim, "target");
+  if (!t_lift.ok()) return t_lift.error();
+  const std::vector<Simplex>& ss = s_lift.value().simplices;
+  const std::vector<Simplex>& ts = t_lift.value().simplices;
+
+  int axis1d = 0;
+  if (dim == 1) {
+    double lo[3], hi[3];
+    bool first = true;
+    const auto fold = [&](const std::vector<Simplex>& v) {
+      for (const Simplex& s : v) {
+        for (int vtx = 0; vtx <= 1; ++vtx) {
+          for (int k = 0; k < 3; ++k) {
+            const double c = coord(s.p[vtx], k);
+            if (first) { lo[k] = hi[k] = c; }
+            lo[k] = std::min(lo[k], c);
+            hi[k] = std::max(hi[k], c);
+          }
+          first = false;
+        }
+      }
+    };
+    fold(ss);
+    fold(ts);
+    double spread[3] = {hi[0] - lo[0], hi[1] - lo[1], hi[2] - lo[2]};
+    for (int k = 1; k < 3; ++k) {
+      if (spread[k] > spread[axis1d]) axis1d = k;
+    }
+    const double diameter = spread[axis1d];
+    const double tol = std::max(diameter, 1.0) * supermesh_detail::kSupermeshCoverageTol;
+    int nonzero_axes = 0;
+    for (int k = 0; k < 3; ++k) {
+      if (spread[k] > tol) ++nonzero_axes;
+    }
+    if (nonzero_axes > 1) {
+      return Failure{
+          "E-REMAP-NONPLANAR",
+          "the 1D supermesh kernel clips along a single coordinate axis, and "
+          "these segments vary along more than one (spread x=" +
+              std::to_string(spread[0]) + " y=" + std::to_string(spread[1]) +
+              " z=" + std::to_string(spread[2]) +
+              "). Projecting onto one axis would measure the segments' "
+              "SHADOW, not their own length -- a plausible wrong answer; a "
+              "non-axis-aligned 1D interface needs an arc-length "
+              "parameterisation, not a coordinate subtraction"};
+    }
+  }
+
+  const PairSumsHost pairs = nested_pair_sums(ts, ss, tgt.entity_count(dim), dim, axis1d);
+  // A 1D segment's length is the view's own.
+  std::vector<double> src_m(src.entity_count(dim));
+  std::vector<double> tgt_m(tgt.entity_count(dim));
+  for (std::size_t i = 0; i < src_m.size(); ++i) src_m[i] = src.measure(dim, i);
+  for (std::size_t j = 0; j < tgt_m.size(); ++j) tgt_m[j] = tgt.measure(dim, j);
+  return assemble_weights(pairs, src_m, tgt_m, tgt.entity_count(dim), src.entity_count(dim), dim,
+                          conservation);
+}
+
+Result<RemapWeights> build_supermesh_weights(const native::MeshArrays<Kokkos::HostSpace>& src,
+                                             const native::MeshArrays<Kokkos::HostSpace>& tgt,
+                                             int dim, Conservation conservation) {
+  if (dim < 2 || dim > 3) return refuse_dim(dim);
+  Kokkos::Profiling::ScopedRegion build_region("fuse::supermesh::build");
+  const auto space_r = search::resolve_execution_space();
+  if (!space_r.ok()) return space_r.error();
+  const bool on_device = space_r.value() == search::ExecutionSpace::Device;
+  const auto run = [&](auto space_tag) -> Result<RemapWeights> {
+    using Space = decltype(space_tag);
+    std::optional<LiftedMesh<Space>> lifted[2];
+    {
+      Kokkos::Profiling::ScopedRegion region("fuse::supermesh::lift");
+      lifted[0] = lift_arrays<Space>(src, dim);
+      lifted[1] = lift_arrays<Space>(tgt, dim);
+    }
+    for (int k = 0; k < 2; ++k) {
+      if (!lifted[k]) {
+        return Failure{"E-REMAP-NOGEOMETRY",
+                       std::string{k == 0 ? "source" : "target"} +
+                           " mesh arrays are of dimension " +
+                           std::to_string(k == 0 ? src.dim : tgt.dim) +
+                           " or hold a cell type the array lift has no table for (it "
+                           "takes triangles and quadrilaterals in 2D, tetrahedra, "
+                           "pyramids, prisms and hexahedra in 3D); a dimension-" +
+                           std::to_string(dim) + " supermesh needs one of those"};
+      }
+    }
+    return build_from_lifted<Space>(*lifted[0], *lifted[1], tgt.cell_count(), src.cell_count(),
+                                    dim, conservation, !on_device && host_brute_force_forced());
+  };
+  return on_device ? run(Kokkos::DefaultExecutionSpace::memory_space{})
+                   : run(Kokkos::HostSpace{});
 }
 
 }  // namespace fuse

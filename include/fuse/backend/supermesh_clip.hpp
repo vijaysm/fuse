@@ -508,12 +508,13 @@ namespace fuse::device {
 /// same inputs whatever the thread layout, so the measures are bitwise those
 /// of a sequential loop over the CSR. `OffsetView` and `IndexView` are any
 /// rank-1 integer views in `Space` (the supermesh passes the `std::size_t`
-/// CSR `fuse::search::BoxIndex` returns).
-template <class Space, class OffsetView, class IndexView>
-[[nodiscard]] Kokkos::View<double*, Space> clip_measures(
-    const Kokkos::View<double* [4][3], Space>& t_verts,
-    const Kokkos::View<double* [4][3], Space>& s_verts, const OffsetView& offsets,
-    const IndexView& src_index, int dim) {
+/// CSR `fuse::search::BoxIndex` returns); `TVerts`/`SVerts` are any rank-3
+/// `[n][4][3]` views in `Space`, a batch's subview included.
+template <class Space, class TVerts, class SVerts, class OffsetView, class IndexView>
+[[nodiscard]] Kokkos::View<double*, Space> clip_measures(const TVerts& t_verts,
+                                                         const SVerts& s_verts,
+                                                         const OffsetView& offsets,
+                                                         const IndexView& src_index, int dim) {
   using ExecSpace = typename Space::execution_space;
   using Policy = Kokkos::RangePolicy<ExecSpace, Kokkos::IndexType<std::int64_t>>;
   const auto nt = static_cast<std::int64_t>(t_verts.extent(0));

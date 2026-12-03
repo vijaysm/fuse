@@ -44,9 +44,16 @@
 /// else. That is the floor; higher order on the
 /// sphere is what the TempestRemap tier adds.
 
+#include <Kokkos_Core.hpp>
+
 #include "fuse/backend/mesh_view.hpp"
 #include "fuse/backend/remap_plan.hpp"
 #include "fuse/base/result.hpp"
+
+namespace fuse::native {
+template <class MemorySpace>
+struct MeshArrays;
+}  // namespace fuse::native
 
 namespace fuse {
 
@@ -60,5 +67,18 @@ namespace fuse {
                                                            const MeshView& tgt,
                                                            int dim,
                                                            Conservation conservation = Conservation::None);
+
+/// The same weights from mesh arrays (`fuse::native::MeshArrays`, host
+/// memory): the cells are lifted to simplices by a Kokkos kernel on the
+/// execution space `FUSE_EXECUTION_SPACE` selects, with no per-cell calls, so
+/// a large mesh exported in bulk (the MOAB backend's `moab_mesh_arrays`, say)
+/// is lifted on the device. Bitwise the result of the `MeshView` overload on
+/// a view of the same cells. Dimension 2 (triangles, quadrilaterals) or 3
+/// (tetrahedra, pyramids, prisms, hexahedra); refuses `E-REMAP-NOGEOMETRY`
+/// for any other cell type and `E-REMAP-DIM` for another dimension.
+[[nodiscard]] Result<RemapWeights> build_supermesh_weights(
+    const native::MeshArrays<Kokkos::HostSpace>& src,
+    const native::MeshArrays<Kokkos::HostSpace>& tgt, int dim,
+    Conservation conservation = Conservation::None);
 
 }  // namespace fuse

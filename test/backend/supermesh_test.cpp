@@ -24,6 +24,7 @@
 #include <gtest/gtest.h>
 
 #include "fuse/backend/cell_simplices.hpp"
+#include "fuse/backend/native_mesh.hpp"
 
 #include "fuse/backend/remap_plan.hpp"
 #include "fuse/backend/serial_backend.hpp"
@@ -2192,6 +2193,81 @@ TEST(Supermesh, NonPlanarHexMeshesOverlapUnderTheFixedTable) {
   const auto r = fuse::build_supermesh_weights(src, tgt, 3);
   ASSERT_FALSE(r.ok()) << "the fixed table's overlap should exceed the audit tolerance";
   EXPECT_EQ(r.error().code, "E-REMAP-INTX") << r.error().message;
+}
+
+namespace {
+
+/// The jittered grid as native mesh arrays: the same vertices, ids and
+/// corner lists, for the array lift.
+fuse::native::MeshArrays<Kokkos::HostSpace> arrays_of(const JitteredHexGrid& g) {
+  fuse::native::NativeMeshBuilder b(3);
+  for (std::size_t v = 0; v < g.entity_count(0); ++v) {
+    const fuse::Point p = g.centroid(0, v);
+    (void)b.add_vertex(static_cast<std::int64_t>(g.global_id(0, v)), p.x, p.y, p.z, 0, true);
+  }
+  for (std::size_t c = 0; c < g.entity_count(3); ++c) {
+    const auto cv = g.cell_vertices(3, c);
+    EXPECT_TRUE(cv.ok());
+    std::vector<int> corners(cv.value().vertices.begin(), cv.value().vertices.end());
+    (void)b.add_cell(fuse::native::CellType::Hex, corners, static_cast<std::int64_t>(c), 0, true);
+  }
+  auto built = b.build();
+  EXPECT_TRUE(built.ok()) << (built.ok() ? "" : built.error().message);
+  return built.value();
+}
+
+}  // namespace
+
+TEST(Supermesh, ArrayLiftMatchesThePerCellLiftBitwise) {
+  // The array lift (a kernel over mesh arrays) against the per-cell lift
+  // (MeshView calls) on the same non-planar hex cells: same simplices, same
+  // measures, so the same weights to the bit -- through the MeshArrays
+  // overload and through a NativeMeshView, which takes the array lift.
+  const JitteredHexGrid src(4, 0.2, 11, /*corners=*/true);
+  const JitteredHexGrid tgt(5, 0.2, 23, /*corners=*/true);
+  const auto per_cell = fuse::build_supermesh_weights(src, tgt, 3);
+  ASSERT_TRUE(per_cell.ok()) << per_cell.error().code << ": " << per_cell.error().message;
+
+  const auto src_arrays = arrays_of(src);
+  const auto tgt_arrays = arrays_of(tgt);
+  const auto from_arrays = fuse::build_supermesh_weights(src_arrays, tgt_arrays, 3);
+  ASSERT_TRUE(from_arrays.ok()) << from_arrays.error().code << ": " << from_arrays.error().message;
+  expect_bitwise_equal(per_cell.value(), from_arrays.value(), "MeshArrays overload");
+
+  auto src_view = fuse::native::NativeMeshView::create_from_host(src_arrays, 0);
+  auto tgt_view = fuse::native::NativeMeshView::create_from_host(tgt_arrays, 0);
+  ASSERT_TRUE(src_view.ok() && tgt_view.ok());
+  const auto native = fuse::build_supermesh_weights(*src_view.value(), *tgt_view.value(), 3);
+  ASSERT_TRUE(native.ok()) << native.error().code << ": " << native.error().message;
+  expect_bitwise_equal(per_cell.value(), native.value(), "NativeMeshView");
+}
+
+TEST(SupermeshDevice, ArrayLiftOnTheDeviceMatchesTheHostBitwise) {
+  // The array lift and the whole pipeline on the device against the host:
+  // one kernel, one clip and one summation order on both.
+  const JitteredHexGrid src(4, 0.2, 11, /*corners=*/true);
+  const JitteredHexGrid tgt(5, 0.2, 23, /*corners=*/true);
+  const auto src_arrays = arrays_of(src);
+  const auto tgt_arrays = arrays_of(tgt);
+  fuse::RemapWeights host_w;
+  {
+    SupermeshExecutionSpaceEnvGuard guard("host");
+    const auto r = fuse::build_supermesh_weights(src_arrays, tgt_arrays, 3);
+    ASSERT_TRUE(r.ok()) << r.error().code << ": " << r.error().message;
+    host_w = r.value();
+  }
+  fuse::RemapWeights device_w;
+  {
+    SupermeshExecutionSpaceEnvGuard guard("device");
+    const auto r = fuse::build_supermesh_weights(src_arrays, tgt_arrays, 3);
+    ASSERT_TRUE(r.ok()) << r.error().code << ": " << r.error().message;
+    device_w = r.value();
+  }
+  report_device_difference(host_w, device_w, "array lift");
+  expect_device_matches_host(host_w, device_w);
+#if !FUSE_FP_REPRODUCIBLE
+  GTEST_SKIP() << "FUSE_FP_REPRODUCIBLE=0: bitwise host/device equality is not promised";
+#endif
 }
 
 // ===========================================================================

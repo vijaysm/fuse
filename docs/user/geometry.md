@@ -685,6 +685,10 @@ solid that was clipped (`Supermesh.NonPlanarHexMeshesAreExactlyConservativeUnder
 the fixed table on the same jittered pair is refused, as the sahex meshes were).
 The split needs the cell's corners (`MeshView::cell_vertices`) and its
 vertices' global ids; a view without corners falls back to `simplex_points`.
+A native mesh is
+lifted to simplices in a Kokkos kernel on the same execution space as the rest
+of the build (`build_supermesh_weights` also takes `fuse::native::MeshArrays`
+directly), with the same result to the bit as the per-cell lift.
 
 Higher-order cells are refused, not linearised: a 20- or 27-node hexahedron's
 corners describe a different, straight-sided cell, so the MOAB backend reports

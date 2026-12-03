@@ -162,8 +162,17 @@ MOAB-backed meshes stay host-resident; their weights are built on the host and m
   in batches of whole cells (2^22 simplices by default, `FUSE_SUPERMESH_BATCH_SIMPLICES` overrides),
   which bounds the candidate CSR in memory; a row never spans two batches, so the batch size does
   not change a bit (`Supermesh.TargetBatchSizeLeavesTheWeightsBitwiseUnchanged`). Only the summed
-  rows return to the host, where the weights are normalised and audited as before (each cell's
-  `MeshView::measure` read once). The builder's phases are Kokkos profiling regions
+  rows return to the host, where the weights are normalised and audited as before.
+  **The lift.** 3D cells are cut by the conforming split (`conforming_simplex_corners`,
+  cell_simplices.hpp: every quadrilateral face along the diagonal through its lowest global vertex
+  id, Dompierre et al. 1999), and each cell's measure is the sum of its simplices' measures, so the
+  coverage audit checks the solid that was clipped. A `native::NativeMeshView`, and the
+  `build_supermesh_weights(MeshArrays, MeshArrays, ...)` overload, are lifted by a Kokkos kernel
+  (`fuse::device::lift_cells`, `include/fuse/backend/supermesh_lift.hpp`) on the build's execution
+  space straight from the mesh arrays, with the boxes formed on the same space; any other view is
+  lifted cell by cell through `MeshView` and copied there. The two lifts give the same simplices and
+  measures to the bit (`Supermesh.ArrayLiftMatchesThePerCellLiftBitwise`,
+  `SupermeshDevice.ArrayLiftOnTheDeviceMatchesTheHostBitwise`). The builder's phases are Kokkos profiling regions
   (`fuse::supermesh::lift`, `::pairs`, `::source_index`, `::batch`, `::measures`,
   `::assemble_and_audit`), so kokkos-tools' space-time-stack reports the host phases next to the
   device kernels.
@@ -419,9 +428,7 @@ than a different algorithm. The algorithm is r3d's (Powell and Abel 2015).
 
 - The 1D supermesh case stays on the host nested loop in every execution space: the index's box
   test has no `axis1d` analogue (see the Supermesh item above).
-- Lifting a mesh to simplices and reading its cell measures run serially through `MeshView`'s
-  per-cell calls, about half of a device supermesh build on a 4M-hexahedron MOAB mesh (see
-  "Measurements"). A device-callable or batched `MeshView` access would remove it.
+- A `MeshView` other than `NativeMeshView` is still lifted cell by cell on the host.
 - In one kokkos-tools run on the 80^3 -> 107^3 pair, ArborX's first-pass exclusive scan took 11 s
   on the device against a 2.2 s whole build without the tool; not yet explained.
 - `MeshView::measure()` has no device-callable form: the distributed nodal remap's H^T input gather
