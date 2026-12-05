@@ -220,6 +220,10 @@ cmake -S . -B build -DFUSE_ENABLE_MPI=ON -DFUSE_MPI_DYNAMIC_PROBE_RUNS=3 -DFUSE_
 - If the probe cannot run at all (typically a login node where `mpiexec` needs an allocation), the
   mode stays enabled and every test reports for itself.
 
+See [](multiple-executables.md#which-mpi-this-depends-on) for the specific MPI builds measured so
+far, including one (Cray MPICH on a Slingshot interconnect) where `MPI_Comm_accept` segfaults
+outright rather than merely hanging -- the probe above catches that too, the same way.
+
 The launcher-style MPMD mode needs only `MPI_APPNUM`, which every MPI provides, and is never gated by
 this probe.
 
