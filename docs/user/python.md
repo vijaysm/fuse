@@ -1384,21 +1384,135 @@ Codes you are likely to meet, and what to do:
 
 The full code list is in [](troubleshooting.md).
 
+## Restart to disk
+
+`Session.write_restart_point(path, time, period_index, layout=pfuse.FileLayout.
+SeparateMeshAndPoints, point_label="", collective=False)` and `Session.restore_restart_point
+(path, layout=..., point_label="", allow_accelerator_reset_on_mismatch=False, collective=False)`
+bind `fuse::write_restart_point()`/`restore_restart_point()` ([](restart.md)) for the
+non-collective case: `time` accepts anything `pfuse.rational()` does,
+`restore_restart_point()` returns `(time, period_index, any_accelerator_reset)`, and both are
+refused before doing anything else while a period coroutine is outstanding
+(`E-RESTART-MID-PERIOD`) -- the SAME refusal a native caller gets, inherited rather than
+re-implemented. The `collective=True` case is different and is covered on its own below: it
+does not go through `write_restart_point()`/`restore_restart_point()` at all, because those
+functions cannot be called collectively (see below).
+
+A `pfuse.Component` subclass restarts by implementing `write_restart(self, writer)`/
+`read_restart(self, reader)` (Form A), inferred from their presence exactly the way
+`save_state`/`restore_state` already infer rollback support -- a component with neither method
+writes and restores nothing, which is the honest, successful default `fuse::Component` itself
+documents. `writer`/`reader` are `pfuse.RestartWriter`/`RestartReader`:
+
+```python
+class Slab(pfuse.Component):
+    def write_restart(self, writer):
+        writer.put_field("out", self._ids, self.out)       # float64 or int64 array
+        writer.put_scalar("sweeps", self.sweeps)            # Python int or float
+
+    def read_restart(self, reader):
+        reader.get_field("out", self._ids, self.out)        # written in place
+        self.sweeps, _ = reader.get_scalar("sweeps", dtype="int64")
+```
+
+`put_field(name, ids, values, components=1, declared_global_size=None)` and `get_field(name,
+ids, out, components=1, conversion=pfuse.ReadConversion.Exact)` take `ids` as an `int64` numpy
+array and `values`/`out` as `float64` or `int64`; `declared_global_size` defaults to `len(ids)`,
+correct at a single rank. `put_scalar`/`get_scalar(name, dtype="float64")` accept/return a plain
+Python `int` or `float`; `put_scalar_rational`/`get_scalar_rational` take/return a
+`pfuse.Rational`; `put_blob`/`get_blob` take/return `bytes` plus a version (Form B, bound the
+same inferred way through `save_restart_blob`/`load_restart_blob`). `get_field`/`get_scalar`
+return a `pfuse.ReadConversionReport` (`converted_any`, `max_absolute_change`, `changed_count`).
+
+`collective=True` writes through the MPI collective writer, over `RunnerConfig.
+base_communicator` set at `initialize()` -- every rank of that communicator calls it together,
+with identical arguments. Scope matches the C++ writer exactly: `float64`/`int64` fields only,
+`FileLayout.SeparateMeshAndPoints` only, no collective scalars/rationals/blobs -- which rules
+out `time`/`period_index` too, since those are scalars in every restart point FUSE writes.
+A collective point therefore carries field data ONLY: `write_restart_point(..., collective=
+True)` writes just the components' own fields (no clock, no period), and the matching
+`restore_restart_point(path, ..., collective=True)` returns `(None, None,
+any_accelerator_reset)` rather than a real time/period_index -- track the period yourself if
+you need it (`restart.md`'s "Collective writer scope" explains why this is an engine-level
+gap, not a Python omission). `collective` must be the same on the write and the matching
+restore. Restoring still needs no collective counterpart for the FIELD data itself: every
+rank reads its own ids back through the ordinary reader, exactly as in the non-collective
+case.
+
+A non-collective `restore_restart_point()` resumes the Runner's own clock automatically, from
+the point's own recorded period_index; a collective restore cannot, since nothing was
+recorded. Use `session.current_period_index` (read-only) to save the value before a collective
+write, and `session.set_current_period_index(period_index)` to put it back right after a
+collective restore and before the next `run()`/`run_period()` -- otherwise the next period
+runs at the WRONG step times, computed as if resuming from period 0:
+
+```python
+tracked = session.current_period_index          # before write_restart_point(collective=True)
+...
+session2.restore_restart_point(path, collective=True)
+session2.set_current_period_index(tracked)       # before session2.run(...)
+```
+
+`restore_restart_point()` checks the file's descriptor hash against the CURRENT graph
+(`E-RESTART-DESCRIPTOR-HASH`) and its rank count against this run's
+(`E-RESTART-FORMB-ONLY-RANK-CHANGE`) before restoring any field -- the two checks
+[](restart.md) calls the caller's own job, run here automatically. A round trip at the SAME
+rank count reproduces every Form-A field bit for bit; at a DIFFERENT rank count a component's
+own numerics may legitimately differ at the solve's own floating-point tolerance, never bit for
+bit (the same rule [](restart.md) states for the C++ side). `python/examples/
+restart_roundtrip.py` is a complete, runnable program built on this.
+
+A recursive private state fed by a value an ORDINARY (non-iteration) channel delivers is not
+yet proven to survive a restart: the delivery itself is staged in a Runner-owned buffer that
+`write_restart_point()`/`restore_restart_point()` do not save, identically to a C++ driver --
+see [](restart.md)'s own limitations list. Recurse on `ctx` and the component's own prior
+state (as `restart_roundtrip.py`'s `Consumer` does), not on a delivered value, until that gap
+is closed.
+
+## Running under MPI
+
+`pfuse.RunnerConfig(transport="mpi", base_communicator=<int>)` makes a multi-process `pfuse`
+run actually redistribute across ranks, instead of the default `"copy"` transport moving whole
+arcs within one process. The communicator crosses as the same `MPI_Comm_c2f()` integer handle
+the C++ API itself uses -- with `mpi4py`, `base_communicator=MPI.COMM_WORLD.py2f()`:
+
+```python
+from mpi4py import MPI
+cfg = pfuse.RunnerConfig(transport="mpi", base_communicator=MPI.COMM_WORLD.py2f())
+session.initialize(cfg)
+```
+
+Launch N ordinary Python processes under `mpiexec`/`srun`, each importing `pfuse`
+independently -- there is no separate multi-process entry point. `base_communicator`/
+`force_this_process` need an MPI-enabled build of FUSE (`FUSE_ENABLE_MPI=ON`); setting
+`base_communicator` on a build without one refuses at `initialize()` with
+`E-RT-TRANSPORT-NOMPI`, the same refusal a native caller gets. Rank sets in the graph still
+select which ranks a component runs on, now against a real communicator rather than nominally.
+
+## Backends
+
+`Session(graph, backend="serial")` (the default) drives `fuse::SerialMeshBackend`: mesh sources
+`"generated:line:N"`/`"generated:box:NxMxP"` only. `Session(graph, backend="native", rank=0,
+num_ranks=1)` drives `fuse::native::NativeMeshBackend` instead, reaching every `fuse::native`
+generator (`"generated:tri:NxM"`, `"generated:quad:NxM"`, `"generated:cubedsphere:N"`,
+`"generated:hexbox:NxMxP"`, `"generated:tetbox:NxMxP"`, `"generated:prismpyramidmix:NxMxP"`,
+`"generated:polyhedral:NxMxP"`, or a mesh file) plus a real, if nominal without MPI, `(rank,
+num_ranks)` placement. `rank`/`num_ranks` are refused (left at their defaults of `0`/`1`) for
+`backend="serial"`, which has no concept of rank. `fuse::MoabBackend` is not bound (see
+[](../dev/python-surface.md), "What this does not expose").
+
 ## Limitations
 
-- A `Session` runs in one process. MPI is not exposed: `RunnerConfig`'s communicator and
-  transport-setup fields are not bound, and `"copy"` is the only transport. Rank sets in the
-  graph are nominal.
 - Newton-solved regions cannot run from Python (`E-NEWTON-CAPABILITY`); they can be authored and
   serialised. `CAP_RESIDUAL` and `CAP_LINEARIZATION` cannot be claimed (`add_component` refuses).
   Python components are always in-process peers; the participant and provider ABIs are not
   exposed.
-- Only the serial mesh backend is available, so mesh sources are `generated:line:N` and
-  `generated:box:NxMxP`. The native and MOAB backends, partitioning, transfer-map files and remap
-  plans are not exposed. Remaps between regions declared with an entity set are refused
-  (`E-REMAP-REGION`).
-- Restart is not exposed: there is no `write_restart`/`read_restart`, and no HDF5 or LowFive
-  support; `FieldSpec.hdf5_path` is not bound.
+- `fuse::MoabBackend` is not bound: a MOAB mesh file needs the C++ API. Partitioning, transfer-map
+  files and remap plans beyond what `Session.initialize()` builds are not exposed. Remaps between
+  regions declared with an entity set are refused (`E-REMAP-REGION`).
+- Restart's typed fields are bound for `float64`/`int64` only; `int8`/`int16`/`int32`, the
+  unsigned family, `binary16`, `bfloat16` and `long double` need the C++ API. `FieldSpec.hdf5_path`
+  (LowFive) is not bound.
 - `validate()` runs with the default connection policy; `merge`, `connect`, the compatibility
   and transform APIs, and semantic descriptors are not bound. Affine unit conversions cannot be
   requested (`E-UNITS-SCALE`).
