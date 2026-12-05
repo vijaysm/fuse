@@ -297,11 +297,28 @@ default `--driver window`) use the direct driver.
 
 ## Straddling steps and limitations
 
-- At most one Fixed member may straddle a given window. A second straddling member is refused with
-  `E-RT-WINDOW-STRADDLE` on both paths.
-- A Fixed step longer than the window (a single step that spans past the window end rather than
-  merely failing to divide it) is refused by `WindowCoupler::create()` with `E-RT-WINDOW-LONGSTEP`.
-  The Runner path accepts it and replays it like any other straddle.
+- `WindowCoupler` accepts any number of simultaneously straddling Fixed members, and a Fixed step
+  longer than the window (GitHub issue #10): `resolve_pending_straddles()` pads every member's own
+  committed trajectory back to the EARLIEST pending member's own `straddle_window_start` (not just
+  the current window's start -- a member that has itself been straddling for 2+ consecutive windows
+  needs data from further back than that) before any member's replay reads it, so straddlers
+  replaying in the same call see a consistent snapshot regardless of order; a window a long-step
+  member skips entirely reports its carried-forward value explicitly rather than hitting a gap in
+  the bookkeeping. MEASURED on perlmutter: the long-Fixed-step case
+  (`AFixedStepLongerThanTheWindowSkipsWindowsAndConvergesAtOrderTwo`) converges at order 2 and no
+  longer crashes. The two-simultaneous-straddlers case no longer crashes either
+  (`TwoFixedMembersBothStraddlingRunsWithoutThrowing` passes); when both members straddle the SAME
+  window continuously (not just once), it converges at order 1, not order 2
+  (`TwoFixedMembersBothStraddlingConvergesAtOrderOne`, measured over 9 refinement levels and a
+  derived 16x refinement window -- see docs/dev/coupling-windows.md for the full measurement). The
+  originally reported crash is fixed at both configurations either way; the order-1 (rather than
+  order-2) result for continuous mutual straddling is accepted and asserted as the method's actual
+  behaviour, not left as an open failing test.
+- The Runner path still refuses a second simultaneously straddling Fixed member with
+  `E-RT-WINDOW-STRADDLE` -- a documented divergence from `WindowCoupler`, not yet ported to the
+  Runner's own replay (`resolve_pending_window_straddles()`, `iteration.cpp`). A Fixed step longer
+  than the window has always been accepted on the Runner path, and is accepted by `WindowCoupler`
+  too now.
 - On the Runner path, a straddling Fixed provider whose channel to its consumer is not on the same
   ranks and the same region is refused with `E-RT-WINDOW-STRADDLE-REPUBLISH`. The replay publishes
   the provider's corrected value straight into the consumer's import storage, which is exact only
@@ -348,8 +365,6 @@ Schedule time (`validate_coupling_window`, `window_length`, `schedule()`):
 | `E-RT-WINDOW-ROLLBACK` | a `Fixed` member does not support rollback |
 | `E-RT-WINDOW-GAUSSSEIDEL-NOLAG` | the unlagged channels form a cycle under `GaussSeidel` |
 | `E-RT-WINDOW-GAUSSSEIDEL-MIXED-LAG` | one member provides both a lagged and an unlagged channel |
-| `E-RT-WINDOW-LONGSTEP` | a `Fixed` member's step is longer than the window |
-| `E-RT-WINDOW-STRADDLE` | more than one member would straddle |
 | `E-RT-WINDOW-CONVERGENCE-FIELD` | a measure names no channel |
 | `E-RT-WINDOW-NOCONVERGE` | `run_window()` exhausted `max_iterations` with `abort_on_nonconvergence` set |
 
@@ -357,7 +372,8 @@ Runner (`initialize()` and the period loop):
 
 | Code | Meaning |
 |---|---|
-| `E-RT-WINDOW-STRADDLE`, `E-RT-WINDOW-STRADDLE-REPUBLISH`, `E-RT-WINDOW-EXTERNAL-STRADDLE` | the straddle rules above |
+| `E-RT-WINDOW-STRADDLE` | a second simultaneously straddling Fixed member (Runner path only -- `WindowCoupler` accepts this now, see above) |
+| `E-RT-WINDOW-STRADDLE-REPUBLISH`, `E-RT-WINDOW-EXTERNAL-STRADDLE` | the other straddle rules above |
 | `E-RT-WINDOW-LAYOUT`, `E-RT-SIZE` | a member's field layout or size does not match the window |
 | `E-RT-WINDOW-CAPACITY` | a member needs more samples this window than the plan compiled for |
 | `E-RT-WINDOW-UNMEASURED` | a window block is hosted by no rank, so its residual cannot be measured |
