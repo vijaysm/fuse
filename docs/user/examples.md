@@ -59,6 +59,7 @@ thread-count rows `omp`, and the layout-driver rows `mpi;parallel;layout`.
 | `example.gray_scott.accel_refused` | `... --accel no-such-method` (expects `E-EXAMPLE-ACCEL`) | eigen backend |
 | `example.brusselator` | `fuse_example_brusselator --end 0.5 --check` | eigen backend |
 | `example.brusselator.accel_refused` | `... --accel no-such-method` | eigen backend |
+| `example.brusselator.kokkos_flag_accepted` | `... --kokkos-num-threads=2 --end 0.1 --check`; pins that `Kokkos::ScopeGuard` runs before this example's own argument parser | eigen backend and `FUSE_KOKKOS_HAS_OPENMP` |
 | `example.brusselator.runner` | `... --driver runner --end 0.5 --check` | eigen backend |
 | `example.brusselator.newton` | `... --driver runner --accel newton --end 0.1 --check` | eigen backend |
 | `example.brusselator.newton_petsc` | `... --driver runner --accel newton --substrate petsc ...` | eigen backend and `FUSE_ENABLE_PETSC` |

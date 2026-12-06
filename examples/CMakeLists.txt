@@ -290,6 +290,21 @@ if(FUSE_LINALG_BACKEND_IS_EIGEN)
     set_tests_properties(example.brusselator.accel_refused PROPERTIES
       LABELS "example" PASS_REGULAR_EXPRESSION "E-EXAMPLE-ACCEL: unknown --accel 'no-such-method'")
 
+    # Kokkos::ScopeGuard is constructed before this example's own argument
+    # parser runs (issue #28), so a --kokkos-* flag reaches Kokkos rather
+    # than being refused by main.cpp's own parser as an unknown argument;
+    # --check still exercises the full run, not just a clean exit.
+    # --kokkos-num-threads needs a build with the OpenMP (or another
+    # host-parallel) backend enabled, same gate as the omp_identical row
+    # below; --kokkos-device-id (always accepted, host or device build)
+    # would also exercise the fix, but the acceptance criterion names this
+    # flag specifically.
+    if(FUSE_KOKKOS_HAS_OPENMP)
+      add_test(NAME example.brusselator.kokkos_flag_accepted
+               COMMAND fuse_example_brusselator --kokkos-num-threads=2 --end 0.1 --check)
+      set_tests_properties(example.brusselator.kokkos_flag_accepted PROPERTIES LABELS "example")
+    endif()
+
     # `--driver runner` (main.cpp)
     # runs the SAME graph through fuse::Runner instead of fuse::WindowCoupler
     # (docs/user/coupling-windows.md "Through schedule() and the Runner"), at
