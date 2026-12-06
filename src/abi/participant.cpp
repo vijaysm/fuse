@@ -27,7 +27,6 @@
 #include <optional>
 #include <span>
 #include <string>
-#include <string_view>
 #include <type_traits>
 #include <unordered_set>
 
@@ -361,28 +360,6 @@ fuse_status impl_capabilities(fuse_ctx*, const fuse_null*,
 /// the time an atexit hook runs, no caller can create another context.
 namespace {
 
-/// An explicit `--kokkos-device-id=N` argument or the `KOKKOS_DEVICE_ID`
-/// environment variable, checked in that order -- the same precedence
-/// Kokkos' own command-line parser gives the two spellings. `argc==0` (this
-/// file's own call site, which has no argv at all: `ensure_kokkos_initialized()`
-/// runs from `fuse_create()`, not from a `main()`) simply skips the argv
-/// scan and falls through to the environment variable.
-std::optional<int> explicit_device_id_override(int argc, char** argv) {
-  constexpr std::string_view kPrefix = "--kokkos-device-id=";
-  for (int i = 0; i < argc; ++i) {
-    if (argv == nullptr || argv[i] == nullptr) continue;
-    const std::string_view a{argv[i]};
-    if (a.substr(0, kPrefix.size()) == kPrefix) {
-      return std::atoi(std::string(a.substr(kPrefix.size())).c_str());
-    }
-  }
-  if (const char* env = std::getenv("KOKKOS_DEVICE_ID");
-      env != nullptr && env[0] != '\0') {
-    return std::atoi(env);
-  }
-  return std::nullopt;
-}
-
 /// This process's rank within its node: `MPI_COMM_TYPE_SHARED` splits
 /// `MPI_COMM_WORLD` into one communicator per node, so a rank's position in
 /// its own split is exactly "how many other ranks on this node come before
@@ -430,7 +407,8 @@ int visible_device_count() {
 /// the caller then passes nothing to Kokkos and gets ordinary host-only
 /// behaviour, unchanged from before this function existed.
 std::optional<int> resolve_device_id_for_this_process(int argc, char** argv) {
-  const std::optional<int> override_id = explicit_device_id_override(argc, argv);
+  const std::optional<int> override_id = fuse::abi::explicit_device_id_override(
+      argc, argv, std::getenv("KOKKOS_DEVICE_ID"));
   const int count = visible_device_count();
   if (count <= 0 && !override_id.has_value()) return std::nullopt;
   const int local_rank = local_rank_in_node();

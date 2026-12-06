@@ -1,0 +1,15 @@
+# Mutations for fuse::abi::explicit_device_id_override() (device_binding.hpp),
+# the shared KOKKOS_DEVICE_ID-vs---kokkos-device-id= precedence decision
+# introduced to fix issue #27 (src/abi/participant.cpp and
+# test/support/fuse_test_main.cpp used to each carry their own copy, which
+# disagreed on which spelling wins).
+
+[[mutation]]
+id = "device-binding-env-precedence-dropped"
+area = "abi/device_binding"
+describes = "the KOKKOS_DEVICE_ID environment variable is never consulted, so a --kokkos-device-id= argument wins even when the variable is also set, inverting the documented precedence (docs/user/environment.md)"
+file = "include/fuse/abi/device_binding.hpp"
+old = "  if (env_value != nullptr && env_value[0] != '\\0') {"
+new = "  if (false) {"
+target = "fuse_abi_device_binding_test"
+test = "abi.device_binding"
