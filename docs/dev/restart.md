@@ -897,6 +897,18 @@ externally driven participant through `resume_period()`, attempts both a write a
 while it is suspended and checks the refusal, then finishes the period and checks that both
 succeed.
 
+**Deferred write (`request_restart_point()`).** A caller that would rather not handle the refusal
+calls `fuse::request_restart_point(runner, components, writer)`. One `MPI_Allreduce` (`MPI_MAX`
+over `{current_period_index() + suspended, request pending}`) agrees on a target period index on
+every rank. A rank already at that boundary writes immediately (`RestartRequestStatus::Written`);
+any other rank registers the write with `Runner::defer_to_period_boundary()` and it runs inside
+the `resume_period()`/`run_period()` call that completes the target period
+(`RestartRequestStatus::Deferred`), with `Runner::boundary_time()`/`current_period_index()` as
+the point's time and period index. `Runner::has_deferred_boundary_action()` is the in-memory
+status a caller polls before calling the writer's `finish()`. A second request while one is
+pending is refused collectively (`E-RESTART-REQUEST-PENDING`). Restore has no deferred form: it
+still refuses with `E-RESTART-MID-PERIOD`.
+
 **Typed fields.** Field and scalar I/O is templated on element type.
 
 - `fuse::ElementType` (`include/fuse/model/element_type.hpp`) is a closed enum: `Int8`..`Int64`,

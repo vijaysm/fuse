@@ -54,6 +54,32 @@ namespace fuse {
                                                const Rational& time,
                                                std::int64_t period_index);
 
+/// What `request_restart_point()` did.
+enum class RestartRequestStatus {
+  /// The point was written before returning; call the writer's own
+  /// `finish()` now.
+  Written,
+  /// A period coroutine was outstanding on some rank; the write is queued
+  /// and runs inside the `resume_period()`/`run_period()` call that
+  /// completes the agreed period. Poll `Runner::has_deferred_boundary_action()`;
+  /// once it is false and that call returned success, call `finish()`.
+  Deferred,
+};
+
+/// The non-refusing counterpart of `write_restart_point()`: instead of
+/// failing with E-RESTART-MID-PERIOD it defers the write to the next period
+/// boundary. The decision is collective (one `MPI_Allreduce` over
+/// `runner.base_communicator()` when set): the target period index is the
+/// MAX over ranks of `current_period_index() + (suspended ? 1 : 0)`, so every
+/// rank writes at the SAME boundary -- immediately on a rank already there,
+/// deferred on any rank still short of it. The point's time/period index are
+/// `runner.boundary_time()`/`current_period_index()` at that boundary.
+/// `components` and `writer` must outlive the deferred write. A second
+/// request while one is still pending, on any rank, is refused collectively
+/// (E-RESTART-REQUEST-PENDING).
+[[nodiscard]] Result<RestartRequestStatus> request_restart_point(
+    Runner& runner, ComponentSet& components, RestartWriter& writer);
+
 /// The read-back counterpart. `reader` must already be open on a point
 /// whose provenance (format version, descriptor hash, rank count, mesh
 /// checksum) the caller has already checked -- this function restores

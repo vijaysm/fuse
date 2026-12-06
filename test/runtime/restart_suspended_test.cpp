@@ -237,3 +237,82 @@ TEST(RestartSuspended, RestoreRefusedWhilePeriodCoroutineOutstandingThenSucceeds
   EXPECT_TRUE(r2.ok()) << r2.error().code << ": " << r2.error().message;
   std::remove(path.c_str());
 }
+
+namespace {
+
+std::unique_ptr<fuse::restart_io::PointWriter> make_point_writer(SuspendedFixture& s,
+                                                                 const std::string& path) {
+  fuse::restart_io::Provenance prov;
+  prov.format_version = fuse::restart_io::kFormatVersion;
+  prov.fuse_version = "test";
+  prov.descriptor_hash = fuse::restart_descriptor_hash(s.graph);
+  prov.written_by_rank_count = 1;
+  auto pw = fuse::restart_io::create_restart_point(
+      fuse::restart_io::FileLayout::SeparateMeshAndPoints, path, prov, "");
+  if (!pw.ok()) {
+    ADD_FAILURE() << pw.error().code << ": " << pw.error().message;
+    return nullptr;
+  }
+  return std::move(pw.value());
+}
+
+}  // namespace
+
+TEST(RestartSuspended, RequestAtBoundaryWritesImmediately) {
+  auto s = make_suspended_fixture();
+  const std::string path = temp_dir_path("request_now.h5");
+  std::remove(path.c_str());
+  auto pw = make_point_writer(*s, path);
+  ASSERT_NE(pw, nullptr);
+  const auto st = fuse::request_restart_point(*s->runner, s->components, pw->writer());
+  ASSERT_TRUE(st.ok()) << st.error().code << ": " << st.error().message;
+  EXPECT_EQ(st.value(), fuse::RestartRequestStatus::Written);
+  EXPECT_FALSE(s->runner->has_deferred_boundary_action());
+  ASSERT_TRUE(pw->finish().ok());
+  std::remove(path.c_str());
+}
+
+TEST(RestartSuspended, RequestMidPeriodIsDeferredToBoundary) {
+  auto s = make_suspended_fixture();
+  const auto req = s->runner->resume_period(s->components);
+  ASSERT_TRUE(req.ok());
+  ASSERT_TRUE(req.value().has_value());
+  ASSERT_TRUE(s->runner->has_suspended_period());
+
+  const std::string path = temp_dir_path("request_deferred.h5");
+  std::remove(path.c_str());
+  auto pw = make_point_writer(*s, path);
+  ASSERT_NE(pw, nullptr);
+  const auto st = fuse::request_restart_point(*s->runner, s->components, pw->writer());
+  ASSERT_TRUE(st.ok()) << st.error().code << ": " << st.error().message;
+  EXPECT_EQ(st.value(), fuse::RestartRequestStatus::Deferred);
+  EXPECT_TRUE(s->runner->has_deferred_boundary_action());
+
+  // A second request while the first is pending is refused.
+  const auto again = fuse::request_restart_point(*s->runner, s->components, pw->writer());
+  ASSERT_FALSE(again.ok());
+  EXPECT_EQ(again.error().code, "E-RESTART-REQUEST-PENDING");
+
+  // Completing the period runs the deferred write.
+  const auto req2 = s->runner->resume_period(s->components);
+  ASSERT_TRUE(req2.ok()) << req2.error().code << ": " << req2.error().message;
+  EXPECT_FALSE(req2.value().has_value());
+  EXPECT_FALSE(s->runner->has_deferred_boundary_action());
+  ASSERT_TRUE(pw->finish().ok());
+  pw.reset();
+
+  // The point records the boundary it was actually taken at: period 1.
+  auto fresh = make_suspended_fixture();
+  auto pr = fuse::restart_io::open_restart_point(
+      fuse::restart_io::FileLayout::SeparateMeshAndPoints, path, "");
+  ASSERT_TRUE(pr.ok()) << pr.error().code << ": " << pr.error().message;
+  fuse::Rational t;
+  std::int64_t pidx = -1;
+  bool any_reset = false;
+  const auto r = fuse::restore_restart_point(*fresh->runner, fresh->components,
+                                             pr.value()->reader(), false, any_reset, t, pidx);
+  ASSERT_TRUE(r.ok()) << r.error().code << ": " << r.error().message;
+  EXPECT_EQ(pidx, 1);
+  EXPECT_EQ(t, fresh->runner->boundary_time());
+  std::remove(path.c_str());
+}

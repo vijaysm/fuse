@@ -74,6 +74,54 @@ Result<void> write_restart_point(Runner& runner, ComponentSet& components,
   return writer.finish_point();
 }
 
+Result<RestartRequestStatus> request_restart_point(Runner& runner,
+                                                   ComponentSet& components,
+                                                   RestartWriter& writer) {
+  const bool suspended = runner.has_suspended_period();
+  const std::int64_t here = runner.current_period_index();
+  // {target period index, any request already pending}, both reduced with MAX.
+  std::int64_t agreed[2] = {here + (suspended ? 1 : 0),
+                            runner.has_deferred_boundary_action() ? 1 : 0};
+#if FUSE_HAVE_MPI
+  if (const std::optional<int> comm_f = runner.base_communicator();
+      comm_f.has_value()) {
+    const MPI_Comm comm = MPI_Comm_f2c(static_cast<MPI_Fint>(*comm_f));
+    if (comm == MPI_COMM_NULL) {
+      return Failure{"E-RESTART-MID-PERIOD-COMM",
+                     "request_restart_point: base_communicator is "
+                     "MPI_COMM_NULL"};
+    }
+    std::int64_t local[2] = {agreed[0], agreed[1]};
+    if (MPI_Allreduce(local, agreed, 2, MPI_INT64_T, MPI_MAX, comm) !=
+        MPI_SUCCESS) {
+      return Failure{"E-RESTART-MID-PERIOD-COMM",
+                     "request_restart_point: MPI_Allreduce failed while "
+                     "agreeing on the restart point's period boundary"};
+    }
+  }
+#endif
+  if (agreed[1] != 0) {
+    return Failure{"E-RESTART-REQUEST-PENDING",
+                   "request_restart_point: a deferred restart point is still "
+                   "pending on this rank or a peer rank; let it complete "
+                   "(Runner::has_deferred_boundary_action()) first"};
+  }
+  const std::int64_t target = agreed[0];
+  auto write_at_boundary = [&runner, &components, &writer]() -> Result<void> {
+    return write_restart_point(runner, components, writer,
+                               runner.boundary_time(),
+                               runner.current_period_index());
+  };
+  if (target == here && !suspended) {
+    Result<void> r = write_at_boundary();
+    if (!r.ok()) return r.error();
+    return RestartRequestStatus::Written;
+  }
+  Result<void> r = runner.defer_to_period_boundary(target, write_at_boundary);
+  if (!r.ok()) return r.error();
+  return RestartRequestStatus::Deferred;
+}
+
 Result<void> check_restart_rank_count(const ComponentSet& components,
                                       std::uint32_t written_by_rank_count,
                                       std::uint32_t target_rank_count) {

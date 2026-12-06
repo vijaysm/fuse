@@ -643,6 +643,26 @@ class Runner {
   /// own signature.
   [[nodiscard]] std::optional<int> base_communicator() const noexcept;
 
+  /// Registers `action` to run once, inside `resume_period()`/`run_period()`,
+  /// right after the period that brings `current_period_index()` to
+  /// `at_period_index` completes successfully (the coroutine is already gone,
+  /// so `has_suspended_period()` is false while it runs). A failing action is
+  /// returned from that `resume_period()`/`run_period()` call. At most one
+  /// action may be pending (E-RT-BOUNDARY-PENDING); `at_period_index` must be
+  /// later than `current_period_index()` (E-RT-BOUNDARY-PAST). Used by
+  /// `fuse::request_restart_point()` (fuse/runtime/restart.hpp).
+  [[nodiscard]] Result<void> defer_to_period_boundary(
+      std::int64_t at_period_index, std::function<Result<void>()> action);
+
+  /// Whether an action registered by `defer_to_period_boundary()` has not
+  /// yet run -- the in-memory status a caller polls before finishing a
+  /// deferred restart point.
+  [[nodiscard]] bool has_deferred_boundary_action() const noexcept;
+
+  /// `Rational{current_period_index()} * plan.period()`: the model time at
+  /// the current period boundary.
+  [[nodiscard]] Rational boundary_time() const;
+
   /// TEST-ONLY (never for production use, and not part of the stable
   /// Runner API -- the same reason `fuse::abi_test::force_this_process()`
   /// (src/abi/test_support.hpp) reaches past the frozen ABI for a test
