@@ -180,23 +180,25 @@ class HostConsumer final : public fuse::Component {
 
 }  // namespace
 
-// DISABLED_: with Open MPI 5.0.9 + Kokkos CUDA, fuse_initialize() failed
-// before this test reached the device-memspace question it was written to
-// measure. Both ranks failed identically with E-RT-SIZE, "field
-// 'mixed.device_out' is registered with 1x3 values but the plan sizes its
-// region at 0x3" (fuse::Runner::Impl::resolve_buffers,
-// src/runtime/runner.cpp). The suspected cause: the setup call passed
+// Previously DISABLED_ (issue #19): with Open MPI 5.0.9 + Kokkos CUDA,
+// fuse_initialize() failed before this test reached the device-memspace
+// question it was written to measure. Both ranks failed identically with
+// E-RT-SIZE, "field 'mixed.device_out' is registered with 1x3 values but
+// the plan sizes its region at 0x3" (fuse::Runner::Impl::resolve_buffers,
+// src/runtime/runner.cpp). The cause: the setup call passed
 // MPI_Comm_c2f(MPI_COMM_WORLD) without has_communicator. That handle is 0
 // under Open MPI 5.0.9 (0x44000000 under MPICH), and src/abi/participant.cpp
 // reads a handle of 0 without has_communicator=1 as "no communicator", so
-// each rank took rank 0 of 1; a plugin at RankSet{1, 1} was then (inferred)
-// excluded from the region's sizing, giving the 0x3 above. The setup call
-// now sets has_communicator = 1. Remove the DISABLED_ prefix only after a
-// run shows the row reaches the device-memspace question; if it fails
-// differently, that inference was incomplete and the new failure is the
-// finding.
+// each rank took rank 0 of 1; a plugin at RankSet{1, 1} was then excluded
+// from the region's sizing, giving the 0x3 above. The setup call now sets
+// has_communicator = 1, and run at 2 ranks on a CUDA-aware host (cray-mpich,
+// perlmutter) this row reaches the device-memspace question and delivers
+// the expected values exactly (rank 0's "device_out" read back Host,
+// count=0 as this comment always expected; rank 1, the hosting rank, read
+// Device, count=1; the consumer's three components matched 1001/1002/1003
+// precisely) -- the DISABLED_ prefix is removed.
 TEST(ProviderDeviceSubsetMpi,
-    DISABLED_ADeviceResidentPluginFieldOnARankSubsetIsSeenCorrectlyByTheNonHostingRank) {
+    ADeviceResidentPluginFieldOnARankSubsetIsSeenCorrectlyByTheNonHostingRank) {
   if constexpr (!kHasDeviceBackend) GTEST_SKIP() << "no device backend";
 
   const auto* t = Table();
