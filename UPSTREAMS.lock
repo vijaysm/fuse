@@ -44,12 +44,50 @@ superseded = [
   "test/unit/moab_mesh_test.cpp",              # -> test/backend/moab_mesh_test.cpp
   "test/parallel/runner_transport_test.cpp", "test/parallel/comm_graph_test.cpp",
   "test/parallel/mpi_transport_test.cpp",
-  # NOT yet superseded, and the reason upstream/soma cannot be retired yet:
-  #   test/parallel/moab_parallel_test.cpp, the remaining test/unit/*.cpp (order studies,
-  #   remap_parallel and its four siblings that backend comments still cite)
+  # docs/dev/soma-import.md's own superseded table includes these; the raw lock entries above never expanded to them
+  "cmake/FindSomaLowFive.cmake", "cmake/FindSomaMOAB.cmake",
+  "cmake/SomaOptions.cmake", "examples/lowfive_pair/main.cpp",
+  # docs/dev/soma-import.md ported: every TEST case in each file matched a fuse counterpart by (suite,name)
+  "examples/dn_heat/dn_component.hpp", "examples/dn_heat/main.cpp",
+  "examples/mms_pair/heat_component.hpp", "examples/mms_pair/main.cpp",
+  "fortran/CMakeLists.txt", "fortran/soma_mod.f90",
+  "include/soma/field/field_ref.hpp", "include/soma/field/registry.hpp",
+  "include/soma/soma_c.h", "src/capi/soma_c.cpp",
+  "test/golden_ir_test.cpp", "test/support/allocation_counter.hpp",
+  "test/unit/accelerator_test.cpp", "test/unit/acyclicity_test.cpp",
+  "test/unit/buffers_test.cpp", "test/unit/checkpoint_test.cpp",
+  "test/unit/clock_test.cpp", "test/unit/component_iface_test.cpp",
+  "test/unit/convergence_test.cpp", "test/unit/expand_test.cpp",
+  "test/unit/field_ref_test.cpp", "test/unit/ir_dag_test.cpp",
+  "test/unit/ir_op_test.cpp", "test/unit/kernels_test.cpp",
+  "test/unit/lockstep_test.cpp", "test/unit/lowering_channel_test.cpp",
+  "test/unit/lowering_derived_test.cpp", "test/unit/lowering_regions_test.cpp",
+  "test/unit/lowering_test.cpp", "test/unit/plan_test.cpp",
+  "test/unit/serial_mesh_test.cpp", "test/unit/slab_test.cpp",
+  "test/unit/spacetime_test.cpp", "test/unit/temporal_basis_test.cpp",
+  "test/unit/transport_test.cpp", "test/unit/waveform_order_test.cpp",
+  "test/unit/waveform_test.cpp",
+  # docs/dev/soma-import.md history: content preserved verbatim at docs/history/soma/
+  "docs/BUILDING.md", "docs/HANDOFF.md",
+  "docs/plans/2026-09-02-soma-implementation.md", "docs/plans/soma-phase-0.md",
+  "docs/plans/soma-phase-1.md", "docs/plans/soma-phase-2.md",
+  "docs/plans/soma-phase-3.md", "docs/plans/soma-phase-4.md",
+  "docs/plans/soma-phase-5.md", "docs/plans/soma-phase-6.md",
+  "docs/plans/soma-phase-7.md", "docs/plans/soma-phase-8.md",
+  "docs/specs/2026-09-02-soma-design.md", "docs/specs/2026-09-11-comm-graph-design.md",
+  # docs/dev/soma-import.md infrastructure-superseded: fuse's own superbuild/CMake/test registration already covers this role
+  ".gitignore", "CMakeLists.txt",
+  "CMakePresets.json", "README.md",
+  "examples/CMakeLists.txt", "src/CMakeLists.txt",
+  "test/CMakeLists.txt",
+  # Remaining work (24 of 181 paths, NOT superseded): docs/dev/soma-import.md's per-file and
+  # per-case tables are the full record -- 11 partially-ported files (each with specific cases
+  # still missing a fuse counterpart), 12 missing files, and 1 likely_covered_partial file
+  # (test/unit/moab_parallel_test.cpp). These 24 files are still on disk; everything else listed
+  # above was physically removed in the retire-upstream port (commit 188d1d04 and its follow-ups).
 ]
 retire_at = "all superseded"          # subtree deleted whole when every path is superseded
-retired   = "2026-10-12 @ f3cbc00: build/tooling detachment complete (FUSE_BUILD_UPSTREAM_SOMA removed). NOT the retire_at bar above (\"every path superseded\"): 86/181 paths remain ported, missing, or moved to docs/history -- see docs/dev/soma-import.md for the full per-file/per-case record. Do not delete this subtree on the strength of this field alone."
+retired   = "2026-10-12 @ f3cbc00: build/tooling detachment complete (FUSE_BUILD_UPSTREAM_SOMA removed); 2026-11-29 @ 188d1d04: 157 of the then-181 paths (every superseded/ported/history/infrastructure-superseded file) physically removed, see docs/dev/soma-import.md. NOT the retire_at bar above (\"every path superseded\"): 24/181 paths remain (11 partially ported, 12 missing, 1 likely_covered_partial) -- see docs/dev/soma-import.md for the full per-file/per-case record. Do not delete this subtree on the strength of this field alone."
 open      = ["rules_channel.cpp overlaps()", "validate.hpp abs(lag)", "soma_c.h int32_t comm",
              "overlapping rank sets refused (untested)",
              "untested refusals: E-RT-TRANSPORT-{NOMPI,COMM,XREGION,OVERLAP}, E-RT-REMAP-HALO, E-MESH-HALO-GEOMETRY"]
@@ -195,6 +233,17 @@ superseded = [                       # upstream paths fuse has replaced (fuse::b
 ]
 retire_at = "all superseded"          # subtree deleted whole when every path is superseded
 retired   = ""                       # "<date> @ <fuse sha>" once done
+# 2026-11-29 @ 188d1d04 (retire-upstream): 17 of the 68 paths listed in `superseded` below were
+# confirmed (by tracing karma's own #include graph and test/CMakeLists.txt executable reuse) to be
+# dead ends -- no remaining file in this subtree depends on them to compile or link -- and were
+# physically removed. The other 51 superseded paths stay on disk: their headers or compiled
+# objects are still a build/link dependency of code this subtree needs for S8 (the physics-kit FE
+# bundle, transfer maps, Gray-Scott/reaction-diffusion), so deleting them would break karma's own
+# build long before every path is superseded. Separately, 43 files that were never superseded --
+# legacy autotools (config/), Doxygen (doc/) and ReadTheDocs/Sphinx (.readthedocs.yaml,
+# docs/conf.py, docs/requirements.txt) scaffolding, plus the unwired cpptest harness under
+# test/unit/ -- were removed as dead tooling never used by FUSE's CMake import; see
+# upstream_retirement_disposition.csv (this port's deliverable) for the full 512-file accounting.
 open      = ["PETSc-backed native component unregistered",
              "distorted-pyramid quadrature: volume and a non-polynomial integrand's convergence are measured for a straight-edged pyramid; a curved (order-2 geometry) pyramid remains open",
              "DEBUG BUILD IS BROKEN: src/numerics/spatial/karma_domain.C:32,54,77 uses unqualified Hexagon/Unstructured from the scoped enum KARMA::DomainShape, inside assert(). All three verified presets (release, asan=RelWithDebInfo, no-exceptions) define NDEBUG, so the line has never been compiled. The assertion is also vacuous: (Type != Hexagon || Type != Unstructured) is a tautology. Fix when porting, as a real invariant (I6), not an assert.",
