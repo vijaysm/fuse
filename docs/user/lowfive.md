@@ -82,6 +82,24 @@ probe-hdf5-images.sh: PASS -- exactly one libhdf5 and one libhdf5_hl image
 On a failing pairing the output lists two images per library and ends with
 `FAIL -- the two-HDF5-image hazard is present`.
 
+:::{note}
+The image count above only sees an HDF5 whose symbols live in a file named `libhdf5`/
+`libhdf5_hl`. An HDF5 statically linked INTO another library carries the identical hazard
+(two independent copies of HDF5's process-wide state) while that count alone reports a clean
+"one image of each" -- an earlier MOAB install here defined roughly 3600 `H5*` symbols
+directly in `libMOAB.{dylib,so}` and listed no `libhdf5` dependency at all. The probe also
+resolves `dlsym(RTLD_DEFAULT, "H5open")` with `dladdr()` and compares that image against the
+ones the count already found; a mismatch -- or no `H5open` symbol at all -- fails the probe
+with `FAIL -- an HDF5 implementation is embedded in another library`, even when the by-name
+count alone would have passed. If you hit this, rebuild the embedding library (most likely
+MOAB, when it is configured against a static `libhdf5.a`) against a **shared** HDF5 instead,
+the same requirement this page already states for LowFive.
+
+`tools/probe-hdf5-images-selftest.sh` exercises this comparison in isolation -- two tiny stub
+libraries, no MOAB/LowFive/HDF5 install required -- and is the fastest way to confirm the
+check still works after touching either probe file.
+:::
+
 :::{tip}
 If the probe fails, rebuild LowFive against the exact HDF5 prefix MOAB uses, not against a
 separately built "shared HDF5":
