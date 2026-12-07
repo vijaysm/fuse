@@ -2363,6 +2363,27 @@ foreach(_fuse_dep IN ITEMS Kokkos fmt Eigen3 yaml-cpp)
   endif()
 endforeach()
 
+# This configure's own C/C++ (and Fortran, where enabled) compilers,
+# forwarded to run-smoke-test.cmake's nested consumer configure the same
+# way CMAKE_PREFIX_PATH already is, just below. Without this, that nested
+# `cmake -S ... -B ...` call picks CMake's own default compiler for the
+# invoking shell's environment rather than the one this build actually
+# used -- on a host whose default `c++` predates C++20 (perlmutter's
+# /usr/bin/c++, GCC 7.5, when this configure itself used the Cray `CC`
+# wrapper), the consumer's `cxx_std_20` requirement then fails to compile
+# even though the installed package it is linking is fine. CMAKE_Fortran_
+# COMPILER is only ever defined when Fortran is an enabled language of
+# THIS configure (FUSE_ENABLE_FORTRAN and a working compiler found); the
+# consumer project here is C++-only, so forwarding it is harmless either
+# way, but guarded rather than forwarded unconditionally so an empty
+# string is never passed as a compiler override.
+set(_fuse_consumer_compiler_args
+  "-DCMAKE_C_COMPILER=${CMAKE_C_COMPILER}"
+  "-DCMAKE_CXX_COMPILER=${CMAKE_CXX_COMPILER}")
+if(CMAKE_Fortran_COMPILER)
+  list(APPEND _fuse_consumer_compiler_args "-DCMAKE_Fortran_COMPILER=${CMAKE_Fortran_COMPILER}")
+endif()
+
 add_test(NAME install.consumer_find_package
   # -D arguments MUST precede -P: cmake only honours -D definitions that
   # appear before the script argument on its command line.
@@ -2375,6 +2396,7 @@ add_test(NAME install.consumer_find_package
           -DCMAKE_GENERATOR=${CMAKE_GENERATOR}
           "-DCMAKE_PREFIX_PATH=${CMAKE_PREFIX_PATH}"
           "-DFUSE_CONSUMER_DEP_ARGS=${_fuse_consumer_dep_args}"
+          "-DFUSE_CONSUMER_COMPILER_ARGS=${_fuse_consumer_compiler_args}"
           "-DFUSE_WITH_PHYSICS_KIT=${FUSE_ENABLE_PHYSICS_KIT}"
           -P ${CMAKE_CURRENT_SOURCE_DIR}/install_consumer/run-smoke-test.cmake
 )
