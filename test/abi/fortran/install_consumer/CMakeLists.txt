@@ -43,46 +43,32 @@ find_package(fuse-coupler CONFIG REQUIRED)
 # dependencies into itself at ITS build time, nothing for an installed
 # consumer to re-resolve -- confirmed by test/abi/install_consumer/
 # CMakeLists.txt (the C sibling) linking fuse::abi for the identical reason.
+# Each program opens its graph by its bare relative name, so the fixtures must sit next to the
+# built executables, in this build directory. They are copied once, at configure time, rather than
+# by a POST_BUILD step per executable: consumer_fortran and adjoint_consumer_fortran read the same
+# two_component.yaml, and two POST_BUILD copies to one destination raced under a parallel build
+# ("Error copying file", seen in CI).
+foreach(_fuse_fixture IN ITEMS two_component.yaml dd_two_component.yaml posit_two_component.yaml)
+  configure_file(${CMAKE_CURRENT_SOURCE_DIR}/${_fuse_fixture}
+                 ${CMAKE_CURRENT_BINARY_DIR}/${_fuse_fixture} COPYONLY)
+endforeach()
+
 add_executable(consumer_fortran ../consumer.f90)
 target_link_libraries(consumer_fortran PRIVATE fuse::abi-fortran fuse::abi)
 
-# two_component.yaml must sit next to the built executable -- consumer.f90
-# opens it by its bare relative name, the same way main.c's C sibling would
-# read a fixture placed beside it (test/install_consumer has no data file of
-# its own to copy, so there is no precedent to match beyond "keep the
-# fixture next to the binary that reads it").
-add_custom_command(TARGET consumer_fortran POST_BUILD
-  COMMAND ${CMAKE_COMMAND} -E copy
-          ${CMAKE_CURRENT_SOURCE_DIR}/two_component.yaml
-          $<TARGET_FILE_DIR:consumer_fortran>/two_component.yaml
-)
-
 # The double-double and gradient program (arithmetic_consumer.f90) is linked and run the same way,
-# with its own two-channel graph beside it. It checks its values itself and exits 1 on a mismatch.
+# with its own two-channel graph (dd_two_component.yaml). It checks its values itself and exits 1
+# on a mismatch.
 add_executable(arithmetic_consumer_fortran ../arithmetic_consumer.f90)
 target_link_libraries(arithmetic_consumer_fortran PRIVATE fuse::abi-fortran fuse::abi)
-add_custom_command(TARGET arithmetic_consumer_fortran POST_BUILD
-  COMMAND ${CMAKE_COMMAND} -E copy
-          ${CMAKE_CURRENT_SOURCE_DIR}/dd_two_component.yaml
-          $<TARGET_FILE_DIR:arithmetic_consumer_fortran>/dd_two_component.yaml
-)
 
 # The posit program (posit_consumer.f90): the patterns of posit16 and posit32 fields, and a
-# binary64 field rounded to posit16 on delivery, with its own graph beside it.
+# binary64 field rounded to posit16 on delivery, with its own graph (posit_two_component.yaml).
 add_executable(posit_consumer_fortran ../posit_consumer.f90)
 target_link_libraries(posit_consumer_fortran PRIVATE fuse::abi-fortran fuse::abi)
-add_custom_command(TARGET posit_consumer_fortran POST_BUILD
-  COMMAND ${CMAKE_COMMAND} -E copy
-          ${CMAKE_CURRENT_SOURCE_DIR}/posit_two_component.yaml
-          $<TARGET_FILE_DIR:posit_consumer_fortran>/posit_two_component.yaml
-)
 
 # The reverse sweep program (adjoint_consumer.f90): the adjoint arrays of a coupling the caller steps
 # itself, reversed between begin_adjoint_step and end_adjoint_step, checked by the adjoint identity.
+# It reads two_component.yaml, like consumer_fortran.
 add_executable(adjoint_consumer_fortran ../adjoint_consumer.f90)
 target_link_libraries(adjoint_consumer_fortran PRIVATE fuse::abi-fortran fuse::abi)
-add_custom_command(TARGET adjoint_consumer_fortran POST_BUILD
-  COMMAND ${CMAKE_COMMAND} -E copy
-          ${CMAKE_CURRENT_SOURCE_DIR}/two_component.yaml
-          $<TARGET_FILE_DIR:adjoint_consumer_fortran>/two_component.yaml
-)
