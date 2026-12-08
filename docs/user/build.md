@@ -50,6 +50,9 @@ of capabilities, so you pay only for what you use and the smallest build compile
 | **+ PETSc** | `-DFUSE_ENABLE_PETSC=ON` | PETSc as a Newton solver substrate; PETSc is found through `pkg-config` |
 
 MOAB needs MPI, and asking for MOAB without it is a configure error rather than a silent downgrade.
+MOAB must be 5.6.0 or newer, read from the `moab/MOABConfig.h` it installs; an older one is a
+configure error naming the version found. MOAB is developed at
+<https://github.com/sigma-toolkit/MOAB>.
 PETSc can be added to any build.
 
 ```bash

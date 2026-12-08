@@ -1017,6 +1017,51 @@ macro(fuse_resolve_dependencies)
     # cannot deliver, so the variables are wrapped in a target here and the
     # result is recorded like every other dependency.
     find_package(MOAB REQUIRED)
+    # The oldest MOAB FUSE compiles against: 5.6.0 added the five-argument
+    # Intx2MeshOnSphere::construct_covering_set() src/backend/intx_weights.cpp
+    # calls. MOAB's own config leaves MOAB_VERSION empty, so the version is
+    # read from the moab/MOABConfig.h it installs; without this a 5.5.x MOAB
+    # configured cleanly and failed to compile intx_weights.cpp.
+    set(_fuse_moab_min_version 5.6.0)
+    set(_fuse_moab_header "")
+    foreach(_dir IN LISTS MOAB_INCLUDE_DIRS)
+      if(NOT _fuse_moab_header AND EXISTS "${_dir}/moab/MOABConfig.h")
+        set(_fuse_moab_header "${_dir}/moab/MOABConfig.h")
+      endif()
+    endforeach()
+    if(_fuse_moab_header)
+      file(STRINGS "${_fuse_moab_header}" _fuse_moab_version_lines
+           REGEX "^#define MOAB_PACKAGE_VERSION_(MAJOR|MINOR|PATCH) ")
+      set(_fuse_moab_parts "")
+      foreach(_part MAJOR MINOR PATCH)
+        set(_fuse_moab_${_part} "")
+        foreach(_line IN LISTS _fuse_moab_version_lines)
+          if(_line MATCHES "^#define MOAB_PACKAGE_VERSION_${_part} +([0-9]+)")
+            set(_fuse_moab_${_part} "${CMAKE_MATCH_1}")
+          endif()
+        endforeach()
+      endforeach()
+      if(NOT "${_fuse_moab_MAJOR}" STREQUAL "" AND NOT "${_fuse_moab_MINOR}" STREQUAL "")
+        if("${_fuse_moab_PATCH}" STREQUAL "")
+          set(_fuse_moab_PATCH 0)
+        endif()
+        set(MOAB_VERSION "${_fuse_moab_MAJOR}.${_fuse_moab_MINOR}.${_fuse_moab_PATCH}")
+      endif()
+    endif()
+    if(NOT MOAB_VERSION)
+      message(WARNING
+        "fuse: could not read the version of the MOAB found at ${MOAB_DIR} "
+        "(no MOAB_PACKAGE_VERSION_* in moab/MOABConfig.h under "
+        "MOAB_INCLUDE_DIRS). FUSE needs MOAB ${_fuse_moab_min_version} or newer; "
+        "an older one fails to compile src/backend/intx_weights.cpp.")
+    elseif(MOAB_VERSION VERSION_LESS _fuse_moab_min_version)
+      message(FATAL_ERROR
+        "fuse: the MOAB found at ${MOAB_DIR} is version ${MOAB_VERSION}; FUSE "
+        "needs ${_fuse_moab_min_version} or newer (the five-argument "
+        "Intx2MeshOnSphere::construct_covering_set()). MOAB is developed at "
+        "https://github.com/sigma-toolkit/MOAB; point MOAB_DIR or "
+        "CMAKE_PREFIX_PATH at a newer installation.")
+    endif()
     # MOAB's config bakes in the link line of the toolchain it was BUILT with,
     # including the gfortran runtime directory of that gcc. When that gcc is
     # upgraded the directory disappears and the config is stale: configure
