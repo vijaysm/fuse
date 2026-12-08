@@ -85,7 +85,9 @@ def test_collective_write_then_independent_read_round_trips_per_rank(tmp_path_fa
     session.run(1)
     tracked_period_index = session.current_period_index
 
-    session.write_restart_point(path, pfuse.rational(0), 0, collective=True)
+    # time and period_index are rank-replicated scalars: every rank passes the same values,
+    # and the collective writer stores them once.
+    session.write_restart_point(path, pfuse.rational(1), tracked_period_index, collective=True)
     COMM.Barrier()
 
     session2 = pfuse.Session(build_graph())
@@ -93,13 +95,9 @@ def test_collective_write_then_independent_read_round_trips_per_rank(tmp_path_fa
     comp2.data[:] = -1.0  # overwritten (this rank's own half only) by the restore, below
     session2.add_component(comp2)
     session2.initialize(cfg)
-    # A collective point carries no scalars at all (the collective writer refuses every
-    # scalar -- docs/dev/restart.md's "Collective writer scope" -- so write_restart_point()
-    # never wrote time/period_index in the first place); collective=True on the restore side
-    # reads that back as (None, None, any_accelerator_reset) rather than raising.
     time, period_index, any_reset = session2.restore_restart_point(path, collective=True)
-    assert time is None
-    assert period_index is None
+    assert time == pfuse.rational(1)
+    assert period_index == tracked_period_index
 
     # Each rank only ever wrote and restored its OWN half of the field (the collective
     # writer's own disjoint-contribution contract); only that half is checked -- the OTHER
@@ -108,13 +106,6 @@ def test_collective_write_then_independent_read_round_trips_per_rank(tmp_path_fa
     np.testing.assert_array_equal(comp2.data[my_half], comp.data[my_half])
     np.testing.assert_array_equal(comp2.data[my_half], np.full(N_PER_RANK, float(RANK + 1)))
 
-    # The Runner's own clock is not a fuse::Component, so restore_restart_fields() (what the
-    # collective restore above calls) does not touch it -- the non-collective
-    # restore_restart_point() resumes it from the point's own recorded period_index, but a
-    # collective point carries no period_index to resume from (asserted above: both are
-    # None). A collective caller must therefore track the period index itself and put it
-    # back with set_current_period_index(), exactly as done here, so the NEXT run()/
-    # run_period() on session2 computes the same step times session's own next call would
-    # have (docs/dev/python-surface.md, "Restart").
-    session2.set_current_period_index(tracked_period_index)
+    # The restore resumed the Runner's period index from the point, so the next run()/
+    # run_period() on session2 computes the same step times session's next call would.
     assert session2.current_period_index == tracked_period_index == session.current_period_index

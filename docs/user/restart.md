@@ -355,7 +355,7 @@ Every refusal is a named `fuse::Failure` code, never a silent default.
 | `E-RESTART-BAD-BOOL-BYTE` | a `Bool` field's stored byte is neither `0` nor `1` |
 | `E-RESTART-INTEGER-OVERFLOW` | an integer narrowing does not fit the target type; refused even under `AllowNarrowing` |
 | `E-RESTART-SIGNED-TO-UNSIGNED` | refused under every `ReadConversion` mode |
-| `E-RESTART-COLLECTIVE-LAYOUT-UNSUPPORTED`, `E-RESTART-COLLECTIVE-SCALAR-UNSUPPORTED`, `E-RESTART-GLOBAL-SIZE-MISMATCH` | collective-writer limits, below |
+| `E-RESTART-COLLECTIVE-LAYOUT-UNSUPPORTED`, `E-RESTART-COLLECTIVE-SCALAR-UNSUPPORTED`, `E-RESTART-COLLECTIVE-SCALAR-MISMATCH`, `E-RESTART-GLOBAL-SIZE-MISMATCH` | collective-writer limits, below |
 
 The reader hands back the provenance recorded in the file (`format_version`, `fuse_version`,
 `descriptor_version`, `descriptor_hash`, `written_by_rank_count`, `mesh_checksum`).
@@ -405,7 +405,11 @@ must call `finish()` together. Limits:
   `E-RESTART-TYPE-MISMATCH`.
 - Only `FileLayout::SeparateMeshAndPoints`; `GrowingFile` refuses with
   `E-RESTART-COLLECTIVE-LAYOUT-UNSUPPORTED`.
-- Scalars, rationals and blobs refuse with `E-RESTART-COLLECTIVE-SCALAR-UNSUPPORTED`.
+- Scalars and rationals are rank-replicated: every rank passes the same name, type and value, and
+  the writer stores it once. A value that differs on any rank refuses on every rank with
+  `E-RESTART-COLLECTIVE-SCALAR-MISMATCH`. This is how `fuse::write_restart_point()` records the
+  point's time and period index, so it works with the collective writer.
+- Blobs (Form B state) refuse with `E-RESTART-COLLECTIVE-SCALAR-UNSUPPORTED`.
 - Every rank must pass the same `declared_global_size` for a field
   (`E-RESTART-GLOBAL-SIZE-MISMATCH`).
 

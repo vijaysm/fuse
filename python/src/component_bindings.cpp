@@ -522,17 +522,9 @@ class Session {
   /// `collective`, when true, writes through
   /// fuse::restart_io::create_restart_point_collective() over RunnerConfig.base_communicator
   /// (refused if that is unset, or if this build has no MPI) -- every rank of that
-  /// communicator must call this together with identical arguments. MEASURED DIRECTLY: the
-  /// collective writer refuses EVERY scalar (E-RESTART-COLLECTIVE-SCALAR-UNSUPPORTED,
-  /// docs/dev/restart.md "Collective writer scope"), and fuse::write_restart_point()'s own
-  /// orchestration ALWAYS writes `time`/`period_index` as scalars before touching a single
-  /// field -- so the high-level orchestration function cannot be called collectively AT ALL,
-  /// for any caller, C++ or Python. The collective path below therefore calls the lower-level
-  /// Runner::write_restart_fields() directly (fields and accelerator state only, the same
-  /// pieces fuse::write_restart_point() delegates to it for), and `time`/`period_index` are
-  /// NOT written to a collective point -- there is currently no way to, with the existing
-  /// C++ API. A caller using collective=True must track the period itself; this is a gap in
-  /// fuse's own restart design, not a pfuse limitation (docs/dev/restart.md records it).
+  /// communicator must call this together with identical arguments, including `time` and
+  /// `period_index`, which the collective writer stores once as rank-replicated scalars
+  /// (it refuses on every rank with E-RESTART-COLLECTIVE-SCALAR-MISMATCH if they differ).
   void write_restart_point(const std::string& path, const fuse::Rational& time,
                            std::int64_t period_index, fuse::restart_io::FileLayout layout,
                            const std::string& point_label, bool collective) {
@@ -571,20 +563,11 @@ class Session {
     // write_restart_point() calls back into every Form-A component's own write_restart()
     // (ForwardingComponent, above), so the GIL stays held throughout -- unlike run()/
     // run_period(), which release it for the whole instruction-stream walk.
-    const fuse::Result<void> r =
-        collective
-            ? runner_->write_restart_fields(pw.value()->writer(), components_)
-            : fuse::write_restart_point(*runner_, components_, pw.value()->writer(), time,
-                                       period_index);
+    const fuse::Result<void> r = fuse::write_restart_point(
+        *runner_, components_, pw.value()->writer(), time, period_index);
     if (!r.ok()) {
       rethrow_pending();
       pfuse_py::raise_for(r);
-    }
-    if (collective) {
-      // write_restart_fields() does not call finish_point() (fuse::write_restart_point()'s
-      // own job, which only runs on the non-collective path above); do it here instead.
-      const fuse::Result<void> finish_fields = pw.value()->writer().finish_point();
-      if (!finish_fields.ok()) pfuse_py::raise_for(finish_fields);
     }
     const fuse::Result<void> f = pw.value()->finish();
     if (!f.ok()) pfuse_py::raise_for(f);
@@ -600,10 +583,9 @@ class Session {
   /// (descriptor hash) and rank count (Form-B-only rank-count refusal) before restoring fields
   /// -- the two checks docs/dev/restart.md calls "the caller's own job" (fuse::
   /// check_restart_descriptor_hash()/check_restart_rank_count()), run here so a Python caller
-  /// never has to call them separately. Returns (time, period_index, any_accelerator_reset);
-  /// for a point written with `collective=True` (which carries no scalars -- see
-  /// write_restart_point()'s own comment), `time`/`period_index` are `None` and the caller's
-  /// own job to track, exactly as on the write side.
+  /// never has to call them separately. Returns (time, period_index, any_accelerator_reset),
+  /// and resumes the Runner's period index from the point. Reading is the same for a point
+  /// written collectively or not; `collective` is accepted for symmetry with the write.
   py::tuple restore_restart_point(const std::string& path, fuse::restart_io::FileLayout layout,
                                   const std::string& point_label,
                                   bool allow_accelerator_reset_on_mismatch, bool collective) {
@@ -620,16 +602,8 @@ class Session {
         components_, pr.value()->provenance().written_by_rank_count, current_rank_count());
     if (!rank_check.ok()) pfuse_py::raise_for(rank_check);
 
+    (void)collective;
     bool any_reset = false;
-    if (collective) {
-      const fuse::Result<void> r = runner_->restore_restart_fields(
-          pr.value()->reader(), components_, allow_accelerator_reset_on_mismatch, any_reset);
-      if (!r.ok()) {
-        rethrow_pending();
-        pfuse_py::raise_for(r);
-      }
-      return py::make_tuple(py::none(), py::none(), any_reset);
-    }
     fuse::Rational out_time;
     std::int64_t out_period_index = 0;
     const fuse::Result<void> r = fuse::restore_restart_point(
@@ -835,9 +809,8 @@ void bind_component(py::module_& m) {
           "collective=True writes through the MPI collective writer over "
           "RunnerConfig.base_communicator (float64/int64 FIELDS only, "
           "FileLayout.SeparateMeshAndPoints only -- docs/dev/restart.md, 'Collective writer "
-          "scope'); time/period_index are NOT written in that case -- the collective writer "
-          "refuses every scalar, with no exception for the point's own clock, so track the "
-          "period yourself when using collective=True (docs/user/restart.md).")
+          "scope'); every rank passes the same time and period_index, which are stored once "
+          "as rank-replicated scalars (docs/user/restart.md).")
       .def("restore_restart_point", &Session::restore_restart_point, py::arg("path"),
           py::arg("layout") = fuse::restart_io::FileLayout::SeparateMeshAndPoints,
           py::arg("point_label") = "", py::arg("allow_accelerator_reset_on_mismatch") = false,
@@ -845,8 +818,8 @@ void bind_component(py::module_& m) {
           "Restores a restart point written by write_restart_point() (or by a native C++ "
           "writer, over the same graph) into this Session's current components and Runner "
           "state. Returns (time, period_index, any_accelerator_reset) as a "
-          "(pfuse.Rational | None, int | None, bool) tuple -- None/None when collective=True, "
-          "matching that a collective point carries no scalars at all. Checked before any "
+          "(pfuse.Rational, int, bool) tuple, and resumes the Runner's period index from the "
+          "point, whether it was written collectively or not. Checked before any "
           "field is touched: the file's format version (open_restart_point()'s own refusal), "
           "its descriptor hash against this Session's graph (E-RESTART-DESCRIPTOR-HASH), and "
           "its rank count against this run's (E-RESTART-FORMB-ONLY-RANK-CHANGE when a "

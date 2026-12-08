@@ -1426,32 +1426,13 @@ return a `pfuse.ReadConversionReport` (`converted_any`, `max_absolute_change`, `
 
 `collective=True` writes through the MPI collective writer, over `RunnerConfig.
 base_communicator` set at `initialize()` -- every rank of that communicator calls it together,
-with identical arguments. Scope matches the C++ writer exactly: `float64`/`int64` fields only,
-`FileLayout.SeparateMeshAndPoints` only, no collective scalars/rationals/blobs -- which rules
-out `time`/`period_index` too, since those are scalars in every restart point FUSE writes.
-A collective point therefore carries field data ONLY: `write_restart_point(..., collective=
-True)` writes just the components' own fields (no clock, no period), and the matching
-`restore_restart_point(path, ..., collective=True)` returns `(None, None,
-any_accelerator_reset)` rather than a real time/period_index -- track the period yourself if
-you need it (`restart.md`'s "Collective writer scope" explains why this is an engine-level
-gap, not a Python omission). `collective` must be the same on the write and the matching
-restore. Restoring still needs no collective counterpart for the FIELD data itself: every
-rank reads its own ids back through the ordinary reader, exactly as in the non-collective
-case.
-
-A non-collective `restore_restart_point()` resumes the Runner's own clock automatically, from
-the point's own recorded period_index; a collective restore cannot, since nothing was
-recorded. Use `session.current_period_index` (read-only) to save the value before a collective
-write, and `session.set_current_period_index(period_index)` to put it back right after a
-collective restore and before the next `run()`/`run_period()` -- otherwise the next period
-runs at the WRONG step times, computed as if resuming from period 0:
-
-```python
-tracked = session.current_period_index          # before write_restart_point(collective=True)
-...
-session2.restore_restart_point(path, collective=True)
-session2.set_current_period_index(tracked)       # before session2.run(...)
-```
+with identical arguments. Scope matches the C++ writer: `float64`/`int64` fields only and
+`FileLayout.SeparateMeshAndPoints` only. `time` and `period_index` are stored once as
+rank-replicated scalars, so every rank must pass the same values (a difference refuses on every
+rank with `E-RESTART-COLLECTIVE-SCALAR-MISMATCH`), and Form B blobs are refused. Reading needs no
+collective counterpart: every rank reads its own ids back through the ordinary reader, and
+`restore_restart_point()` returns the point's time and period index and resumes the Runner's
+clock from it, exactly as for a point written by one rank.
 
 `restore_restart_point()` checks the file's descriptor hash against the CURRENT graph
 (`E-RESTART-DESCRIPTOR-HASH`) and its rank count against this run's
