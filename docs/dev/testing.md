@@ -137,11 +137,12 @@ documentation build with warnings as errors; and a build matrix whose legs are n
   request;
 - `mpi` -- tier 1 with Open MPI, both backends, Release, running every MPI row at 1 to 5 ranks;
 - `ubsan` -- UndefinedBehaviorSanitizer over the whole build, `builtin`, Debug, pull requests only;
+- `asan` -- AddressSanitizer with LeakSanitizer over the whole build, `builtin`, Debug, pull requests
+  only, run with a 64 MiB stack (a coroutine's symmetric transfer is not a tail call under ASan);
 - `noexceptions` -- `FUSE_ENABLE_EXCEPTIONS=OFF`, `eigen`, Release, running every test not labelled
   `throws`.
 
-**Not yet in CI**: tiers 2 and 3 (MOAB, PETSc), HDF5 restart, LowFive, `pfuse`, an AddressSanitizer
-leg, device builds, Clang and macOS, and *running the mutations themselves* as a CI leg once its
+**Not yet in CI**: tiers 2 and 3 (MOAB, PETSc), HDF5 restart, LowFive, `pfuse`, device builds, Clang and macOS, and *running the mutations themselves* as a CI leg once its
 runtime is acceptable -- today that step (apply each mutation, build, confirm the target fails) is run
 before a port is accepted, on a developer machine, with its log committed under `build-evidence/`;
 only the staleness check above has moved into CI.
