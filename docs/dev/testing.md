@@ -323,10 +323,11 @@ kernel-instantiating TU checked (`src/linalg/dist_vector.cpp`, `dist_vector_test
 **Compiler coverage.** GNU, Clang and AppleClang accept `-ffp-contract=off` identically (confirmed on
 this machine: Apple clang 21.0.0 and Homebrew GNU Fortran 16.2.0). Any other C/C++ compiler gets a
 CMake `WARNING` instead of a silently-assumed flag (MSVC's `/fp:precise` and Intel's `-fp-model=
-precise` are different flags, untested here, not added). **Not covered, by design:** a CUDA device
-build's own contraction (`nvcc`'s `-fmad`, default `ON`) needs the matching `-fmad=false` — documented
-here as follow-up for the device branch, not added, since this machine has no CUDA toolchain to
-test it against.
+precise` are different flags, untested here, not added). **Not covered build-wide:** a CUDA device
+build's own contraction (`nvcc`'s `-fmad`, default `ON`) needs the matching `--fmad=false`. It is
+applied per source file where a device kernel must reproduce a host result, currently only
+`src/backend/supermesh.cpp` (`src/CMakeLists.txt`); there, on an A100, the device supermesh clip
+gives bitwise the same weights as the same kernel on a host execution space.
 
 ### Measured run-time cost
 

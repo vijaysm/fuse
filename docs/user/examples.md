@@ -106,6 +106,23 @@ ctest --test-dir build-tier1 -L layout            # the layout driver, in an MPI
 
 Rows that need PETSc carry the additional label `petsc` (`ctest -L petsc`).
 
+## Reproducing the documentation figures
+
+Every figure under `docs/user/figures` is drawn by a script in `tools/figures` from a data file in
+`docs/user/figures/data`. The script's header names the command and build that produced the data.
+Data that no example or test prints comes from the drivers in `tools/figures/drivers`, which are
+built only on request:
+
+```sh
+cmake -S . -B build -DFUSE_BUILD_FIGURE_DRIVERS=ON   # plus the options of the figure's build
+cmake --build build -j
+python3 tools/figures/coupling_fsi_sweeps.py          # needs matplotlib and numpy (some: pandas)
+```
+
+The drivers use the libraries' public headers (the coupling driver also includes the dn_heat
+example's component header); they are tools, not tests, and are never registered with `ctest`. [What FUSE can do](capabilities.md) lists every figure with its measured
+result.
+
 ## See also
 
 - [](portfolio.md) for a curated reading order, a capability matrix and a "learn X, read Y" index.

@@ -74,6 +74,11 @@ if(FUSE_ENABLE_TESTS)
   # PYTHONPATH points at the staged pfuse/ package directory created above.
   foreach(_pfuse_test IN ITEMS buffers graph yaml runtime newton dn_heat_rows analytic_problem
                               restart native_backend)
+    # test_restart.py writes and reads real restart points, which pfuse can do
+    # only in a build with restart I/O (FUSE_ENABLE_HDF5).
+    if(_pfuse_test STREQUAL "restart" AND NOT FUSE_ENABLE_HDF5)
+      continue()
+    endif()
     if(EXISTS ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_${_pfuse_test}.py)
       add_test(NAME python.${_pfuse_test}
                COMMAND ${CMAKE_COMMAND} -E env

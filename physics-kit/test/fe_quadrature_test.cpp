@@ -38,6 +38,7 @@
 
 #include "fuse_physics/fe/quadrature.hpp"
 
+#include <string_view>
 #include <cmath>
 #include <stdexcept>
 #include <vector>
@@ -45,6 +46,8 @@
 #include <cstdio>
 
 #include <gtest/gtest.h>
+
+#include "fuse/base/error.hpp"
 
 namespace {
 
@@ -205,8 +208,28 @@ TEST(QuadratureTest, ZZZ_DerivedBoundHasMeasuredMargin) {
 }
 
 TEST(QuadratureTest, RefusesOutOfRangeDegree) {
-  EXPECT_THROW(Quadrature(CellFamily::Edge, -1), std::invalid_argument);
-  EXPECT_THROW(Quadrature(CellFamily::Edge, 65), std::invalid_argument);
+  EXPECT_THROW(Quadrature(CellFamily::Edge, -1), fuse::InvalidArgument);
+  EXPECT_THROW(Quadrature(CellFamily::Edge, 65), fuse::InvalidArgument);
+}
+
+// A physics-kit refusal goes through fuse::physics::refuse
+// (fuse_physics/refuse.hpp) and so through the error path of the coupler:
+// the error is a fuse::InvalidArgument, its message is the refusal's own
+// text, and its source location is the refusing call in
+// src/fe/quadrature.cpp, not the helper that raises it.
+TEST(QuadratureTest, RefusalCarriesItsMessageAndTheLocationOfTheRefusingCall) {
+  bool raised = false;
+  try {
+    const Quadrature q(CellFamily::Edge, 65);
+    (void)q;
+  } catch (const fuse::InvalidArgument& e) {
+    raised = true;
+    EXPECT_EQ(e.code(), "InvalidArgument");
+    EXPECT_EQ(e.message(), "quadrature degree must be in [0, 64]");
+    const std::string_view file = e.where().file_name();
+    EXPECT_TRUE(file.ends_with("src/fe/quadrature.cpp")) << file;
+  }
+  EXPECT_TRUE(raised);
 }
 
 }  // namespace

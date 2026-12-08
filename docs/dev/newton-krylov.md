@@ -215,6 +215,67 @@ rows (`build-evidence/mutations/num.toml`) are in `fuse::num`; the wiring of the
 solver into `Runner::Impl::run_region()`'s sweep loop and the dn_heat/Brusselator measured
 results are later sections. §7 below covers the graph-selection half.
 
+### 6.4 Element type `T` (the X5 stage of the S8 linalg track)
+
+`fuse::num::solve()` and everything it is built from (`BasicMffdJacobianAction<T>`,
+`BasicBlockJacobiPreconditioner<T>`, the callable aliases `BasicResidualFn<T>`/
+`BasicPreconditionerApplyFn<T>`/`BasicRefreshPreconditionerFn<T>`) are templates on the vector
+element type `T`, following X3's `gmres`/`pcg` and X4's `BasicDistSparseMatrix<T>`: vectors and
+operator/preconditioner applications run in `T` (the differenced Jacobian action's own `axpy`, the
+block-Jacobi preconditioner's own block solves); every reduction, norm, forcing term and tolerance
+test -- `norm_f`, `eta`, the Eisenstat-Walker history, `atol`/`rtol`/`stol`/`divergence_tolerance` --
+stays `double`, since `BasicDistVector<T>::norm2()`/`dot()` already return `double` for either `T`
+(`docs/dev/linalg-distributed.md`). The one `T`-valued scalar `solve()` computes (the MFFD
+differencing parameter `h`) is cast to `T` only at the point it multiplies a `T` vector, the
+identical "cast at the point of use" rule `gmres`'s own `axpy`/`scale` call sites already follow.
+`ResidualFn`/`PreconditionerApplyFn`/`RefreshPreconditionerFn`/`MffdJacobianAction`/
+`BlockJacobiPreconditioner` are the `T = double` aliases; every existing call site is
+source-unchanged.
+
+`T` is deduced from `solve<T>()`'s `x` parameter (`BasicDistVector<T>&`) ALONE: `f`/`precond_apply`/
+`refresh_precond` are wrapped in `std::type_identity_t` (spelled `NonDeduced<...>` in this header)
+to make them non-deduced contexts. Verified necessary, not decorative: every existing call site
+passes a raw lambda or `nullptr` for these parameters (never a pre-built `std::function`), and
+template argument deduction against a `std::function<Sig<T>>`-typed parameter FAILS outright for a
+raw lambda argument -- not a silently skipped vote, a hard deduction failure for the whole
+overload -- because a lambda's own closure type never structurally matches `std::function<...>`.
+`std::type_identity_t` removes the parameter from deduction entirely, so once `T` is fixed from `x`,
+only the ordinary implicit "lambda/`nullptr` converts to `std::function`" conversion is needed,
+exactly as every existing call site already relies on.
+
+`NewtonKrylovOptions` stays a plain, non-templated struct with its existing `double` member
+defaults from §6.2 UNCHANGED -- a struct's default member initialiser cannot depend on a calling
+function's template parameter, the same reason `GmresOptions`/`PcgOptions` stayed plain structs in
+X3. `default_newton_atol<T>()`/`default_newton_rtol<T>()`/`default_newton_stol<T>()` supply
+`solve<T>()`'s own default ARGUMENT expression when a caller omits `opt`. `default_newton_atol<T>()`
+follows `krylov_defaults.hpp`'s own `(anchor / u_double) * u_T` linear rescaling exactly (`atol`'s
+double literal, `1e-50`, is already far below `u_double`, so the same rescaling stays sensible at
+any looser `T`). `default_newton_rtol<T>()`/`default_newton_stol<T>()` do NOT use that formula: their
+own double literal (`1e-8`) is a "sqrt(eps)"-scale heuristic, not an epsilon-anchored one (SNES's own
+`-snes_rtol`/`-snes_stol` default is itself close to `sqrt(u_double) = 1.0537e-8`, not `u_double`
+itself) -- rescaling `1e-8` LINEARLY by `u_float / u_double` (`2^29`) gives `~5.4`, a relative
+tolerance ABOVE 1 that can never be satisfied and would silently defeat
+`ConvergedRelative`/`ConvergedStep` for `T = float`. Caught by review before landing (the first draft
+used the linear formula for all three); the fix evaluates `sqrt(u_T)` directly instead, the SAME
+heuristic the double literal itself approximates and `MffdOptions`'s own `default_mffd_error_rel()`
+(`sqrt(eps_mach)`, §6.1) already uses -- `sqrt(u_float) ~= 2.441e-4`, looser than double's `1e-8` as
+float's own resolution requires, and comfortably below 1. Neither function is `constexpr`, the same
+reason `default_mffd_error_rel()` is not (the C++20 standard library does not guarantee `std::sqrt`
+usable in a constant expression).
+
+`BasicPreconditionerBlock<T>::apply` takes `std::span<const T>`/`std::span<T>` rather than
+`std::span<const double>`/`std::span<double>` -- `PreconditionerBlock` (the `T = double` alias)
+is unaffected, but `LinearizationToken::apply_preconditioner` (`fuse/runtime/component.hpp`) is
+`double`-only today, so a caller above `fuse::runtime` adapting a real token into a block still
+does so only at `T = double`, exactly as before this stage; a `T = float` Newton solve supplies its
+own block `apply` directly (test/num/newton_krylov_float_test.cpp's own
+`BlockJacobiPreconditionerAppliesInFloat`), not through that adapter.
+
+`register_newton_substrate`/`newton_substrate`/`NewtonSolveFn`/`NewtonSubstrate` (§10-11) are
+UNCHANGED -- `double`-only, since `fuse::petsc::solve()`'s own `SNES`/`Vec`/`Mat` objects are
+inherently `double`-valued; the registry's `Native` entry now calls `solve<double>(...)` explicitly
+rather than the (no longer uniquely overloaded) bare `solve(...)`.
+
 ## 7. Selectable from the graph
 
 `AccelKind` gains `Newton` rather than a sibling `IterationSolver` enum on
@@ -2327,3 +2388,42 @@ two-substrates-one-graph test (Sec. 13) are all unchanged -- this section adds a
 problem (reaction-diffusion, not dn_heat's affine map or the Brusselator's window), not a new
 mechanism in `fuse::petsc` or `fuse::num` itself. `kGraphVersion` stays at 14: the
 `NewtonConfig` usage sets no field beyond what Sec. 12.4's own descriptor already carries.
+
+## 15. A forcing term below the accuracy of the Jacobian action
+
+The Jacobian action of `fuse::num::solve` is a difference quotient of the residual, so its relative
+accuracy is of order sqrt(unit roundoff) at best, and worse when the residual itself is evaluated
+through inner solves. The Eisenstat-Walker forcing term has no such limit: on a well-converging
+iteration it falls quadratically and asks the linear solve for a residual that cannot be verified.
+
+`solve` sets `GmresOptions::return_at_attainable_accuracy`, so `gmres` returns its best verified
+iterate `d` together with the true linear residual `||F + J d||` ([linalg-krylov](linalg-krylov.md)).
+What follows has no threshold of its own.
+
+- If `||F + J d||` is not below `||F||`, the linear solve made no progress. The result is
+  `DivergedLinearSolve` and `x` is unchanged.
+- Otherwise `d` is an inexact Newton step with effective forcing term `||F + J d|| / ||F|| < 1`
+  (Dembo, Eisenstat and Steihaug, SIAM J. Numer. Anal. 19, 1982). The line search and the tests on
+  `||F||` apply to it as to any other step.
+- If that step does not reduce `||F||` and neither residual test is met, the result is
+  `DivergedLinearSolve`, with `x` at the step taken. This is decided before the step-length test: a
+  step that is short against `||x||` is not read as convergence when it came from a linear solve of
+  limited accuracy and `||F||` did not decrease.
+
+`NewtonIterationRecord::linear_solve_at_attainable_accuracy` records which steps were of this kind.
+
+Measured (`test/num/newton_attainable_accuracy_test.cpp`). A linear residual of dimension 40 with a
+constant forcing term of 1e-14 converges in two steps, `||F||` going 9.58, 1.55e-7, 1.8e-15, both
+linear solves at their attainable accuracy; with a forcing term of 1e-4 it takes three steps and no
+linear solve stops that way. A residual whose directional derivative is not linear in the direction
+gives `DivergedLinearSolve` with no step taken. Arctangent residuals started where a full Newton step
+overshoots give `DivergedLinearSolve` after the one step, also when a large additional unknown makes
+that step short against `||x||`.
+
+A forcing floor (`NewtonConfig::eta_min`, `EisenstatWalkerOptions::eta_min`) is therefore a cost
+setting and no longer a condition for convergence. The Brusselator example at `--end 0.1` converges
+without its floor of 1e-4 to the same final means (equal to the 12 digits printed), in 41.6 s against
+18.4 to 20.5 s with it (unoptimised build): without the floor, GMRES spends several restart cycles on
+each late Newton step before it can establish that the tolerance is out of reach. The iteration
+counts pinned by `verification.brusselator_newton_norm` and `verification.brusselator_runner` are
+those of the floor; without it the first window takes 3 Newton steps where the pinned count is 4.

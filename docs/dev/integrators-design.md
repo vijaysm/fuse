@@ -623,6 +623,22 @@ accumulator (Section 7, decision 3) rather than a float converted at `push()`.
    `std::function`-based `TemporalProblem` adapter, matching `fuse::num::solve()`'s `ResidualFn`
    convention, so the `Integrator<Value, Problem>` sketch in Section 4.1 is realised as
    `Integrator<Value>` over `TemporalProblem<Value>`.
+7. **The integrator interface migration to `BasicDistVector<T>` is its own stage, not folded into
+   the S8 solver-layer element-type pass** (Section 8.9 has the measurement this rests on).
+   Attempted as part of the same pass that templated `DistSparseMatrix` (X4) and `fuse::num::solve`
+   (X5), it was found during implementation to require rewriting `TemporalProblem<Value>`,
+   `Integrator<Value>`, `ExplicitIntegrator`, `DirkIntegrator` and `RosenbrockIntegrator` from a
+   `std::span<Value>`-addressed state to a `BasicDistVector<T>`-addressed one -- a change of the
+   STATE REPRESENTATION itself, not an added template parameter on an interface that already took a
+   distributed vector. Options were: (a) do it anyway, in the time remaining, accepting the risk of
+   an unverified rewrite across every integrator test and physics-kit's `DiffusionReactionSystem`;
+   (b) land X4/X5 (which ARE templating an already-`BasicDistVector`-based interface, the same shape
+   as the owner's own prior decision) and recommend the integrator migration as its own, separately
+   scoped and verified stage. (b) was chosen: the owner's own 2026-11-16 design-study decision
+   ("integrator interface on DistVector FIRST, templated vector after") already treats this
+   migration as a prerequisite stage in its own right, not a sub-step of templating; attempting it
+   under the same budget as X4/X5 risked exactly the kind of partial, unverified change that
+   decision was meant to avoid.
 
 ## 8. What is implemented, and how it is verified
 
@@ -965,7 +981,41 @@ Measured:
 - `EmbeddedAndDynamicalControllersCombineByTakingTheMinimum`: the two solo proposals differ (embedded
   alone grows `h` to 0.01594; dynamical alone clamps to 0.002) and the combined result is 0.002.
 
-### 8.9 Not implemented
+### 8.9 Not yet on `BasicDistVector<T>`: the X4/X5 S8 pass measured the gap, did not close it
+
+`fuse::linalg::BasicDistSparseMatrix<T>` (the matrix) and `fuse::num::solve<T>()` (Newton-Krylov)
+are templated on the element type `T` (double and float this pass). `Integrator<Value>` and
+everything built on it (`TemporalProblem<Value>`, `ExplicitIntegrator`, `DirkIntegrator`,
+`RosenbrockIntegrator`) are NOT: `Value` here is `integrator_scalar_t<Value>`'s own OWN scalar type
+(Section 4.1's `IntegratorValue` concept), and `step()` addresses the whole state as one
+`std::span<Value>` -- a bare, single-rank contiguous array with no ghost region and no `Reducer` at
+all, not a `BasicDistVector<T>`. `DirkIntegrator::step()`'s own implicit-stage Newton solve already
+calls `fuse::num::solve()`, but it builds that call's vectors against `fuse::linalg::
+make_serial_exchanger()`/`make_serial_reducer()` UNCONDITIONALLY -- a hardcoded single-rank
+communication fake, regardless of how many real ranks the caller's own problem has. This is the
+root of `DiffusionReactionSystem::refuse_if_multirank()`'s own `E-PHYSICS-DRS-SPAN-MPI-NOT-SUPPORTED`
+(`physics-kit/src/fe/diffusion_reaction_system.cpp`): `as_temporal_problem()`'s `rhs`/`mass` callbacks
+address their buffer by GLOBAL dof number (correct only where GLOBAL and LOCAL coincide, i.e. one
+rank), and even if they did not, `DirkIntegrator`'s own internal Newton solve could not reduce
+correctly across real ranks while it fabricates a serial `Reducer` for every stage.
+
+Closing this gap is a REWRITE of the state representation these types address, not an added
+template parameter on an already-`BasicDistVector`-shaped interface (contrast X3's `gmres`/`pcg` and
+X4's `BasicDistSparseMatrix<T>`, which already took `BasicDistVector<double>` and needed only `T` to
+vary): `TemporalProblem<Value>::rhs`/`mass`/`jacobian_action`/`dfdt` would become
+`BasicDistVector<T>`-based (so an FE residual assembly can read ghost dof values for neighbouring
+elements), `Integrator<Value>::step()` would take `BasicDistVector<T>& state` in place of
+`std::span<Value>`, `DirkIntegrator`/`RosenbrockIntegrator` would carry the SAME exchanger/reducer
+their caller's state already has into every stage's own internal linear solve (rather than
+fabricating a serial one), and `DiffusionReactionSystem`'s own `rhs`/`mass`/`explicit_rhs` would move
+from global- to local-dof addressing with real ghost exchange for cross-element FE assembly. Every
+existing integrator test (`dirk_integrator_test.cpp`, `explicit_integrator_test.cpp`, a Rosenbrock
+equivalent, `temporal_basis_test.cpp` where it touches `Integrator` directly) and every physics-kit
+transient test would need the matching update -- a surface comparable in size to the X3+X4+X5
+stages combined, not a stage sized like any one of them. Decision 7 (Section 7) records why this
+pass stops at measuring the gap rather than closing it under the same budget.
+
+### 8.10 Not implemented
 
 - The Kvaerno (2004, BIT 44) ESDIRK pairs. Their coefficients need a primary source, entered and
   proved by the order-condition checker, the row sums and the L-stability test before use;

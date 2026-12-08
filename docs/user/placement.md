@@ -155,7 +155,7 @@ communicator exists, and appears even without MPI.
 Two components that share a mesh do not share its partition. Each holds the
 mesh laid out over **its own** ranks, so a rank placed in both holds two
 pieces, one per component. This is what makes partially overlapping
-processor sets work: with A on ranks 0–2 and B on ranks 1–3, each side covers the
+processor sets work: with A on ranks 0--2 and B on ranks 1--3, each side covers the
 whole mesh entity set over its own ranks, and the transport moves what differs and
 copies locally what both hold.
 
@@ -310,5 +310,6 @@ is how the serial tests exercise a placed graph.
 - [](layouts.md) and [](layout-driver.md) for running the placement test driver
 - [](geometry.md) for per-placement meshes and remap halos
 - [](transfer-maps.md) for how weights are built and applied
+- [](fe-field-transfer.md) for the physics-kit finite-element transfer operators' own partitioned (replicate-then-locate) design
 - [](multiple-executables.md) for launching components as separate programs
 - [](runtime.md) for the rest of `RunnerConfig`

@@ -6,6 +6,7 @@ Pages are grouped by what you are trying to do. [](glossary.md) defines every te
 
 | Page | For |
 |---|---|
+| [](capabilities.md) | Every capability area with a measured result and its figure |
 | [](build.md) | What to install and which options to turn on |
 | [](getting-started.md) | Build, run and read a first coupling |
 | [](concepts.md) | The mental model, before you write code |

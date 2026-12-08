@@ -160,6 +160,17 @@ Connect mode's reliability is a property of the MPI library, not of FUSE: `MPI_C
 `MPI_Comm_connect` / `MPI_Intercomm_merge` are dynamic process management calls that not every MPI
 build supports equally well, and two concrete failure modes have been measured (issue #14):
 
+| MPI | Where | `FUSE_ENABLE_CONNECT_ACCEPT` | Failure mode observed |
+|---|---|---|---|
+| Cray MPICH 9.0.1.498 (ch4) | Perlmutter | OFF (measured twice, on separate days) | `MPI_Comm_accept` segfaults outright (`srun: error: ... task 0: Segmentation fault`) at every layout tested (1+1, 2+1, 3+2, 2+3, 1+2, 1+3), 0 of 6 passing each; the probe's own 20s-timeout wrapper around the crashed accept call is what the configure log shows as "did not finish within 20s" per run |
+| MPICH 5.0.0a1 (ch4:ofi, unreleased) | FUSE-free reproducer only | n/a | Hangs intermittently in connect or the merge's context-id agreement, rate depends on rank layout |
+| MPICH 5.0.2rc3 (ch4:ofi) | FUSE-free reproducer only | n/a | More reliable than 5.0.0a1 but still not 6/6 at every layout |
+
+The Cray MPICH row is the same measurement repeated on two separate builds on the same machine,
+with the identical result both times: Connect mode measures as unavailable on this host and
+`FUSE_ENABLE_CONNECT_ACCEPT` is OFF. Read the probe's own verdict for your build (below), not this
+list, if you are on a different MPI.
+
 - **An unreleased development MPICH** (5.0.0a1, ch4:ofi): the FUSE-free reproducer
   (`tools/probe-intercomm-merge.c`) hangs intermittently in connect or in the merge's context-id
   agreement, at a rate that depends on the rank layout (1+1 and 2+1 passed 5/6 and 3/6 of runs;

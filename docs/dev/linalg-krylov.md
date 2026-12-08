@@ -11,8 +11,10 @@ agreement against it, never in a public header).
 
 Two structural (duck-typed) concepts, `LinearOperator` and `Preconditioner`
 (`include/fuse/linalg/operator.hpp`, `preconditioner.hpp`), both the same shape: `Result<void>
-apply(DistVector& x, DistVector& y) const` computing `y <- A x` or `y <- M^-1 x`. `DistSparseMatrix`
-satisfies `LinearOperator` without naming it; `MatrixFreeOperator` wraps a caller-supplied callable
+apply(BasicDistVector<T>& x, BasicDistVector<T>& y) const` computing `y <- A x` or `y <- M^-1 x`, for
+whichever element type `T` the vector arguments name. `BasicDistSparseMatrix<T>` (`DistSparseMatrix`
+is its `T = double` alias, [](linalg-distributed.md)) satisfies `LinearOperator<BasicDistSparseMatrix<T>,
+T>` without naming it, for either `T` this pass admits; `MatrixFreeOperator` wraps a caller-supplied callable
 with the same shape for a Jacobian-free Newton-Krylov step (`y <- J(u) v` from a residual function's
 action, never an assembled matrix). `IdentityPreconditioner` and `JacobiPreconditioner` (built from
 `DistSparseMatrix::diagonal()`, which needs no communication) satisfy `Preconditioner`. `pcg`/`gmres`
@@ -101,6 +103,40 @@ own restart does. `SolverReport::residual_norm` is always the recomputed value.
 
 No silent cap, same as PCG: exhausting `GmresOptions::max_iterations` (the total Arnoldi-step budget
 across every restart cycle) without a verified convergence returns `E-LINALG-NO-CONVERGENCE`.
+
+Attainable accuracy. With an inexactly applied operator the Arnoldi recurrence keeps reducing its
+own residual estimate while the true residual stops at a level set by the operator's error (Simoncini
+and Szyld, SIAM J. Sci. Comput. 25, 2003; van den Eshof and Sleijpen, SIAM J. Matrix Anal. Appl. 26,
+2004). A tolerance below that level can never be verified. The test for it uses only quantities the
+solver already computes and has no threshold of its own. Every restart cycle begins from a
+recomputed residual `beta`, and the residual is recomputed wherever the cycle may end: when the
+rotation estimate meets the tolerance, at the restart boundary and on a breakdown. If the recomputed
+residual is not below `beta` while the rotation estimate is, the recurrence reports a reduction that
+did not take place, and a restart would repeat the same cycle. The solve stops with `x` at the
+cycle-start iterate: `E-LINALG-ATTAINABLE-ACCURACY` by default, or a `SolverReport` with
+`at_attainable_accuracy` set when `GmresOptions::return_at_attainable_accuracy` asks for it. `x` is
+never moved to an iterate whose recomputed residual is not smaller.
+
+The estimate need not have reached the tolerance. With a restart cycle too short for that, it
+settles between the tolerance and the recomputed residual at every boundary. Measured on the
+Brusselator example with no forcing floor, in the window starting at t = 0.08 (restart 30, tolerance
+6.9e-10): the recomputed relative residual went 9.6e-5, 2.4e-6, 6.3e-7, 5.0e-7 over the first four
+cycles and then stayed near 4.8e-7 to the end of the 1000-iteration budget, 33 cycles in all, with
+the estimate near 4e-9 at each boundary. A rule that waited for the estimate to meet the tolerance
+ran the whole budget there.
+
+A cycle that reduces the recomputed residual, but not to the tolerance, commits that iterate and
+restarts from its true residual. When its rotation estimate has already met the tolerance it does so
+at once: the recurrence no longer describes the true residual, and every further Arnoldi step of
+that cycle would be judged by an estimate known to be wrong, each with an extra operator application.
+This is the residual-replacement step `pcg` takes in the same situation. A cycle in which the
+rotation estimate shows no reduction either is stagnation of the restarted method, where a longer
+cycle is the remedy, and still ends in `E-LINALG-NO-CONVERGENCE`.
+
+`test/linalg/gmres_attainable_accuracy_test.cpp` uses a tridiagonal operator whose product is rounded
+to single precision. At `rel_tol = 1e-12` the solve stops after 30 iterations (restart 5), 40
+(restart 20) or 46 (restart 40), at a relative residual of 2.4e-8 to 2.6e-8, where the unrounded
+operator converges; GMRES(1) on a plane rotation still reports `E-LINALG-NO-CONVERGENCE`.
 
 ## What is and is not verified
 

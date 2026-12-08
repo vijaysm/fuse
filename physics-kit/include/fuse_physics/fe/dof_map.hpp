@@ -48,6 +48,7 @@
 #include <vector>
 
 #include "fuse_physics/fe/basis.hpp"
+#include "fuse_physics/fe/parallel_environment.hpp"
 #include "fuse_physics/spatial/mesh.hpp"
 
 namespace fuse::physics::fe {
@@ -136,9 +137,29 @@ class DofMap {
   /// collective path (every refusal routes through `fuse::agree_outcome`,
   /// naming `agreed_code`
   /// "E-PHYSICS-DOFMAP-AGREEMENT-REFUSED" and comm-failure code
-  /// "E-PHYSICS-DOFMAP-AGREEMENT-COMM-FAILURE").
+  /// "E-PHYSICS-DOFMAP-AGREEMENT-COMM-FAILURE"). Resolves a communicator
+  /// into a ParallelEnvironment through make_mpi_parallel_environment
+  /// (the ONE place this class calls an MPI factory) and delegates to
+  /// the constructor below; behaviour is unchanged from before
+  /// ParallelEnvironment existed.
   DofMap(const spatial::Mesh& mesh, std::vector<Variable> variables, const BasisRegistry& registry,
          std::optional<int> fortran_communicator = std::nullopt);
+
+  /// The same numbering, built from an already-resolved
+  /// ParallelEnvironment rather than a Fortran communicator handle --
+  /// the seam an emulated-rank test harness uses to run this class's own
+  /// collective ghost-resolution pass (ordinarily reached only under
+  /// MPI) at tier 0. `environment.reducer->size() == 1` runs the SAME
+  /// collective pass the general case does (an allgather of one count, a
+  /// trivial alltoallv), not the single-rank EARLY-RETURN path the
+  /// `fortran_communicator`-less constructor above takes -- the two
+  /// constructors' single-process behaviour therefore differs only in
+  /// which refusal fires on a mesh inconsistent with a true single rank
+  /// (E-PHYSICS-DOFMAP-GHOST-WITHOUT-COMMUNICATOR there,
+  /// E-PHYSICS-DOFMAP-GHOST-UNRESOLVED here), never in the numbering a
+  /// CONSISTENT mesh produces.
+  DofMap(const spatial::Mesh& mesh, std::vector<Variable> variables, const BasisRegistry& registry,
+         ParallelEnvironment environment);
 
   [[nodiscard]] unsigned n_variables() const noexcept { return static_cast<unsigned>(variables_.size()); }
   [[nodiscard]] const Variable& variable(unsigned index) const { return variables_.at(index); }
@@ -159,6 +180,18 @@ class DofMap {
   /// boundary knowledge packed as `size()` entries ascending (RowOwnership's
   /// own contract -- its header comment).
   [[nodiscard]] const std::vector<std::int64_t>& row_lo_by_rank() const noexcept { return row_lo_by_rank_; }
+
+  /// The LOCAL index (into `local_to_global()`, owned first then ghost)
+  /// of the dof whose GLOBAL index is `global` -- the inverse of
+  /// `local_to_global()[i]`. Refuses E-PHYSICS-DOFMAP-GLOBAL-NOT-VISIBLE
+  /// for a global index this rank cannot see (neither owned nor a
+  /// resolved ghost): a caller translating a DIST VECTOR/MATRIX's own
+  /// global dof_indices() output into the local storage offset a
+  /// DistVector/DistSparseMatrix actually indexes by needs this exactly
+  /// where `dof_indices()` itself cannot help (it answers "which GLOBAL
+  /// dof", never "where does that live in a vector sized
+  /// n_visible_dofs()").
+  [[nodiscard]] std::int64_t local_index_of_global(std::int64_t global) const;
 
   /// All variables' GLOBAL dof indices for `element`: variable-major,
   /// then PER BASIS ASSOCIATION (the sub-entity order
@@ -182,6 +215,20 @@ class DofMap {
   /// below).
   [[nodiscard]] std::vector<DofRecord> storage(spatial::EntityHandle element, unsigned variable,
                                                 const Basis& basis) const;
+
+  /// Local indices (0-based, parallel to `dof_indices(element, ., variable)`'s
+  /// own order and to `storage(element, variable, basis)`'s own order) of
+  /// every dof `basis` places on `side`: a vertex dof whose own local
+  /// vertex is one of `side`'s own corners (`ReferenceTopology(mesh's
+  /// own element kind).side_nodes(side)`); a 2-D edge dof whose own edge
+  /// equals `side` (a 2-D cell's own edge and side numbering agree,
+  /// reference_topology.hpp's own header comment); a 3-D edge dof whose
+  /// own edge's two corners are both corners of `side` (an edge bounding
+  /// a face); a 3-D face dof whose own face equals `side`. A cell-
+  /// interior dof (`entity_dimension == element's own topological
+  /// dimension`) is never on any side.
+  void dofs_on_side(spatial::EntityHandle element, unsigned side, unsigned variable, const Basis& basis,
+                     std::vector<unsigned>& local_indices) const;
 
   /// Which local-to-canonical permutation (an EdgeOrientation/
   /// TriangleOrientation/QuadrilateralOrientation value, by its
@@ -217,6 +264,22 @@ class DofMap {
   /// never needs a separate preallocation pass first.
 
  private:
+  /// Pass 1: classifies every dof touched by an OWNED element into
+  /// owned/ghost sets, exactly as the constructor's own former inline
+  /// code did -- shared between both constructors since it has no
+  /// dependency on the parallel environment at all.
+  void classify_owned_and_ghost_dofs(std::vector<DofKey>& owned_keys, std::vector<DofKey>& ghost_keys,
+                                      std::vector<int>& ghost_candidate_owner) const;
+
+  /// Passes 2 and 3: contiguous per-rank offsets (one allgather) then
+  /// point-to-point ghost resolution (two alltoallv's), generalised from
+  /// the former MPI-only code to run over ANY ParallelEnvironment's own
+  /// Reducer -- the same collective shape regardless of whether that
+  /// Reducer is MPI-backed or an emulated-rank harness's own.
+  void resolve_numbering_collectively(const ParallelEnvironment& environment,
+                                       const std::vector<DofKey>& owned_keys, const std::vector<DofKey>& ghost_keys,
+                                       const std::vector<int>& ghost_candidate_owner);
+
   std::vector<Variable> variables_;
   const BasisRegistry* registry_;
   const spatial::Mesh* mesh_;
@@ -228,6 +291,7 @@ class DofMap {
   std::vector<std::int64_t> row_lo_by_rank_;
 
   std::map<DofKey, std::int64_t> key_to_global_;  // every key this rank can SEE (owned + ghost)
+  std::map<std::int64_t, std::int64_t> global_to_local_;  // the inverse of local_to_global_, built alongside it
 };
 
 }  // namespace fuse::physics::fe
