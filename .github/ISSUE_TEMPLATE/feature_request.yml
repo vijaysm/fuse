@@ -1,0 +1,22 @@
+name: Feature request
+description: Something FUSE should do that it does not do yet.
+labels: [enhancement]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: The coupling you are trying to build
+      description: What the components are, what they exchange, and what FUSE is missing or makes hard.
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: What you would like FUSE to do
+      description: The behaviour you want, and how you would check it is right (an example, a convergence rate, a conservation check).
+    validations:
+      required: true
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Alternatives you considered

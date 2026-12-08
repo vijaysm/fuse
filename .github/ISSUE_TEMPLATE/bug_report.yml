@@ -1,0 +1,40 @@
+name: Bug report
+description: FUSE does something wrong, refuses something it should accept, or fails to build.
+labels: [bug]
+body:
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened
+      description: What you ran, what you expected, and what happened instead. Include the full `E-...` code and message if FUSE refused something.
+    validations:
+      required: true
+  - type: textarea
+    id: reproduce
+    attributes:
+      label: How to reproduce
+      description: The smallest coupling, example or ctest row that shows it, and the command line (including `mpiexec` and the rank count).
+      render: shell
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: FUSE version or commit
+      placeholder: "0.1.0, or the output of git rev-parse HEAD"
+    validations:
+      required: true
+  - type: textarea
+    id: config
+    attributes:
+      label: Build configuration
+      description: Paste `fuse-resolved-dependencies.txt` from your build directory, and say which compiler, MPI and OS you used.
+      render: text
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: Logs
+      description: Relevant output, e.g. `ctest --output-on-failure` for a failing test.
+      render: text
