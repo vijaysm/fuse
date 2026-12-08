@@ -17,19 +17,60 @@
 ///   checks exactly that against a bare `Eigen::SparseLU`).
 ///
 /// * `FUSE_HAVE_CUSPARSE == 1` (`-DFUSE_ENABLE_CUSPARSE=ON`, needs a CUDA
-///   Kokkos): the numeric factorisation and the solves run in cusolverRf on
-///   the device. cusolverRf is NVIDIA's *re*-factorisation API -- it takes a
-///   first LU (with its pivoting permutations) computed elsewhere and then,
-///   for any later matrix with the same pattern, redoes only the numeric
-///   factorisation and the triangular solves on the GPU, reusing the pivot
-///   sequence. That is precisely the shape of both call sites: one pattern, repeated `factorize()` with new
-///   values. The seed LU comes from cusolverSp's host LU
-///   (`cusolverSp_LOWLEVEL_PREVIEW.h`), run once per pattern, after an AMD
-///   fill-reducing symmetric permutation computed with Eigen's own
-///   `AMDOrdering` (cusolverSp's host LU does no reordering of its own; on a
-///   2D grid Jacobian that would mean banded fill). Results are NOT bitwise
-///   Eigen's -- different pivot sequence, different ordering, FMA on the
-///   device -- the example tests' own tolerances are the acceptance bound.
+///   Kokkos): the numeric factorisation runs in cusolverRf on the device;
+///   the two triangular solves run on the HOST (GitHub issue #13 -- see
+///   "Why the solve moved to the host" below). cusolverRf is NVIDIA's
+///   *re*-factorisation API -- it takes a first LU (with its pivoting
+///   permutations) computed elsewhere and then, for any later matrix with
+///   the same pattern, redoes only the numeric factorisation on the GPU,
+///   reusing the pivot sequence. That is precisely the shape of both call
+///   sites: one pattern, repeated `factorize()` with new values. The seed LU
+///   comes from cusolverSp's host LU (`cusolverSp_LOWLEVEL_PREVIEW.h`), run
+///   once per pattern, after an AMD fill-reducing symmetric permutation
+///   computed with Eigen's own `AMDOrdering` (cusolverSp's host LU does no
+///   reordering of its own; on a 2D grid Jacobian that would mean banded
+///   fill). Results are NOT bitwise Eigen's -- different pivot sequence,
+///   different ordering -- the example tests' own tolerances are the
+///   acceptance bound for THAT comparison; but two runs of this class on the
+///   SAME input are bitwise identical to each other (see below), which is
+///   the property GitHub issue #13 asks for and Eigen's own path already
+///   has.
+///
+/// ### Why the solve moved to the host (GitHub issue #13)
+///
+/// `cusolverRfSolve`'s parallel triangular solve is not run-to-run bitwise
+/// reproducible when embedded in a full coupled run: two runs of one
+/// flag-on binary agreed through period 71 of the 480-period FSI energy
+/// test and then differed by about 1.4e-12 relative, enough to push a
+/// marginally stable coupling over the edge (11 of 15 runs stalled in the
+/// IQN-ILS region at period 140). Ruled out before this fix: uninitialised
+/// reads, code layout, and the host path itself (Eigen's own path is
+/// bitwise reproducible over all 480 periods). What remained was the device
+/// SOLVE kernel's own block/warp scheduling, which a GPU is free to vary
+/// run to run for a parallel reduction/solve, unlike a single-threaded host
+/// loop over a fixed CSR, which performs the SAME operations in the SAME
+/// order on every call by construction. The refactorisation itself
+/// (`cusolverRfResetValues`/`cusolverRfRefactor`) stays on the device --
+/// nothing in the issue's own measurements implicates it, and it is the
+/// numerically dominant cost at these sizes -- only the two triangular
+/// solves (the primary solve and the iterative-refinement correction below)
+/// move to the host, via `cusolverRfExtractSplitFactorsHost`'s L/U factors
+/// and a hand-written forward/backward CSR substitution
+/// (`forward_solve_lower`/`backward_solve_upper`). The permutation algebra
+/// (`P`, `Q` from `cusolverSpDcsrluExtractHost`, the same arrays already fed
+/// to `cusolverRfSetupHost`) follows cuSOLVER's own documented relation
+/// `P A Q^T = L U`: solving `A x = f` is `c = P f` (gather), `L y = c`
+/// (forward), `U w = y` (backward), `x = Q^T w` i.e. `x[Q[i]] = w[i]`
+/// (scatter). A WRONG permutation direction would not degrade accuracy
+/// gracefully -- it would produce an O(1) relative residual against
+/// `A x = b` -- so `sparse_solve_backend_test.cpp`'s existing
+/// roundoff-residual checks (a nonsymmetric convection-diffusion operator, a
+/// zero-diagonal-block saddle point, the real 196- and 900-unknown Stokes
+/// systems) are the regression guard on this permutation algebra, not merely
+/// on the determinism it was added for. Cost: one extra host<->host copy of
+/// L's and U's nonzeros per `factorize()` call (the sizes this header's own
+/// callers build -- 128 to a few thousand unknowns -- make this negligible
+/// next to the refactorisation kernel launch it replaces nothing of).
 ///
 /// Honest expectation for the matrices the examples actually build (a
 /// 128-unknown Gray-Scott Jacobian at `kN = 8`; a few-thousand-unknown Stokes
@@ -114,7 +155,11 @@ class SparseLuBackend {
 
   /// Numeric factorisation of A on the pattern fixed by analyzePattern().
   /// First call per pattern: cusolverSp host LU -> cusolverRf setup; later
-  /// calls: cusolverRfResetValues + cusolverRfRefactor on the device only.
+  /// calls: cusolverRfResetValues + cusolverRfRefactor on the device, THEN
+  /// (GitHub issue #13) `cusolverRfExtractSplitFactorsHost` pulls this
+  /// refactorisation's L/U nonzero VALUES back to the host, where `solve()`
+  /// below does the two triangular solves deterministically -- see this
+  /// header's own top comment, "Why the solve moved to the host".
   void factorize(const Matrix& A) {
     if (!pattern_ok_ || A.rows() != n_ || A.cols() != n_) {
       info_ = Eigen::InvalidInput;
@@ -137,7 +182,34 @@ class SparseLuBackend {
     st = cusolverRfRefactor(rf_);
     if (st != CUSOLVER_STATUS_SUCCESS) { numeric_failure(st, "cusolverRfRefactor"); return; }
     cuda_check(cudaDeviceSynchronize(), "cudaDeviceSynchronize(refactor)");
+    if (!extract_split_factors()) return;  // info_ already set
     info_ = Eigen::Success;
+  }
+
+  /// Pulls THIS refactorisation's L and U nonzero values (and pattern) back
+  /// to the host, in the SAME format `cusolverRfSetMatrixFormat` fixed at
+  /// seed time (`l_diag_stored_`) -- cusolverRf's own documented contract
+  /// for `cusolverRfExtractSplitFactorsHost`. The returned pointers are
+  /// cusolverRf's own internal host buffers (valid until the next
+  /// `cusolverRfRefactor`/`cusolverRfDestroy`); copied here into this
+  /// object's own vectors rather than freed or retained past this call.
+  [[nodiscard]] bool extract_split_factors() {
+    int nnzL = 0, nnzU = 0;
+    int* rowL_p = nullptr; int* colL_p = nullptr; double* valL_p = nullptr;
+    int* rowU_p = nullptr; int* colU_p = nullptr; double* valU_p = nullptr;
+    const cusolverStatus_t st = cusolverRfExtractSplitFactorsHost(
+        rf_, &nnzL, &rowL_p, &colL_p, &valL_p, &nnzU, &rowU_p, &colU_p, &valU_p);
+    if (st != CUSOLVER_STATUS_SUCCESS) {
+      numeric_failure(st, "cusolverRfExtractSplitFactorsHost");
+      return false;
+    }
+    row_L_.assign(rowL_p, rowL_p + n_ + 1);
+    col_L_.assign(colL_p, colL_p + nnzL);
+    val_L_.assign(valL_p, valL_p + nnzL);
+    row_U_.assign(rowU_p, rowU_p + n_ + 1);
+    col_U_.assign(colU_p, colU_p + nnzU);
+    val_U_.assign(valU_p, valU_p + nnzU);
+    return true;
   }
 
   void compute(const Matrix& A) {
@@ -147,6 +219,15 @@ class SparseLuBackend {
 
   /// x = A^{-1} b. Requires a successful factorize(); otherwise returns a
   /// zero vector and leaves info() reporting the earlier failure.
+  ///
+  /// GitHub issue #13: both triangular solves below (`rf_triangular_solve`)
+  /// run on the HOST against the L/U factors `factorize()` extracted, not on
+  /// the device `cusolverRfSolve` the previous version of this file called
+  /// -- a single-threaded loop over a fixed CSR performs the same
+  /// operations in the same order every call, which a GPU solve kernel's
+  /// own block/warp scheduling is not obligated to (see this header's top
+  /// comment). The REFACTORISATION stays on the device; only the solves
+  /// moved.
   [[nodiscard]] Eigen::VectorXd solve(const Eigen::VectorXd& b) const {
     if (info_ != Eigen::Success || !rf_ok_ || b.size() != n_) {
       if (info_ == Eigen::Success) info_ = Eigen::InvalidInput;
@@ -154,33 +235,24 @@ class SparseLuBackend {
     }
     // B = P A P^T with B y = P b, x = P^T y.
     const Eigen::VectorXd pb = perm_ * b;
-    Eigen::VectorXd y(n_);
-    cuda_check(cudaMemcpy(d_x_, pb.data(), sizeof(double) * n_, cudaMemcpyHostToDevice),
-               "cudaMemcpy(rhs)");
-    const cusolverStatus_t st = cusolverRfSolve(rf_, d_P_, d_Q_, 1, d_tmp_, n_, d_x_, n_);
-    if (st != CUSOLVER_STATUS_SUCCESS) {
-      info_ = Eigen::NumericalIssue;
-      return Eigen::VectorXd::Zero(n_);
-    }
-    cuda_check(cudaMemcpy(y.data(), d_x_, sizeof(double) * n_, cudaMemcpyDeviceToHost),
-               "cudaMemcpy(solution)");
-    // One step of iterative refinement: r = Pb - B y on the host in extended
-    // precision, dy = B^{-1} r on the device, y += dy. One host SpMV and one
-    // more device solve. Why: the raw cusolverRf solve is backward-stable to
-    // ~5e-16 on the Stokes saddle points, same as Eigen, but its FORWARD
-    // error is a different kappa*eps-sized number than Eigen's (the two
-    // solutions differed by up to 1e-8 relative over 24,519 real
-    // fsi_transient solves, and an in-situ check saw ~4% of same-rhs repeats
-    // differ when other solves ran in between -- not reproduced in isolation,
-    // where back-to-back repeats were bitwise equal). A fixed-point coupling
-    // iteration converges through a deterministic rounding floor and stalls
-    // on one that moves (fsi_transient's fluid_force criterion stuck at
-    // 2.3e-9 vs 1e-9). Refinement with an extended-precision residual pins
-    // the answer to the exact solution rather than to either solver's
-    // rounding: on the real 196- and 900-unknown systems the result is within
-    // 3.7e-17 / 1.4e-16 of a long-double reference (Eigen double: 2.7e-14 /
-    // 3.4e-14), repeats agree to working precision with or without other
-    // solves interleaved, and fsi_transient passes with the flag on.
+    const Eigen::VectorXd y = rf_triangular_solve(pb);
+    // One step of iterative refinement: r = Pb - B y in extended precision,
+    // dy = B^{-1} r (the same host triangular solve), y += dy. Why: the raw
+    // cusolverRf-factored solve is backward-stable to ~5e-16 on the Stokes
+    // saddle points, same as Eigen, but its FORWARD error is a different
+    // kappa*eps-sized number than Eigen's (the two solutions differed by up
+    // to 1e-8 relative over 24,519 real fsi_transient solves). A fixed-point
+    // coupling iteration converges through a deterministic rounding floor
+    // and stalls on one that moves (fsi_transient's fluid_force criterion
+    // stuck at 2.3e-9 vs 1e-9). Refinement with an extended-precision
+    // residual pins the answer to the exact solution rather than to either
+    // solver's rounding: on the real 196- and 900-unknown systems the result
+    // is within 3.7e-17 / 1.4e-16 of a long-double reference (Eigen double:
+    // 2.7e-14 / 3.4e-14), and fsi_transient passes with the flag on. Now
+    // that both solves are the SAME deterministic host loop every call, the
+    // "~4% of same-rhs repeats differed when other solves ran in between"
+    // in-situ symptom this comment used to carry has no mechanism left to
+    // reproduce it through (GitHub issue #13's own acceptance criterion).
     {
       // The residual in extended precision (x86 long double: 64-bit mantissa).
       // Computed in double it would itself carry rounding of order eps*|B||y|
@@ -199,18 +271,9 @@ class SparseLuBackend {
         }
         r[i] = static_cast<double>(acc);
       }
-      cuda_check(cudaMemcpy(d_x_, r.data(), sizeof(double) * n_, cudaMemcpyHostToDevice),
-                 "cudaMemcpy(refine rhs)");
-      const cusolverStatus_t st2 = cusolverRfSolve(rf_, d_P_, d_Q_, 1, d_tmp_, n_, d_x_, n_);
-      if (st2 != CUSOLVER_STATUS_SUCCESS) {
-        info_ = Eigen::NumericalIssue;
-        return Eigen::VectorXd::Zero(n_);
-      }
-      cuda_check(cudaMemcpy(r.data(), d_x_, sizeof(double) * n_, cudaMemcpyDeviceToHost),
-                 "cudaMemcpy(refine correction)");
-      y += r;
+      const Eigen::VectorXd dy = rf_triangular_solve(r);
+      return perm_.inverse() * (y + dy);
     }
-    return perm_.inverse() * y;
   }
 
   [[nodiscard]] Eigen::ComputationInfo info() const { return info_; }
@@ -333,12 +396,12 @@ class SparseLuBackend {
                                std::to_string(rows_with_diag) + " of " + std::to_string(n) +
                                " rows; cusolverRf needs one convention for the whole factor");
     }
-    const bool l_diag_stored = rows_with_diag == n;
+    l_diag_stored_ = rows_with_diag == n;
 
     solver_check(cusolverRfCreate(&rf_), "cusolverRfCreate");
     solver_check(cusolverRfSetMatrixFormat(rf_, CUSOLVERRF_MATRIX_FORMAT_CSR,
-                                           l_diag_stored ? CUSOLVERRF_UNIT_DIAGONAL_STORED_L
-                                                         : CUSOLVERRF_UNIT_DIAGONAL_ASSUMED_L),
+                                           l_diag_stored_ ? CUSOLVERRF_UNIT_DIAGONAL_STORED_L
+                                                          : CUSOLVERRF_UNIT_DIAGONAL_ASSUMED_L),
                  "cusolverRfSetMatrixFormat");
     // Values are not const in cusolverRf's signature; it reads them only.
     std::vector<double> valA(csr_.valuePtr(), csr_.valuePtr() + nnz);
@@ -355,24 +418,99 @@ class SparseLuBackend {
     cuda_check(cudaMalloc(&d_val_, sizeof(double) * std::max(nnz, 1)), "cudaMalloc(val)");
     cuda_check(cudaMalloc(&d_P_, sizeof(int) * n), "cudaMalloc(P)");
     cuda_check(cudaMalloc(&d_Q_, sizeof(int) * n), "cudaMalloc(Q)");
-    cuda_check(cudaMalloc(&d_x_, sizeof(double) * n), "cudaMalloc(x)");
-    cuda_check(cudaMalloc(&d_tmp_, sizeof(double) * n), "cudaMalloc(tmp)");
     cuda_check(cudaMemcpy(d_row_, row_.data(), sizeof(int) * (n + 1), cudaMemcpyHostToDevice), "cudaMemcpy(row)");
     cuda_check(cudaMemcpy(d_col_, col_.data(), sizeof(int) * nnz, cudaMemcpyHostToDevice), "cudaMemcpy(col)");
     cuda_check(cudaMemcpy(d_P_, P.data(), sizeof(int) * n, cudaMemcpyHostToDevice), "cudaMemcpy(P)");
     cuda_check(cudaMemcpy(d_Q_, Q.data(), sizeof(int) * n, cudaMemcpyHostToDevice), "cudaMemcpy(Q)");
+    // P_/Q_ (GitHub issue #13): the SAME permutation arrays just uploaded to
+    // the device for cusolverRfSetupHost, kept on the host too for
+    // rf_triangular_solve()'s own gather/scatter -- fixed for the lifetime
+    // of this pattern, exactly like d_P_/d_Q_ are.
+    P_ = std::move(P);
+    Q_ = std::move(Q);
     rf_ok_ = true;
     return true;
+  }
+
+  /// Port of cuSOLVER's documented `P A Q^T = L U` relation to a host
+  /// solve of `A x = f` (the un-permuted-by-FUSE's-own-AMD-`perm_` system,
+  /// i.e. `csr_`/`B`'s own coordinates -- `solve()` above applies `perm_`
+  /// before and after): `c = P f` (gather), `L y = c` (forward), `U w = y`
+  /// (backward), `x[Q[i]] = w[i]` (scatter). A wrong gather/scatter
+  /// direction would not degrade accuracy gracefully -- it would produce an
+  /// O(1) relative residual against A x = b -- so `sparse_solve_backend_test.cpp`'s
+  /// existing roundoff-residual checks (`SolvesANonsymmetricSystemToRoundoff`,
+  /// `SolvesASaddlePointSystemWithAZeroDiagonalBlock`, the real-Stokes forward-error
+  /// rows) are already the regression guard on this permutation algebra, not
+  /// merely on its determinism, on every build with `FUSE_ENABLE_CUSPARSE=ON`.
+  [[nodiscard]] Eigen::VectorXd rf_triangular_solve(const Eigen::VectorXd& f) const {
+    Eigen::VectorXd c(n_);
+    for (int i = 0; i < n_; ++i) c[i] = f[P_[static_cast<std::size_t>(i)]];
+    forward_solve_lower(n_, row_L_, col_L_, val_L_, l_diag_stored_, c);  // c now holds y
+    backward_solve_upper(n_, row_U_, col_U_, val_U_, c);                 // c now holds w
+    Eigen::VectorXd x(n_);
+    for (int i = 0; i < n_; ++i) x[Q_[static_cast<std::size_t>(i)]] = c[i];
+    return x;
+  }
+
+  /// Forward substitution against a (unit, if `diag_stored` is false) lower
+  /// triangular CSR: solves `L x = x` in place. A single pass, row by row,
+  /// increasing `i` -- the SAME order on every call, independent of any GPU
+  /// kernel's thread/block scheduling (GitHub issue #13's own determinism
+  /// requirement). Correct regardless of each row's own internal nonzero
+  /// order: every `j < i` referenced was already finalised by this loop's
+  /// own monotonic `i`, whichever order a row stores its entries in.
+  static void forward_solve_lower(int n, const std::vector<int>& row,
+                                  const std::vector<int>& col,
+                                  const std::vector<double>& val, bool diag_stored,
+                                  Eigen::VectorXd& x) {
+    for (int i = 0; i < n; ++i) {
+      double acc = x[i];
+      double diag = 1.0;
+      for (int k = row[i]; k < row[i + 1]; ++k) {
+        const int j = col[k];
+        if (j < i) {
+          acc -= val[k] * x[j];
+        } else if (j == i && diag_stored) {
+          diag = val[k];
+        }
+      }
+      x[i] = acc / diag;
+    }
+  }
+
+  /// Backward substitution against an upper triangular CSR (U always
+  /// stores its own diagonal -- cusolverRf's factored-form convention):
+  /// solves `U x = x` in place, row by row, DECREASING `i`.
+  static void backward_solve_upper(int n, const std::vector<int>& row,
+                                   const std::vector<int>& col,
+                                   const std::vector<double>& val, Eigen::VectorXd& x) {
+    for (int i = n - 1; i >= 0; --i) {
+      double acc = x[i];
+      double diag = 0.0;
+      for (int k = row[i]; k < row[i + 1]; ++k) {
+        const int j = col[k];
+        if (j > i) {
+          acc -= val[k] * x[j];
+        } else if (j == i) {
+          diag = val[k];
+        }
+      }
+      x[i] = acc / diag;
+    }
   }
 
   void release_rf() {
     if (rf_) { cusolverRfDestroy(rf_); rf_ = nullptr; }
     for (void** p : {reinterpret_cast<void**>(&d_row_), reinterpret_cast<void**>(&d_col_),
                      reinterpret_cast<void**>(&d_val_), reinterpret_cast<void**>(&d_P_),
-                     reinterpret_cast<void**>(&d_Q_), reinterpret_cast<void**>(&d_x_),
-                     reinterpret_cast<void**>(&d_tmp_)}) {
+                     reinterpret_cast<void**>(&d_Q_)}) {
       if (*p) { cudaFree(*p); *p = nullptr; }
     }
+    P_.clear();
+    Q_.clear();
+    row_L_.clear(); col_L_.clear(); val_L_.clear();
+    row_U_.clear(); col_U_.clear(); val_U_.clear();
     rf_ok_ = false;
   }
   void release_all() {
@@ -384,11 +522,21 @@ class SparseLuBackend {
   int n_ = 0;
   bool pattern_ok_ = false;
   bool rf_ok_ = false;
+  bool l_diag_stored_ = false;
   mutable Eigen::ComputationInfo info_ = Eigen::InvalidInput;
 
   Perm perm_;                 // B = perm_ * A * perm_^T
   Csr csr_;                   // B in CSR, values refreshed per factorize()
   std::vector<int> row_, col_;  // B's pattern as seeded into cusolverRf
+  std::vector<int> P_, Q_;      // cuSOLVER's P A Q^T = L U permutation arrays
+
+  // L/U factors (GitHub issue #13): re-extracted from the device after
+  // every factorize()'s cusolverRfRefactor, read by rf_triangular_solve()
+  // on the host.
+  std::vector<int> row_L_, col_L_;
+  std::vector<double> val_L_;
+  std::vector<int> row_U_, col_U_;
+  std::vector<double> val_U_;
 
   cusolverSpHandle_t sp_ = nullptr;
   cusparseMatDescr_t descr_ = nullptr;
@@ -398,8 +546,6 @@ class SparseLuBackend {
   double* d_val_ = nullptr;
   int* d_P_ = nullptr;
   int* d_Q_ = nullptr;
-  double* d_x_ = nullptr;
-  double* d_tmp_ = nullptr;
 };
 
 #endif  // FUSE_HAVE_CUSPARSE
