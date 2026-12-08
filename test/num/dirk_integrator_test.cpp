@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: BSD-3-Clause
 // DIRK/ESDIRK family tests. Scope: convergence order is MEASURED on Dahlquist for
 // every one of the six named methods (SDIRK22, SDIRK23, SDIRK332, SDIRK34, SDIRK643,
 // ESDIRK324L2SA); the logistic (nonlinear), non-autonomous, and stiff Prothero-Robinson

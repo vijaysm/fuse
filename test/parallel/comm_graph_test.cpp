@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: BSD-3-Clause
 // CommGraph and the Crystal Router underneath it, under a real mpiexec.
 //
 // This is the regression matrix of docs/history/soma/specs/2026-09-11-comm-graph-design.md

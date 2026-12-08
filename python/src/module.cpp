@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: BSD-3-Clause
 // pfuse's entry point: PYBIND11_MODULE(_pfuse, m), the exception hierarchy and translator, and
 // the calls into each layer's own bind_*(m) function.
 //

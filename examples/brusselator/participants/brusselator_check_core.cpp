@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: BSD-3-Clause
 #include "brusselator_check_core.hpp"
 
 #include <cmath>

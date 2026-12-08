@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: BSD-3-Clause
 // Verifies `fsi::BeamSolver` (examples/fsi_channel/beam_solver.hpp) against
 // two closed-form results for a clamped-clamped Euler-Bernoulli beam:
 //   * the static deflection under a uniform and under a linear (affine)

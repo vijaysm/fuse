@@ -187,6 +187,8 @@ clone to a running coupling; `docs/user/index.md` lists every page by task.
 - Newton-Krylov iteration over coupling windows on more than one rank.
 - Cross-rank reductions in the field pipeline.
 
+[ROADMAP.md](ROADMAP.md) has the full plan and the issue for each item.
+
 ## Acknowledgements
 
 FUSE was co-developed, reviewed, tested and brainstormed with Claude models. Its design is inspired

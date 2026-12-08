@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# SPDX-License-Identifier: BSD-3-Clause
 # The host-run driver behind
 # verification.brusselator.participants.{mpmd,accept}.{3,5}. Every row this
 # drives needs a working MPI launcher; brusselator_graph_tool,

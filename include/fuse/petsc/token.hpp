@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: BSD-3-Clause
 #pragma once
 
 /// The PETSc substrate behind the Newton seam (docs/dev/newton-krylov.md

@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: BSD-3-Clause
 // The adjoint of a provider plugin. A plugin that sets
 // FUSE_CAP_ADJOINT and fills bind_adjoint and advance_adjoint is a fuse::AdjointComponent behind
 // the same ProviderAdapter that hosts it forward, so the Runner's reverse sweep drives it like

@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: BSD-3-Clause
 """pfuse: pybind11 bindings over fuse's C++ model and runtime.
 
 See docs/dev/python-surface.md for the design. The compiled extension is `_pfuse`; this

@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: BSD-3-Clause
 """The dn_heat driver test: byte-for-byte agreement with examples/dn_heat/main.cpp.
 
 examples/dn_heat/dn_component.hpp's DirichletSlab/

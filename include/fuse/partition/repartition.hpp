@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: BSD-3-Clause
 #pragma once
 
 /// `fuse::partition::repartition` -- the convenience that computes each owned cell's centroid, hand them to

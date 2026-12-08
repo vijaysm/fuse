@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: BSD-3-Clause
 // The window-Newton seam's own multi-rank SHAPE,
 // pinned the SAME way test/runtime/window_hosting_test.cpp already pins
 // Picard's identical `WindowMemberConfig::export_consumer_hosted` rule:

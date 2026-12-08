@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: BSD-3-Clause
 // The schedule-time legality gate for the "Time windows" opt-in
 // (fuse/schedule/window.hpp), exercised against the SAME two-clock graph
 // shape multirate_region_test.cpp probes -- every refusal this file names

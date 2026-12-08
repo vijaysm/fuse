@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: BSD-3-Clause
 # Standalone consumer project for the install/find_package() smoke test:
 # NOT part of the main superbuild -- test/CMakeLists.txt's
 # "# ---- install" section configures this as its own independent project,

@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: BSD-3-Clause
 #pragma once
 
 /// FUSE's native geometry: an unstructured simplicial mesh on Kokkos views.

@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: BSD-3-Clause
 // Tier-0, MPI-free tests of the pure arithmetic
 // src/abi/participant.cpp's real MPI_Allreduce(..., MPI_2INT, MPI_MINLOC,
 // ...) glue, and its own test-only stub reducer (test_support.hpp's

@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: BSD-3-Clause
 // src/search/box_index.cpp -- one of the two translation units in
 // fuse::search that name an ArborX type (the other is distributed.cpp,
 // added after this comment was first written); search.md:5's "nothing

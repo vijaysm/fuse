@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: BSD-3-Clause
 """Classify what has changed in a frozen parent since its import (plan section 6).
 
 Both parents are frozen, so this is not a merge tool: its job is to make a

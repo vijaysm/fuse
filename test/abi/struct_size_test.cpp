@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: BSD-3-Clause
 // ABI-SHORT-STRUCT, ABI-LONG-STRUCT (build-evidence/abi-matrix.toml).
 //
 // Both rows are about `struct_size` as a FIELD VALUE, not about how much

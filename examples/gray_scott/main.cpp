@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: BSD-3-Clause
 // Gray-Scott U/V on one structured grid, coupled implicitly at independent
 // time steps through fuse::WindowCoupler.
 //

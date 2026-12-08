@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: BSD-3-Clause
 // A general (non-nodal) weighted Remap between two components on DISJOINT
 // MPI rank sets, backed by `fuse::native::NativeMeshBackend`, would build a
 // SILENTLY EMPTY conservative matrix (`RunStats::remap_weight_nonzeros ==

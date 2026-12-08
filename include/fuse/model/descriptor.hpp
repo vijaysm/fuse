@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: BSD-3-Clause
 #pragma once
 
 #include <bit>
@@ -16,6 +17,22 @@
 namespace fuse {
 
 inline constexpr std::uint32_t kGraphMagic   = 0x46555345u;  // "FUSE"
+/// 16: the predictor declaration. `IterationRegionDecl` (fuse/model/
+///     coupling_graph.hpp) gains two more fields at its own declared END,
+///     after `newton_config`: `predictor` (`fuse::IterationPredictor`,
+///     one enum byte) and `predictor_extrapolation_order` (one signed
+///     word), appended unconditionally for every region, the same
+///     "present regardless of which accelerator is selected" convention
+///     `newton_config` itself already follows (the block's own trailing
+///     length grows from 164 to 169 bytes including the two capability
+///     bytes). Neither field is an `AccelKind` change and neither widens
+///     the accelerator-kind bound check. A v15 reader handed a v16 buffer
+///     would read the FIRST region's predictor byte as the start of
+///     whatever comes next (the next region's own name length, or the
+///     merge table) -- everything after it decodes as plausible garbage,
+///     the same class of silent misread every prior bump was made to
+///     prevent, so v15 is refused.
+///
 /// 15: the descriptor byte-order fix. Before this bump,
 ///     `detail::Writer::pod`/`detail::Reader::pod` wrote a value's
 ///     native in-memory representation via `memcpy` -- host-endian, not
@@ -184,7 +201,7 @@ inline constexpr std::uint32_t kGraphMagic   = 0x46555345u;  // "FUSE"
 /// the iteration regions and never see the merge rules, so it would read a
 /// graph that says "one writer per field" from bytes that say otherwise -- and
 /// it would read it successfully. The version check turns that into a refusal.
-inline constexpr std::uint32_t kGraphVersion = 15u;
+inline constexpr std::uint32_t kGraphVersion = 16u;
 
 namespace detail {
 
@@ -537,6 +554,13 @@ class Reader {
       w.pod(static_cast<std::uint8_t>(nc.norm));
       w.pod(static_cast<std::uint8_t>(nc.residual_path));
     }
+
+    // v16: the predictor declaration (descriptor.hpp's kGraphVersion
+    // history), appended at the per-region record's own declared END,
+    // after the NewtonConfig block -- unconditional, like that block
+    // itself, regardless of which accelerator this region selects.
+    w.pod(static_cast<std::uint8_t>(r.predictor));
+    w.pod(static_cast<std::int32_t>(r.predictor_extrapolation_order));
   }
 
   // The merge table. Sorted by field id in the graph, so the bytes are the
@@ -968,6 +992,19 @@ class Reader {
       nc.residual_path = static_cast<NewtonResidualPath>(residual_path_byte);
     }
     if (!r.ok()) return Failure{"E-DESC-TRUNC", "truncated newton_config"};
+
+    // v16: the predictor declaration (descriptor.hpp's kGraphVersion
+    // history), the per-region record's own declared END, after the
+    // NewtonConfig block, unconditional.
+    const auto predictor_byte = r.pod<std::uint8_t>();
+    if (predictor_byte > static_cast<std::uint8_t>(IterationPredictor::Extrapolate)) {
+      return Failure{"E-DESC-ENUM",
+                     "unknown iteration region predictor " + std::to_string(predictor_byte)};
+    }
+    d.predictor = static_cast<IterationPredictor>(predictor_byte);
+    d.predictor_extrapolation_order = r.pod<std::int32_t>();
+    if (!r.ok()) return Failure{"E-DESC-TRUNC", "truncated predictor declaration"};
+
     g.add_iteration_region(std::move(d));
   }
 

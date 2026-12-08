@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: BSD-3-Clause
 // fuse::linalg::SsorPreconditioner.
 //
 // WHAT EACH CASE CHECKS.

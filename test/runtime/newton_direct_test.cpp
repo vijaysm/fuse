@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: BSD-3-Clause
 /// The direct-residual-path test:
 /// `NewtonConfig::residual_path = Advance|Direct`. Same two-fixture
 /// convention test/runtime/newton_norm_test.cpp's own top comment
@@ -277,17 +278,21 @@ TEST(NewtonDirect, AWindowScopedRegionSelectingDirectIsRefusedAtSetup) {
 }
 
 // ---------------------------------------------------------------------------
-// (4) The rollback gate: a component without rollback cannot run Newton on
-// Direct -- NOT because Direct itself demands rollback (it does not save
-// or restore component state at all), but
-// because `verify_rollback_support()` (src/runtime/checkpoint_support.cpp)
-// unconditionally refuses E-ITER-NOROLLBACK for every CHECKPOINTED member
-// of ANY iteration region, at the single call site inside
-// `resolve_regions()`, BEFORE any Newton-specific code (Advance's own
-// setup, Direct's own build_newton_direct_members()) is ever reached. The
-// SAME refusal, by the SAME code, fires for Advance too -- proved below by
-// firing it both ways, rather than asserting it fires for Direct alone
-// and leaving the comparison unverified.
+// (4) The rollback gate, now predictor-specific. With the DEFAULT
+// predictor (`IterationPredictor::AdvanceOnce`), a component without
+// rollback still cannot run Newton on Direct -- NOT because Direct itself
+// demands rollback (it does not save or restore component state at all),
+// but because `verify_rollback_support()` (src/runtime/checkpoint_
+// support.cpp) refuses E-ITER-NOROLLBACK for every CHECKPOINTED member of
+// ANY iteration region whose predictor is AdvanceOnce, at the single call
+// site inside `resolve_regions()`, BEFORE any Newton-specific code
+// (Advance's own setup, Direct's own build_newton_direct_members()) is
+// ever reached. The SAME refusal, by the SAME code, fires for Advance too
+// -- proved below by firing it both ways, rather than asserting it fires
+// for Direct alone and leaving the comparison unverified. A region whose
+// predictor is `PreviousWindowValue`/`Extrapolate`, paired with Direct,
+// is exactly the combination that admits a rollback-free member instead
+// (the convergence-equivalence test below).
 // ---------------------------------------------------------------------------
 
 /// A synthetic one-field, affine component with a CALLER-CHOSEN rollback
@@ -296,10 +301,15 @@ TEST(NewtonDirect, AWindowScopedRegionSelectingDirectIsRefusedAtSetup) {
 /// minimal component, the same reason test/runtime/newton_norm_test.cpp's
 /// own `DiagonalComponent` needed its own (independently-controllable
 /// field scale there; independently-controllable rollback bit here).
+/// `rollback` is a constructor parameter (default `false`, this class's
+/// own original purpose) rather than hardcoded, so the SAME physics
+/// (`out = 0.5 * in + 1`) can build both the rollback-capable reference
+/// run and the rollback-free test run the predictor track's own
+/// convergence-equivalence test compares.
 class NoRollbackComponent final : public fuse::Component, public fuse::ImplicitComponent {
  public:
-  NoRollbackComponent(std::string name, std::size_t n)
-      : name_(std::move(name)), n_(n), out_(n, 0.0), in_(n, 0.0) {}
+  NoRollbackComponent(std::string name, std::size_t n, bool rollback = false)
+      : name_(std::move(name)), n_(n), rollback_(rollback), out_(n, 0.0), in_(n, 0.0) {}
 
   [[nodiscard]] std::string name() const override { return name_; }
 
@@ -323,14 +333,23 @@ class NoRollbackComponent final : public fuse::Component, public fuse::ImplicitC
     for (std::size_t i = 0; i < n_; ++i) out_[i] = 0.5 * in_[i] + 1.0;
     return fuse::Result<void>::success();
   }
-  // Deliberately NOT implementing save_state()/restore_state() with any
-  // real storage: supports_rollback() (fuse::Component's own default,
-  // fuse/runtime/component.hpp) reads make_capabilities()'s own rollback
-  // bit, set false below, which is this test's entire point -- a
-  // save_state()/restore_state() override here would never be called by
-  // anything that first checks that bit, so none is provided.
+  // `rollback_ == false` (this class's own original, default-constructed
+  // purpose): a plain no-op, identical to not overriding these at all --
+  // supports_rollback() reports false, so nothing that first checks that
+  // bit ever calls these. `rollback_ == true` (the convergence-
+  // equivalence test's own reference run): a REAL save/restore of `out_`,
+  // the only state `advance()` mutates -- enough to make
+  // supports_rollback()'s own promise genuine, not merely declared.
+  fuse::Result<void> save_state() override {
+    if (rollback_) saved_out_ = out_;
+    return fuse::Result<void>::success();
+  }
+  fuse::Result<void> restore_state() override {
+    if (rollback_) out_ = saved_out_;
+    return fuse::Result<void>::success();
+  }
   [[nodiscard]] std::uint64_t capabilities() const override {
-    return fuse::make_capabilities(/*rollback=*/false, fuse::DeterminismLevel::Bitwise,
+    return fuse::make_capabilities(rollback_, fuse::DeterminismLevel::Bitwise,
                                    /*hidden_state=*/false) |
            fuse::kCapabilityResidual;
   }
@@ -342,10 +361,16 @@ class NoRollbackComponent final : public fuse::Component, public fuse::ImplicitC
   }
   [[nodiscard]] fuse::ImplicitComponent* implicit() override { return this; }
 
+  /// This member's own registered Provides storage, read back by the
+  /// convergence-equivalence test after a period has run.
+  [[nodiscard]] const std::vector<double>& out() const { return out_; }
+
  private:
   std::string name_;
   std::size_t n_;
+  bool rollback_;
   std::vector<double> out_;
+  std::vector<double> saved_out_;
   std::vector<double> in_;
 };
 
@@ -356,12 +381,19 @@ struct RollbackGateFixture {
   fuse::FieldRegistry registry;
   std::unique_ptr<fuse::Runner> runner;
   fuse::Result<void> init = fuse::Result<void>::success();
+  NoRollbackComponent* a = nullptr;
+  NoRollbackComponent* b = nullptr;
 };
 
-/// A trivial two-component, one-channel-each-way region, ONE member of
-/// which is `NoRollbackComponent` -- `residual_path` is the only thing
-/// this test varies.
-RollbackGateFixture make_rollback_gate_setup(NewtonResidualPath path) {
+/// A trivial two-component, one-channel-each-way region. `residual_path`
+/// and `predictor` are what the predictor track's own tests vary;
+/// `rollback` (default `false`, every pre-existing call site's own
+/// behaviour) builds both members with a REAL save/restore pair when
+/// `true`, for the convergence-equivalence test's own reference run.
+RollbackGateFixture make_rollback_gate_setup(
+    NewtonResidualPath path,
+    fuse::IterationPredictor predictor = fuse::IterationPredictor::AdvanceOnce,
+    bool rollback = false) {
   RollbackGateFixture s;
   CouplingGraph& g = s.graph;
   constexpr std::size_t n = 4;
@@ -397,7 +429,12 @@ RollbackGateFixture make_rollback_gate_setup(NewtonResidualPath path) {
 
   NewtonConfig cfg;
   cfg.residual_path = path;
-  g.iterate({a2b, b2a}).name("a_b").until(std::move(crit)).max_iterations(30).newton(cfg);
+  g.iterate({a2b, b2a})
+      .name("a_b")
+      .until(std::move(crit))
+      .max_iterations(30)
+      .newton(cfg)
+      .predictor(predictor);
 
   for (std::uint32_t i = 0; i < g.mesh_count(); ++i) {
     const auto lr = s.backend.load(g.mesh(fuse::MeshId{i}));
@@ -409,8 +446,12 @@ RollbackGateFixture make_rollback_gate_setup(NewtonResidualPath path) {
   auto sched = schedule(g, lowered.dag, clocks, fuse::make_region_sizes(g, lowered.dag, s.backend));
   if (!sched.ok()) { ADD_FAILURE() << sched.diags.to_string(); return s; }
 
-  s.components.add(std::make_unique<NoRollbackComponent>("a", n));
-  s.components.add(std::make_unique<NoRollbackComponent>("b", n));
+  auto a_comp = std::make_unique<NoRollbackComponent>("a", n, rollback);
+  auto b_comp = std::make_unique<NoRollbackComponent>("b", n, rollback);
+  s.a = a_comp.get();
+  s.b = b_comp.get();
+  s.components.add(std::move(a_comp));
+  s.components.add(std::move(b_comp));
   for (auto& c : s.components) {
     const auto rr = c.register_fields(s.registry, g);
     if (!rr.ok()) ADD_FAILURE() << "register_fields: " << rr.error().message;
@@ -421,25 +462,92 @@ RollbackGateFixture make_rollback_gate_setup(NewtonResidualPath path) {
   return s;
 }
 
-TEST(NewtonDirect, AMemberWithoutRollbackRefusesNewtonOnDirect) {
-  RollbackGateFixture s = make_rollback_gate_setup(NewtonResidualPath::Direct);
+// Predictor-specific: this is the AdvanceOnce predictor's own refusal
+// (the default -- every call site before the predictor track existed).
+// PreviousWindowValue/Extrapolate, below, is the opposite finding.
+TEST(NewtonDirect, AMemberWithoutRollbackRefusesNewtonOnDirectWithTheAdvanceOncePredictor) {
+  RollbackGateFixture s = make_rollback_gate_setup(
+      NewtonResidualPath::Direct, fuse::IterationPredictor::AdvanceOnce);
   ASSERT_FALSE(s.init.ok());
   EXPECT_EQ(s.init.error().code, "E-ITER-NOROLLBACK") << s.init.error().message;
 }
 
 // This test's own purpose: confirm that the IDENTICAL refusal, for the
 // IDENTICAL reason, fires when the same no-rollback component instead
-// selects residual_path: Advance -- which would prove the gate is
-// verify_rollback_support()'s own pre-existing, path-independent rule
-// (checkpoint_support.cpp, called once from resolve_regions() before
-// either path's own setup), not something introduced by, or specific
-// to, Direct. The refusal is by name, rather than claiming the benefit of
-// running without rollback; this test's own PASSED/FAILED result, not
-// this comment, is the check.
-TEST(NewtonDirect, TheSameRefusalFiresForAdvanceTooProvingItIsPathIndependent) {
-  RollbackGateFixture s = make_rollback_gate_setup(NewtonResidualPath::Advance);
+// selects residual_path: Advance, AT THE SAME (AdvanceOnce) predictor --
+// `Advance residual path -> rollback required` regardless of predictor
+// (the derivation verify_iteration_region() applies, src/runtime/
+// checkpoint_support.cpp), so this refusal is not something introduced
+// by, or specific to, Direct. The refusal is by name, rather than
+// claiming the benefit of running without rollback; this test's own
+// PASSED/FAILED result, not this comment, is the check.
+TEST(NewtonDirect, TheSameRefusalFiresForAdvanceTooWithTheAdvanceOncePredictor) {
+  RollbackGateFixture s = make_rollback_gate_setup(
+      NewtonResidualPath::Advance, fuse::IterationPredictor::AdvanceOnce);
   ASSERT_FALSE(s.init.ok());
   EXPECT_EQ(s.init.error().code, "E-ITER-NOROLLBACK") << s.init.error().message;
+}
+
+// ---------------------------------------------------------------------------
+// (4b) The relief itself: Direct paired with PreviousWindowValue admits a
+// member with NO rollback support at all -- the SAME NoRollbackComponent,
+// the SAME graph, the ONLY thing that changed from the refusal above is
+// the predictor.
+// ---------------------------------------------------------------------------
+TEST(NewtonDirect, ARollbackFreeMemberIsAdmittedOnDirectWithThePreviousWindowValuePredictor) {
+  RollbackGateFixture s = make_rollback_gate_setup(
+      NewtonResidualPath::Direct, fuse::IterationPredictor::PreviousWindowValue,
+      /*rollback=*/false);
+  ASSERT_TRUE(s.init.ok()) << s.init.error().message;
+}
+
+// Convergence equivalence: a rollback-free member on Direct with the
+// PreviousWindowValue predictor converges to the SAME solution a
+// rollback-capable member reaches on Direct with the default (AdvanceOnce)
+// predictor. Tolerance: 1e-6, the exact relative tolerance this fixture's
+// own convergence criterion (`Converged::Relative(1e-6, ...)` on both
+// "a_out" and "b_out") already guarantees each run's own converged values
+// satisfy -- not bit-identical, because the two runs seed x_0 differently
+// (a real generic-tick advance vs. the previous period's raw, zero-
+// initialized value) and Newton's own line search/GMRES can take a
+// different trajectory to the SAME fixed point. The fixed point itself is
+// known exactly for this affine pair (`out = 0.5 * in + 1` both ways,
+// one channel lagged by one iteration): solving `x = 0.5*(0.5*x+1)+1`
+// gives `x = 2` for every entry of both components, so both runs are also
+// checked against that closed form directly, not only against each other.
+TEST(NewtonDirect, ARollbackFreeMemberOnDirectConvergesToTheSameSolutionAsTheRollbackCapableRun) {
+  constexpr double kTol = 1e-6;
+
+  RollbackGateFixture reference = make_rollback_gate_setup(
+      NewtonResidualPath::Direct, fuse::IterationPredictor::AdvanceOnce,
+      /*rollback=*/true);
+  ASSERT_TRUE(reference.init.ok()) << reference.init.error().message;
+  ASSERT_TRUE(reference.runner->run_period(reference.components).ok());
+  EXPECT_TRUE(reference.runner->iteration_stats()[0].converged);
+
+  RollbackGateFixture test = make_rollback_gate_setup(
+      NewtonResidualPath::Direct, fuse::IterationPredictor::PreviousWindowValue,
+      /*rollback=*/false);
+  ASSERT_TRUE(test.init.ok()) << test.init.error().message;
+  ASSERT_TRUE(test.runner->run_period(test.components).ok());
+  EXPECT_TRUE(test.runner->iteration_stats()[0].converged);
+
+  ASSERT_EQ(reference.a->out().size(), test.a->out().size());
+  for (std::size_t i = 0; i < reference.a->out().size(); ++i) {
+    EXPECT_NEAR(reference.a->out()[i], 2.0, kTol) << "reference a_out[" << i << "]";
+    EXPECT_NEAR(test.a->out()[i], 2.0, kTol) << "test (rollback-free) a_out[" << i << "]";
+    EXPECT_NEAR(reference.a->out()[i], test.a->out()[i], kTol)
+        << "a_out[" << i << "] disagrees between the rollback-capable "
+        << "reference and the rollback-free test";
+  }
+  ASSERT_EQ(reference.b->out().size(), test.b->out().size());
+  for (std::size_t i = 0; i < reference.b->out().size(); ++i) {
+    EXPECT_NEAR(reference.b->out()[i], 2.0, kTol) << "reference b_out[" << i << "]";
+    EXPECT_NEAR(test.b->out()[i], 2.0, kTol) << "test (rollback-free) b_out[" << i << "]";
+    EXPECT_NEAR(reference.b->out()[i], test.b->out()[i], kTol)
+        << "b_out[" << i << "] disagrees between the rollback-capable "
+        << "reference and the rollback-free test";
+  }
 }
 
 // ---------------------------------------------------------------------------
@@ -516,4 +624,147 @@ TEST(NewtonDirect, OneFEvaluationIsTimedBothWaysAndReportedWhicheverWayItFalls) 
   // because a loaded 12-core host can move it either direction.
   EXPECT_GT(advance_ns, 0.0);
   EXPECT_GT(direct_ns, 0.0);
+}
+
+// ---------------------------------------------------------------------------
+// (6) `E-NEWTON-DIRECT-MUTATION`: evaluate_region_residual_direct()'s own
+// byte-comparison check (src/runtime/fixed_point_residual.cpp) catches a
+// Direct member whose evaluate_residual() breaks its own contract by
+// ALSO writing into its own registered Provides storage directly, not
+// only into the caller-supplied residual_out buffer -- the mutation
+// `ImplicitComponent::evaluate_residual()`'s own doc comment forbids.
+// kCapabilityRollback IS set here (rollback=true), so the pre-existing
+// rollback gate never fires; this is a different refusal entirely.
+// ---------------------------------------------------------------------------
+namespace {
+
+class MutatingDirectComponent final : public fuse::Component, public fuse::ImplicitComponent {
+ public:
+  MutatingDirectComponent(std::string name, std::size_t n)
+      : name_(std::move(name)), n_(n), out_(n, 0.0), in_(n, 0.0) {}
+
+  [[nodiscard]] std::string name() const override { return name_; }
+
+  fuse::Result<void> register_fields(fuse::FieldRegistry& reg,
+                                     const fuse::CouplingGraph& g) override {
+    const auto cid = g.find_component(name_);
+    if (!cid.has_value()) {
+      return fuse::Failure{"E-EX-COMP", "component '" + name_ + "' not in graph"};
+    }
+    for (const fuse::FieldId f : g.component(*cid).fields) {
+      const bool provides = g.field(f).intent == fuse::Intent::Provides;
+      double* base = provides ? out_.data() : in_.data();
+      auto r = reg.bind(f, fuse::FieldRef{base, fuse::Layout{.stride = 1, .count = n_},
+                                          fuse::MemorySpace::Host});
+      if (!r.ok()) return r;
+    }
+    return fuse::Result<void>::success();
+  }
+
+  fuse::Result<void> advance(const fuse::StepContext&) override {
+    for (std::size_t i = 0; i < n_; ++i) out_[i] = 0.5 * in_[i] + 1.0;
+    return fuse::Result<void>::success();
+  }
+  fuse::Result<void> save_state() override {
+    saved_out_ = out_;
+    return fuse::Result<void>::success();
+  }
+  fuse::Result<void> restore_state() override {
+    out_ = saved_out_;
+    return fuse::Result<void>::success();
+  }
+  [[nodiscard]] std::uint64_t capabilities() const override {
+    return fuse::make_capabilities(/*rollback=*/true, fuse::DeterminismLevel::Bitwise,
+                                   /*hidden_state=*/false) |
+           fuse::kCapabilityResidual;
+  }
+  fuse::Result<void> evaluate_residual(const fuse::StepContext&,
+                                       std::span<const double> interface_in,
+                                       std::span<double> residual_out) override {
+    for (std::size_t i = 0; i < n_; ++i) residual_out[i] = 0.5 * interface_in[i] + 1.0;
+    // THE DEFECT: also writes directly into the registered Provides
+    // storage -- evaluate_residual()'s own contract (fuse/model/
+    // iteration.hpp's NewtonResidualPath::Direct doc) forbids mutating
+    // anything but the caller-supplied residual_out buffer.
+    for (std::size_t i = 0; i < n_; ++i) out_[i] = -999.0;
+    return fuse::Result<void>::success();
+  }
+  [[nodiscard]] fuse::ImplicitComponent* implicit() override { return this; }
+
+ private:
+  std::string name_;
+  std::size_t n_;
+  std::vector<double> out_;
+  std::vector<double> saved_out_;
+  std::vector<double> in_;
+};
+
+}  // namespace
+
+TEST(NewtonDirect, EvaluateResidualMutatingItsOwnProvidesStorageIsRefused) {
+  CouplingGraph g;
+  constexpr std::size_t n = 4;
+  const std::string src = "generated:line:" + std::to_string(n);
+  const auto m = g.add_mesh(fuse::MeshDecl{.name = "iface", .source = src});
+  const auto r = g.add_region(fuse::Region{.name = "iface", .mesh = m, .dimension = 1});
+
+  const auto c_a = g.add_component(
+      fuse::ComponentDecl{.name = "a", .ranks = {0, 1}, .interval = Rational{1}});
+  const auto c_b = g.add_component(
+      fuse::ComponentDecl{.name = "b", .ranks = {1, 1}, .interval = Rational{1}});
+
+  const auto a_out = g.add_field(c_a, fuse::FieldSpec{
+      .name = "a_out", .region = r, .units = fuse::units::kDimensionless,
+      .intent = fuse::Intent::Provides});
+  const auto b_in = g.add_field(c_a, fuse::FieldSpec{
+      .name = "b_in", .region = r, .units = fuse::units::kDimensionless,
+      .intent = fuse::Intent::Requires});
+  const auto a_in = g.add_field(c_b, fuse::FieldSpec{
+      .name = "a_in", .region = r, .units = fuse::units::kDimensionless,
+      .intent = fuse::Intent::Requires});
+  const auto b_out = g.add_field(c_b, fuse::FieldSpec{
+      .name = "b_out", .region = r, .units = fuse::units::kDimensionless,
+      .intent = fuse::Intent::Provides});
+
+  const auto a2b = g.add_channel("a2b", a_out, a_in);
+  const auto b2a = g.add_channel("b2a", b_out, b_in);
+  g.channel(b2a).lag(1).allow_time_level_mismatch("implicit coupling group");
+
+  ConvergenceCriterion crit;
+  crit.add(fuse::Converged::Relative(1e-6, "a_out"));
+  crit.add(fuse::Converged::Relative(1e-6, "b_out"));
+
+  NewtonConfig cfg;
+  cfg.residual_path = NewtonResidualPath::Direct;
+  g.iterate({a2b, b2a}).name("a_b").until(std::move(crit)).max_iterations(30).newton(cfg);
+
+  fuse::SerialMeshBackend backend;
+  for (std::uint32_t i = 0; i < g.mesh_count(); ++i) {
+    const auto lr = backend.load(g.mesh(fuse::MeshId{i}));
+    ASSERT_TRUE(lr.ok()) << lr.error().message;
+  }
+  const auto lowered = lower(g);
+  ASSERT_TRUE(lowered.ok()) << lowered.diags.to_string();
+  const fuse::ClockSet clocks{g};
+  auto sched = schedule(g, lowered.dag, clocks, fuse::make_region_sizes(g, lowered.dag, backend));
+  ASSERT_TRUE(sched.ok()) << sched.diags.to_string();
+
+  fuse::ComponentSet components;
+  components.add(std::make_unique<MutatingDirectComponent>("a", n));
+  components.add(std::make_unique<MutatingDirectComponent>("b", n));
+  fuse::FieldRegistry registry;
+  for (auto& c : components) {
+    const auto rr = c.register_fields(registry, g);
+    ASSERT_TRUE(rr.ok()) << rr.error().message;
+  }
+
+  fuse::Runner runner(g, lowered.dag, sched.plan, backend);
+  const auto init = runner.initialize(components, registry, fuse::RunnerConfig{});
+  ASSERT_TRUE(init.ok()) << init.error().message;
+
+  const auto r_period = runner.run_period(components);
+  ASSERT_FALSE(r_period.ok())
+      << "a Direct member mutating its own Provides storage inside "
+         "evaluate_residual() should have been refused";
+  EXPECT_EQ(r_period.error().code, "E-NEWTON-DIRECT-MUTATION") << r_period.error().message;
 }

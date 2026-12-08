@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: BSD-3-Clause
 #include <gtest/gtest.h>
 #include <fuse/ir/lowering.hpp>
 #include <fuse/model/iteration.hpp>
@@ -445,4 +446,89 @@ TEST(Checkpoint, NoRegionMeansNoCheckpoints) {
   const auto lowered = lower(g);
   ASSERT_TRUE(lowered.ok());
   EXPECT_EQ(lowered.dag.region_count(), 0u);
+}
+
+// ---------------------------------------------------------------------------
+// The predictor declaration (fuse::IterationPredictor, fuse/model/
+// iteration.hpp): verify_iteration_region()'s own derivation of
+// rollback_required from predictor and residual_path, and the
+// E-ITER-PREDICTOR-UNSUPPORTED gate for a non-Newton region. Unit-level
+// (no Runner, no mesh, no schedule) -- requires_residual_capability is
+// left false throughout, so verify_newton_capability_support() stays a
+// no-op and only the rollback derivation under test is exercised.
+// ---------------------------------------------------------------------------
+
+TEST(Checkpoint, DirectWithAPredictorOtherThanAdvanceOnceNeedsNoRollback) {
+  const CouplingGraph g = iterated_two_way(true);
+  const auto lowered = lower(g);
+  const auto& region = lowered.dag.region_at(fuse::RegionIdx{0});
+  const ComponentSet cs = make_set(/*a_rolls_back=*/false, /*b_rolls_back=*/false);
+  const auto diags = verify_iteration_region(
+      g, lowered.dag, region, one_measure(), cs,
+      /*requires_residual_capability=*/false,
+      /*requires_linearization_capability=*/false, fuse::AccelKind::Newton,
+      fuse::IterationPredictor::PreviousWindowValue, fuse::NewtonResidualPath::Direct);
+  EXPECT_FALSE(has_code(diags, "E-ITER-NOROLLBACK")) << diags.to_string();
+}
+
+TEST(Checkpoint, DirectWithTheAdvanceOncePredictorStillNeedsRollback) {
+  const CouplingGraph g = iterated_two_way(true);
+  const auto lowered = lower(g);
+  const auto& region = lowered.dag.region_at(fuse::RegionIdx{0});
+  const ComponentSet cs = make_set(/*a_rolls_back=*/false, /*b_rolls_back=*/false);
+  const auto diags = verify_iteration_region(
+      g, lowered.dag, region, one_measure(), cs,
+      /*requires_residual_capability=*/false,
+      /*requires_linearization_capability=*/false, fuse::AccelKind::Newton,
+      fuse::IterationPredictor::AdvanceOnce, fuse::NewtonResidualPath::Direct);
+  EXPECT_TRUE(has_code(diags, "E-ITER-NOROLLBACK")) << diags.to_string();
+}
+
+// Advance always re-advances every checkpointed member on every call
+// (evaluate_region_residual()'s own save/advance/restore bracket), so
+// rollback is required regardless of the predictor -- only Direct's own
+// pairing with a non-AdvanceOnce predictor is exempt.
+TEST(Checkpoint, AdvanceWithAPredictorOtherThanAdvanceOnceStillNeedsRollback) {
+  const CouplingGraph g = iterated_two_way(true);
+  const auto lowered = lower(g);
+  const auto& region = lowered.dag.region_at(fuse::RegionIdx{0});
+  const ComponentSet cs = make_set(/*a_rolls_back=*/false, /*b_rolls_back=*/false);
+  const auto diags = verify_iteration_region(
+      g, lowered.dag, region, one_measure(), cs,
+      /*requires_residual_capability=*/false,
+      /*requires_linearization_capability=*/false, fuse::AccelKind::Newton,
+      fuse::IterationPredictor::PreviousWindowValue, fuse::NewtonResidualPath::Advance);
+  EXPECT_TRUE(has_code(diags, "E-ITER-NOROLLBACK")) << diags.to_string();
+}
+
+TEST(Checkpoint, PredictorOtherThanAdvanceOnceIsRejectedWithoutNewton) {
+  const CouplingGraph g = iterated_two_way(true);
+  const auto lowered = lower(g);
+  const auto& region = lowered.dag.region_at(fuse::RegionIdx{0});
+  const ComponentSet cs = make_set(true, true);
+  const auto diags = verify_iteration_region(
+      g, lowered.dag, region, one_measure(), cs,
+      /*requires_residual_capability=*/false,
+      /*requires_linearization_capability=*/false, fuse::AccelKind::None,
+      fuse::IterationPredictor::PreviousWindowValue, fuse::NewtonResidualPath::Advance);
+  EXPECT_TRUE(has_code(diags, "E-ITER-PREDICTOR-UNSUPPORTED")) << diags.to_string();
+}
+
+// A window-scoped region keeps its own, separate predictor
+// (CouplingWindowScope's own lagged-import/extrapolation machinery) --
+// IterationPredictor would otherwise be silently ignored there (resolve_
+// regions() never builds tick_indices for a window member), so it is
+// refused instead, even when acceleration.kind == AccelKind::Newton.
+TEST(Checkpoint, PredictorOtherThanAdvanceOnceIsRejectedWhenWindowScoped) {
+  const CouplingGraph g = iterated_two_way(true);
+  const auto lowered = lower(g);
+  const auto& region = lowered.dag.region_at(fuse::RegionIdx{0});
+  const ComponentSet cs = make_set(true, true);
+  const auto diags = verify_iteration_region(
+      g, lowered.dag, region, one_measure(), cs,
+      /*requires_residual_capability=*/false,
+      /*requires_linearization_capability=*/false, fuse::AccelKind::Newton,
+      fuse::IterationPredictor::PreviousWindowValue, fuse::NewtonResidualPath::Advance,
+      /*window_scoped=*/true);
+  EXPECT_TRUE(has_code(diags, "E-ITER-PREDICTOR-UNSUPPORTED")) << diags.to_string();
 }

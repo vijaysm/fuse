@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: BSD-3-Clause
 // Diagnosis of the coupled FSI energy growth: "Find where the coupled FSI
 // gains energy".
 //

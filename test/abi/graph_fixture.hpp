@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: BSD-3-Clause
 #pragma once
 
 /// Test-only fixture shared by test/abi/*.cpp (not installed, not part of

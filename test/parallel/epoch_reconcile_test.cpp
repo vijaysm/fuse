@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: BSD-3-Clause
 // What happens to the other ranks when one of them fails mid-step.
 //
 // THE FAILURE THIS GUARDS AGAINST. Two components on disjoint rank sets

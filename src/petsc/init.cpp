@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: BSD-3-Clause
 // src/petsc/init.cpp -- PetscInitialize/PetscFinalize ownership
 // (fuse/petsc/token.hpp's own header comment has the full contract).
 //

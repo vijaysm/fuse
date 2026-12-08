@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: BSD-3-Clause
 // Step 3 of the capabilities plan: confirm that FUSE can move data across a
 // NON-MATCHING 1D interface -- the shape the FSI channel (Nx_f fluid wall
 // edges, Nx_b beam nodes, Nx_f != Nx_b) needs -- through the Runner, on a

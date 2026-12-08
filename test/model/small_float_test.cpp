@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: BSD-3-Clause
 // fuse::detail::SmallFloat: the generic binary64 <-> small-format conversion is instantiated for
 // binary32, where the hardware conversion is the independent answer, and for
 // bfloat16, where the answer is the exact definition (a bit shift for widening,

@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: BSD-3-Clause
 #include <string>
 #include <vector>
 
@@ -15,7 +16,8 @@ namespace fuse {
 
 Diagnostics verify_rollback_support(const CouplingGraph& g,
                                     const CheckpointSet& set,
-                                    const ComponentSet& components) {
+                                    const ComponentSet& components,
+                                    bool rollback_required) {
   Diagnostics diags;
   for (const ComponentId c : set.components) {
     if (!c.valid() || c.value() >= g.component_count()) {
@@ -38,7 +40,15 @@ Diagnostics verify_rollback_support(const CouplingGraph& g,
                     "asked whether it supports rollback");
       continue;
     }
-    if (!impl->supports_rollback()) {
+    // `rollback_required` is false only for a `NewtonResidualPath::Direct`
+    // region whose own `IterationPredictor` is not `AdvanceOnce` -- this
+    // track's own resolution of the open question docs/dev/newton-
+    // krylov.md Sec. 12.5 records ("the rollback restriction's own
+    // scope"), not something that section specifies. There, nothing ever
+    // advances this component except the one committing evaluation at
+    // the converged iterate, once per period, so there is nothing a
+    // rollback would ever be asked to undo.
+    if (rollback_required && !impl->supports_rollback()) {
       diags.add(
           Severity::Error, "E-ITER-NOROLLBACK",
           "component '" + name +
@@ -162,12 +172,69 @@ Diagnostics verify_iteration_region(const CouplingGraph& g,
                                     const ConvergenceCriterion& convergence,
                                     const ComponentSet& components,
                                     bool requires_residual_capability,
-                                    bool requires_linearization_capability) {
+                                    bool requires_linearization_capability,
+                                    AccelKind acceleration_kind,
+                                    IterationPredictor predictor,
+                                    NewtonResidualPath residual_path,
+                                    bool window_scoped) {
   Diagnostics diags = verify_iteration_declaration(
       region.name, region.max_iterations, convergence);
 
+  // The predictor declaration is implemented only for an ordinary
+  // (non-window) Newton-accelerated region today -- this track's own
+  // scope decision, not something docs/dev/newton-krylov.md specifies.
+  // Non-Newton: a Picard (or other-accelerator) sweep always re-advances
+  // every checkpointed member every sweep regardless of what seeded the
+  // first one, so there is no rollback relief to gain by skipping the
+  // generic first tick there, and resolve_regions() (src/runtime/
+  // iteration.cpp) does not seed such a region's own iterate from
+  // anything but that first tick's own output. Window-scoped: such a
+  // region already has its own, separate predictor (`CouplingWindowScope`'s
+  // own lagged-import/extrapolation machinery, fuse/runtime/window_
+  // coupler.hpp) and resolve_regions() never builds `tick_indices` for a
+  // window member at all (it has no ordinary tick to skip), so a
+  // non-default value here would otherwise be silently ignored rather
+  // than refused.
+  if (predictor != IterationPredictor::AdvanceOnce &&
+      (acceleration_kind != AccelKind::Newton || window_scoped)) {
+    diags.add(
+        Severity::Error, "E-ITER-PREDICTOR-UNSUPPORTED",
+        "iteration region '" + region.name +
+            "' declares a predictor other than AdvanceOnce, but " +
+            (window_scoped
+                 ? std::string(
+                       "it is window-scoped, which has its own, separate "
+                       "predictor (CouplingWindowScope's own lagged-import/"
+                       "extrapolation machinery) that this field does not "
+                       "affect")
+                 : std::string(
+                       "its own acceleration is not AccelKind::Newton. "
+                       "PreviousWindowValue and Extrapolate are implemented "
+                       "only for an ordinary (non-window) Newton-accelerated "
+                       "region today: a Picard sweep always re-advances "
+                       "every checkpointed member every sweep regardless of "
+                       "what seeded the first one, so there is nothing to "
+                       "gain by skipping the generic first tick, and this "
+                       "region would silently start its sweep loop from a "
+                       "value nothing in the loop ever reconciles against "
+                       "what the predictor promised")));
+  }
+
   const CheckpointSet set = derive_checkpoint_set(g, dag, region);
-  diags.merge(verify_rollback_support(g, set, components));
+  // Advance always re-advances every checkpointed member on every call to
+  // evaluate_region_residual() (the sweep's own save_state()/advance()/
+  // restore_state() bracket, src/runtime/fixed_point_residual.cpp), so
+  // rollback is required regardless of the predictor. Direct never calls
+  // save_state()/restore_state() at all; what the predictor controls there
+  // is whether step_period()'s own generic first tick physically advances
+  // the member before the solve begins (AdvanceOnce: yes, so that advance
+  // must be undoable) or leaves it untouched (PreviousWindowValue/
+  // Extrapolate: nothing is ever advanced except the one committing
+  // evaluation at the converged iterate, so nothing needs undoing).
+  const bool rollback_required =
+      !(residual_path == NewtonResidualPath::Direct &&
+        predictor != IterationPredictor::AdvanceOnce);
+  diags.merge(verify_rollback_support(g, set, components, rollback_required));
   diags.merge(verify_newton_capability_support(
       g, set, components, requires_residual_capability,
       requires_linearization_capability));

@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: BSD-3-Clause
 // The reverse sweep through the participant ABI. Everything here goes
 // through the C table fuse_coupler_abi() returns, as a C or Fortran driver would: two components
 // the caller drives itself with begin_step()/end_step(), each the linear step

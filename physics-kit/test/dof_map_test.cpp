@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: BSD-3-Clause
 // physics.dof_map -- fuse_physics::fe::DofMap, adapted from KARMA's
 // karma_dof_map.h/.C. See dof_map.hpp's own header comment for how this
 // port's identity and numbering diverge from KARMA's own construction.

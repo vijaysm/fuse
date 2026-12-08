@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: BSD-3-Clause
 // FUSE_ELEMENT_F32, FUSE_ELEMENT_BF16, FUSE_ELEMENT_F16 and, from stage U5,
 // FUSE_ELEMENT_POSIT16 and FUSE_ELEMENT_POSIT32 through the plain-C
 // participant table: a

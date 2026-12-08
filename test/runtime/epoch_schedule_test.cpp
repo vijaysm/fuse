@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: BSD-3-Clause
 // The rank-agreement exchange pattern, checked without MPI.
 //
 // A mismatch in this schedule is a HANG: one rank posts a receive nobody sends

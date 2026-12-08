@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: BSD-3-Clause
 // The persisted-map round trip proven in transfer_map_io_test.cpp uses SYNTHETIC
 // triplets, not a map the real builder produced. This file closes that gap
 // at tier 0 (no MPI): the weights come from fuse::build_supermesh_weights

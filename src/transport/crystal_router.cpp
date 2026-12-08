@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: BSD-3-Clause
 // The Crystal Router. See crystal_router.hpp for the algorithm and for why
 // this is a private header.
 //

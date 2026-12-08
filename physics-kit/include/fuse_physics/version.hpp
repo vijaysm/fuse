@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: BSD-3-Clause
 #pragma once
 
 // physics-kit, the optional finite-element component. Tier 0 (needs only what tier 0 has: Kokkos, fmt, the fuse::runtime,

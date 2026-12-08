@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: BSD-3-Clause
 #include "fuse/base/config.hpp"
 
 #include <algorithm>
@@ -570,6 +571,10 @@ Result<void> Runner::Impl::resolve_regions(ComponentSet& components,
   regions.resize(n_regions);
   region_stats.assign(n_regions, IterationStats{});
   region_explain.assign(n_regions, std::string{});
+  // Rebuilt below, per region, as each region's own tick_indices are
+  // resolved -- sized here because `ticks` (build_ticks(), called earlier
+  // in setup()) is already final.
+  skip_generic_tick.assign(ticks.size(), 0);
 
   const std::vector<Instruction>& stream = plan.instructions();
 
@@ -583,6 +588,20 @@ Result<void> Runner::Impl::resolve_regions(ComponentSet& components,
     R.name = reg.name;
     R.max_iterations = reg.max_iterations;
     R.convergence = decl.convergence;
+    R.predictor = decl.predictor;
+    R.predictor_extrapolation_order = decl.predictor_extrapolation_order;
+    // Advance always re-advances every checkpointed member on every call
+    // (evaluate_region_residual()'s own save/advance/restore bracket, or
+    // the Picard sweep loop's identical one), so rollback is required
+    // regardless of the predictor. Direct needs it only when the
+    // predictor is AdvanceOnce -- the SAME derivation verify_iteration_
+    // region() (src/runtime/checkpoint_support.cpp) already applied at
+    // the gate above; see that function's own comment for why this is
+    // this track's own resolution of the open question docs/dev/newton-
+    // krylov.md Sec. 12.5 records, not something that section specifies.
+    R.rollback_required =
+        !(decl.newton_config.residual_path == NewtonResidualPath::Direct &&
+          decl.predictor != IterationPredictor::AdvanceOnce);
 
     // THE GATE (spec Section 5.3). This is the only call site of
     // verify_iteration_region(), and it is why IterationRegionDecl carries a
@@ -593,7 +612,9 @@ Result<void> Runner::Impl::resolve_regions(ComponentSet& components,
     const Diagnostics gate = verify_iteration_region(
         graph, dag, reg, decl.convergence, components,
         decl.requires_residual_capability,
-        decl.requires_linearization_capability);
+        decl.requires_linearization_capability,
+        decl.acceleration.kind, decl.predictor,
+        decl.newton_config.residual_path, decl.window_scope.has_value());
     if (gate.has_errors()) return first_error(gate, "E-ITER-REGION");
 
     const CheckpointSet cp = derive_checkpoint_set(graph, dag, reg);
@@ -1713,6 +1734,17 @@ Result<void> Runner::Impl::resolve_regions(ComponentSet& components,
                       ticks[t].slot) != R.component_slots.end();
         if (member && ticks[t].time < enter_time) R.tick_indices.push_back(t);
       }
+      // `R.predictor != AdvanceOnce` means step_period()'s own generic
+      // walk (runner.cpp) must not physically advance this region's own
+      // members before the solve begins -- verify_iteration_region()
+      // already refused this combination at setup unless this is an
+      // ordinary Newton-accelerated region (R.tick_indices above is
+      // exactly this region's own generic-tick set, one entry per
+      // member, by the SAME "one tick per period" invariant that set's
+      // own derivation already relies on).
+      if (R.predictor != IterationPredictor::AdvanceOnce) {
+        for (const std::size_t t : R.tick_indices) skip_generic_tick[t] = 1;
+      }
       if (member_steps == 0) {
         return Failure{"E-RT-REGION",
                      "iteration region '" + R.name +
@@ -2133,6 +2165,14 @@ Result<void> Runner::Impl::checkpoint_regions(ComponentSet& components) {
     // period-top call would capture stale, pre-that-window-instance
     // state).
     if (R.window_scoped) continue;
+    // `R.rollback_required == false` (resolve_regions()'s own derivation
+    // from `predictor`/`newton_config.residual_path`): this region's own
+    // members are never advanced except at the committing evaluation,
+    // once per period, so there is nothing to save here -- skipped
+    // rather than calling save_state() anyway (harmless on the default
+    // no-op, but a member that declares no rollback support may not
+    // implement it at all).
+    if (!R.rollback_required) continue;
     for (const std::size_t slot : R.component_slots) {
       const Result<void> s = components.at(slot).save_state();
       if (!s.ok()) {
@@ -2394,6 +2434,22 @@ Result<void> Runner::Impl::run_region_newton(ComponentSet& components,
     slot_to_host(slots[b.feed_arc], x.data() + b.offset, b.length);
   }
 
+  // `IterationPredictor::Extrapolate`: the feed arc just read above holds
+  // whatever the LAST real advance left behind (the previous period's own
+  // committing sweep -- step_period()'s own generic first tick was
+  // skipped for this region, `Runner::Impl::skip_generic_tick`), which is
+  // `PreviousWindowValue`'s own seed, zeroth order. Extrapolate overwrites
+  // it, per stacked element, with a fit through this region's own past
+  // converged period values.
+  if (R.predictor == IterationPredictor::Extrapolate) {
+    const Rational period_end = Rational{period_index + 1} * plan.period();
+    for (std::size_t e = 0; e < R.n && e < R.predictor_history.size(); ++e) {
+      if (R.predictor_history[e].empty()) continue;  // no history yet: keep y_0 above
+      x.data()[e] = fuse::extrapolate_boundary_value(
+          R.predictor_history[e], period_end, R.predictor_extrapolation_order);
+    }
+  }
+
   // step_period()'s own top comment (runner.cpp): "By the time control
   // reaches the region the participants have already advanced once" --
   // checkpoint_regions() saves BEFORE that first, generic tick specifically
@@ -2418,10 +2474,18 @@ Result<void> Runner::Impl::run_region_newton(ComponentSet& components,
   // is a real invariant the demo's own gates read, and nothing upstream of
   // this function is positioned to restore it on a Newton-selected region's
   // behalf.
-  for (const std::size_t slot : R.component_slots) {
-    const Result<void> r = components.at(slot).restore_state();
-    note_component_ran();
-    if (!r.ok()) return r;
+  // `R.rollback_required == false`: step_period()'s own generic first
+  // tick was skipped for this region's own members (`skip_generic_tick`),
+  // so there is nothing here to undo -- checkpoint_regions() skipped its
+  // own save_state() call over the SAME members for the identical
+  // reason, and a member that declares no rollback support may not
+  // implement restore_state() at all.
+  if (R.rollback_required) {
+    for (const std::size_t slot : R.component_slots) {
+      const Result<void> r = components.at(slot).restore_state();
+      note_component_ran();
+      if (!r.ok()) return r;
+    }
   }
 
   const num::NewtonKrylovOptions opt =
@@ -2528,6 +2592,29 @@ Result<void> Runner::Impl::run_region_newton(ComponentSet& components,
   }
   st.residual_history.push_back(nr.final_residual_norm);
 
+  // A function-evaluation error is not an ordinary non-convergence: `x`
+  // was never actually evaluated at the point `nr` reports (the SAME
+  // Direct-residual-path member check this track adds,
+  // E-NEWTON-DIRECT-MUTATION, is exactly what exercises this -- see
+  // docs/dev/newton-krylov.md Sec. 12.5), so there is no well-defined
+  // "last iterate" to deliver and no commit below may run regardless of
+  // `config.abort_on_nonconvergence` (that flag governs whether a
+  // genuinely-evaluated, merely-unconverged iterate is still delivered,
+  // not whether a broken evaluation is). `nr.function_error`, when the
+  // substrate populated it (every one this file calls through
+  // resolve_newton_substrate() does), is `f`'s own original Failure,
+  // propagated unchanged; the fallback code covers only a substrate that
+  // does not.
+  if (nr.status == num::NewtonStatus::DivergedFunctionError) {
+    ++stats.windows_not_converged;
+    if (nr.function_error) return *nr.function_error;
+    return Failure{"E-RT-NEWTON-FUNCTION-ERROR",
+                 "iteration region '" + R.name + "' aborted in period " +
+                     std::to_string(period_index) + ": Newton's own "
+                     "residual evaluation failed, and the substrate did "
+                     "not report which error"};
+  }
+
   if (!num::is_converged(nr.status)) {
     ++stats.windows_not_converged;
     if (config.abort_on_nonconvergence) {
@@ -2566,6 +2653,26 @@ Result<void> Runner::Impl::run_region_newton(ComponentSet& components,
       std::span<double>(f_commit.data(), f_commit.size()),
       /*commit=*/true);
   if (!commit_r.ok()) return commit_r;
+
+  // `IterationPredictor::Extrapolate`'s own history, one (period end,
+  // converged value) pair per stacked element -- `x` is the SAME
+  // converged iterate the commit above just persisted (the solve above
+  // mutates it in place; the commit neither reads nor writes a different
+  // vector). Capped at `max(predictor_extrapolation_order, 1) + 1` entries
+  // (the order is clamped up to 1 first, so order 0 still keeps 2 -- one
+  // more than the order alone would give), the most `extrapolate_
+  // boundary_value()` ever reads; oldest evicted first.
+  if (R.predictor == IterationPredictor::Extrapolate) {
+    if (R.predictor_history.size() != R.n) R.predictor_history.resize(R.n);
+    const Rational period_end = Rational{period_index + 1} * plan.period();
+    const std::size_t cap =
+        static_cast<std::size_t>(std::max(R.predictor_extrapolation_order, 1)) + 1;
+    for (std::size_t e = 0; e < R.n; ++e) {
+      auto& hist = R.predictor_history[e];
+      hist.emplace_back(period_end, x.data()[e]);
+      while (hist.size() > cap) hist.erase(hist.begin());
+    }
+  }
 
   for (const detail::RegionBlock& b : R.blocks) {
     const double* fed = x.data() + b.offset;
@@ -3092,6 +3199,19 @@ Result<void> Runner::Impl::run_region_newton_window(
     R.newton_gmres_iterations.push_back(rec.gmres_iterations);
   }
   st.residual_history.push_back(nr.final_residual_norm);
+
+  // run_region_newton()'s own identical check, this file's own sibling,
+  // for why a function-evaluation error is never treated as an ordinary
+  // non-convergence, regardless of `config.abort_on_nonconvergence`.
+  if (nr.status == num::NewtonStatus::DivergedFunctionError) {
+    ++stats.windows_not_converged;
+    if (nr.function_error) return *nr.function_error;
+    return Failure{"E-RT-NEWTON-FUNCTION-ERROR",
+                 "iteration region '" + R.name + "' aborted in period " +
+                     std::to_string(period_index) + ": Newton's own "
+                     "residual evaluation failed, and the substrate did "
+                     "not report which error"};
+  }
 
   if (!num::is_converged(nr.status)) {
     ++stats.windows_not_converged;

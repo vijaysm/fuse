@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: BSD-3-Clause
 // Plan step 3 ("Verify against a monolithic reference"): a fully coupled,
 // single-rate Crank-Nicolson + Newton solve of BOTH species together
 // (monolithic_reference.hpp) is the ground truth the multirate windowed

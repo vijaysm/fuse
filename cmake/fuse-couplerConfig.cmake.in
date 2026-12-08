@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: BSD-3-Clause
 # Config file for the installed `fuse-coupler` CMake package (docs/dev/conventions.md:
 # "CMake package `fuse-coupler`", never wired up before this file existed).
 #

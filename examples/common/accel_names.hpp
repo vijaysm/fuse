@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: BSD-3-Clause
 #pragma once
 /// \file accel_names.hpp
 /// One name -> `fuse::AccelKind` table for the examples' `--accel` flag.

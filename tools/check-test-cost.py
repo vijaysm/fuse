@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: BSD-3-Clause
 """check-test-cost.py -- keep the quick test tier quick.
 
 `ctest -LE slow` is the routine pre-commit run, and it is only as fast as the

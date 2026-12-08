@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: BSD-3-Clause
 // physics.fe_face_test -- ported from KARMA's fe_face_test.C (face-
 // integration portions). The mixed triangle/quad face case is ported too
 // (Prism and Pyramid): EveryFaceAreaOfPrismAndPyramidMatchesItsOwnShape

@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: BSD-3-Clause
 #include "fuse/linalg/dist_sparse_matrix.hpp"
 
 #include <algorithm>

@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: BSD-3-Clause
 // fuse_physics::fe::Basis / BasisRegistry -- adapted from KARMA's
 // karma_basis.h/.C. See basis.hpp's header comment for the scope.
 //

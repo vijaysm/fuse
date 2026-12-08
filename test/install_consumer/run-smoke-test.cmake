@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: BSD-3-Clause
 # Driver for the "install.consumer_find_package" ctest entry.
 # ctest's add_test COMMAND runs one program; this is that
 # program -- a `cmake -P` script, since the check is itself three separate

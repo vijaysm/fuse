@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: BSD-3-Clause
 // The line search: BT cubic backtracking, CP critical-point secant,
 // Basic damping.
 //

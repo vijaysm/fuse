@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: BSD-3-Clause
 // The acceptance matrix for a genuinely multirate (incommensurate 7:13,
 // neither interval divides the other) coupling window through the compiled
 // dataflow graph + schedule() + Runner, checked against the SAME physics

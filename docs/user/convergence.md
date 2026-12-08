@@ -486,6 +486,9 @@ for byte against the checkpoint (`E-ITER-ROLLBACK` if they differ). A member
 declaring `DeterminismLevel::Nondeterministic` is refused with
 `E-ITER-NONDETERMINISTIC`, because noise in its output is indistinguishable,
 in the convergence test, from a residual that has not converged.
+An ordinary Newton-accelerated region with `residual_path: Direct` and a
+`predictor` other than `AdvanceOnce` is the one exception -- see "The
+predictor" below.
 
 ## Newton at a glance
 
@@ -558,6 +561,48 @@ rank, the norm is agreed across exactly that region's participant ranks; rank
 count changes who contributes to the norm, never which norm or tolerance
 applies. The solver itself, its codes and its derivation are in
 [](../dev/newton-krylov.md).
+
+### The predictor, and when rollback is required
+
+`IterationRegionDecl::predictor` declares how the region's own `x_0` seed is
+obtained, independently of `residual_path` -- deliberately so: the nonlinear
+method should not dictate how temporal coupling is done.
+
+```cpp
+g.iterate({flux, temp})
+    .until(fuse::Converged::Relative(1e-6, "u_wall") &
+           fuse::Converged::Relative(1e-6, "q_wall"))
+    .newton({.residual_path = fuse::NewtonResidualPath::Direct})
+    .predictor(fuse::IterationPredictor::PreviousWindowValue);
+```
+
+| `predictor` | Seed `x_0` from | Member advanced before the solve? |
+|---|---|---|
+| `AdvanceOnce` (default) | What one real `advance()` call over the new interval delivers | Yes, once, then undone (rollback required) |
+| `PreviousWindowValue` | The interface value the previous period left behind | No |
+| `Extrapolate` | A degree-`predictor_extrapolation_order` polynomial fit through past converged period values | No |
+
+Rollback is required exactly when it is needed somewhere: `residual_path:
+Advance` re-advances every checkpointed member on every evaluation regardless
+of the predictor, so it always needs rollback. `residual_path: Direct` never
+re-advances a member during the solve at all; combined with `AdvanceOnce` it
+still needs rollback once, to undo the one advance the predictor itself asked
+for, but combined with `PreviousWindowValue`/`Extrapolate` nothing advances the
+member until the single committing evaluation at the converged iterate, so no
+member of the region needs `kCapabilityRollback` at all. In that combination,
+`evaluate_residual()`'s own contract -- leave the component bit-identical to
+how it found it -- is checked directly instead: a component that writes into
+its own registered `Provides` storage as a side effect of `evaluate_residual()`
+is refused with `E-NEWTON-DIRECT-MUTATION`.
+
+`PreviousWindowValue`/`Extrapolate` is implemented only for an ordinary
+(non-window) region selecting `AccelKind::Newton`: a Picard sweep always
+re-advances every checkpointed member every sweep regardless of what seeded
+the first one, and a window-scoped region already has its own, separate
+predictor ([](coupling-windows.md)'s own lagged-import/extrapolation
+machinery); either one declaring a `predictor` other than `AdvanceOnce` is
+refused at setup with `E-ITER-PREDICTOR-UNSUPPORTED`. The full derivation is
+in [](../dev/newton-krylov.md).
 
 ## See also
 

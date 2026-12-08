@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: BSD-3-Clause
 #pragma once
 
 // The SHARP native-vs-PETSc agreement bound for dn_heat's affine graph,

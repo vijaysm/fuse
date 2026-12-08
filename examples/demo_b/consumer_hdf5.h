@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: BSD-3-Clause */
 #ifndef DEMO_B_CONSUMER_HDF5_H
 #define DEMO_B_CONSUMER_HDF5_H
 

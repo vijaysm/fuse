@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: BSD-3-Clause
 // test/parallel/native_halo_mpi_test.cpp -- the native mesh backend's
 // planar remap halo (docs/dev/native-halo.md) under a REAL
 // mpiexec. test/backend/native_halo_test.cpp covers the pure-function

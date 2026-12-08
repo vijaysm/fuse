@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: BSD-3-Clause
 // The native distributed mesh's geometry contract: every cell type's
 // simplex decomposition, the shared-face rule, and the rejections that fire
 // when a cell cannot be decomposed. Closed-form expected values throughout,

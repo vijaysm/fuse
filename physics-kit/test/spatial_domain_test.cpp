@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: BSD-3-Clause
 // physics.spatial_domain -- ported from KARMA's karma_domain.h/.C, proving
 // the fix (domain.hpp's own header comment: the upstream assert was
 // vacuous and never fired) as a real, firing refusal.

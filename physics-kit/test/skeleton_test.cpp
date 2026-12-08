@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: BSD-3-Clause
 // physics.skeleton -- proves fuse_physics_kit (physics-kit/CMakeLists.txt)
 // compiles, links against fuse::runtime/fuse::backend/fuse::num/
 // fuse::linalg, and that FUSE_HAVE_PETSC (fuse/base/config.hpp) reaches

@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: BSD-3-Clause
 // Numerical order-of-accuracy study for the temporal bases.
 //
 // Whatever order a basis claims, the convergence study will measure it,

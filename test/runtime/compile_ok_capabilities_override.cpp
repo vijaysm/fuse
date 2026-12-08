@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: BSD-3-Clause
 // The CONTROL for compile_fail_stale_rollback_override.cpp: the same shape,
 // written the way the interface permits -- override `capabilities()`,
 // not the retired `bool supports_rollback()`. Must compile, which is what

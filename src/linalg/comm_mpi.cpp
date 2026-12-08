@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: BSD-3-Clause
 // src/linalg/comm_mpi.cpp -- the only translation unit in fuse::linalg that
 // names mpi.h (comm.hpp's own header comment: the same isolation
 // fuse::partition::detail::collectives and fuse::search::distributed use

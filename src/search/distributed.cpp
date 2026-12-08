@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: BSD-3-Clause
 // src/search/distributed.cpp -- the only translation unit in fuse::search
 // that names mpi.h or ArborX::DistributedTree (distributed.hpp's header
 // comment: the same isolation fuse::partition::detail::collectives and

@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: BSD-3-Clause
 // DeviceGhostExchanger
 // (include/fuse/backend/device_ghost_exchange.hpp) drives the SAME
 // fuse::linalg::GhostExchanger pattern GhostExchanger::update() does, but

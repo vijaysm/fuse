@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: BSD-3-Clause
 // The cross-rank duplicate-id and coverage check
 // (fuse::restart_io::collective_duplicate_and_coverage_check(),
 // src/restart_io/collective_check_mpi.cpp), over a REAL MPI_COMM_WORLD.

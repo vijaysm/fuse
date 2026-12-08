@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# SPDX-License-Identifier: BSD-3-Clause
 # tools/probe-hdf5-images.sh -- the acceptance test for the two-HDF5-image
 # hazard (docs/user/lowfive.md).
 #

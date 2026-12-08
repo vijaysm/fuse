@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: BSD-3-Clause
 # fuse:: library targets, one per layer (docs/dev/layering.md). Each layer links
 # only the layers below it; the layering gate checks the includes, this file
 # checks the link graph -- both must agree.

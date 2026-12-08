@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: BSD-3-Clause
 // The collective multi-task WRITE (fuse::restart_io::
 // create_restart_point_collective(), src/restart_io/hdf5_restart_io_mpi.cpp)
 // and the rank-count-independent READ (fuse::restart_io::

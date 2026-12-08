@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: BSD-3-Clause
 // Accept-mode layout: a tier-0 regression for the failure
 // `verification.brusselator.participants.accept.3` (MPICH ch4:ofi, the first
 // run where accept/connect actually completed the handshake):

@@ -126,19 +126,25 @@ instruction and per arc) and is the first thing to read when a twin fails.
 
 The rule is one leg per rung of the ladder, so no configuration can rot unnoticed.
 
-**Running today** (`.github/workflows/ci.yml`): the layering, invariant and import-identity gates;
-the mutation-anchor staleness check (`tools/mutate.py --check-anchors` — static, no build, no git
-requirement: it only confirms every logged mutation's anchor text still occurs exactly once in its
-file); a documentation build with warnings as errors; **tier 0 as four legs** — Debug and Release
-across both linear-algebra backends, with dependencies resolved from the runner's prefixes
-(`FUSE_ALLOW_FETCH=ON` there, since a CI runner has no tuned install) — and a **no-exceptions leg**
-that builds with `FUSE_ENABLE_EXCEPTIONS=OFF` and runs every test not labelled `throws`.
+**Running today** (`.github/workflows/ci.yml`): the static gates (the list in `CONTRIBUTING.md`,
+including the mutation-anchor staleness check `tools/mutate.py --check-anchors`, which is static: it
+only confirms every logged mutation's anchor text still occurs exactly once in its file); a
+documentation build with warnings as errors; and a build matrix whose legs are named
+`<family>+gnu (<backend>, <build type>)`, every leg resolving its dependencies with
+`FUSE_ALLOW_FETCH=ON`, since a CI runner has no tuned install:
 
-**Not yet in CI**: tier 1 at 2/3/4/5 ranks, tiers 2 and 3, an ASan+UBSan leg,
-LowFive, and *running the mutations themselves* as a CI leg once its runtime is acceptable —
-today that step (apply each mutation, build, confirm the target fails) is run before a port is
-accepted, on a developer machine, with its log committed under `build-evidence/`; only the
-staleness check above has moved into CI.
+- `serial` -- tier 0, both linear-algebra backends, Release on every push and Debug as well on a pull
+  request;
+- `mpi` -- tier 1 with Open MPI, both backends, Release, running every MPI row at 1 to 5 ranks;
+- `ubsan` -- UndefinedBehaviorSanitizer over the whole build, `builtin`, Debug, pull requests only;
+- `noexceptions` -- `FUSE_ENABLE_EXCEPTIONS=OFF`, `eigen`, Release, running every test not labelled
+  `throws`.
+
+**Not yet in CI**: tiers 2 and 3 (MOAB, PETSc), HDF5 restart, LowFive, `pfuse`, an AddressSanitizer
+leg, device builds, Clang and macOS, and *running the mutations themselves* as a CI leg once its
+runtime is acceptable -- today that step (apply each mutation, build, confirm the target fails) is run
+before a port is accepted, on a developer machine, with its log committed under `build-evidence/`;
+only the staleness check above has moved into CI.
 
 ### A test that "fails about once in eight runs" was not flaky, it was build-configuration-dependent
 
@@ -448,11 +454,11 @@ grid being 100x coarser.
 
 ## Golden files
 
-`test/golden/waist-v13.bin` is the frozen canonical descriptor: the bytes a
+`test/golden/waist-v15.bin` is the frozen canonical descriptor (`kGraphVersion` 15): the bytes a
 `fuse::testing::freeze_fixture()` graph serializes to, with every optional member at a non-default
 value (a round trip over defaults proves nothing about a member — zero bytes written and zero read
 agree). `Descriptor.MatchesTheFrozenWaistBytes` compares against it. Every earlier version that was ever
-frozen (`waist-v1.bin`, `waist-v4.bin` through `waist-v12.bin` — v2/v3 were never given their own
+frozen (`waist-v1.bin`, `waist-v4.bin` through `waist-v14.bin` — v2/v3 were never given their own
 golden file) is kept alongside it as a superseded version: each is still read, and each is refused
 with `E-DESC-VERSION` rather than accepted or silently upgraded — the frozen name is the canonical
 one at the current `kGraphVersion` only, never the first one written.
@@ -461,7 +467,7 @@ one at the current `kGraphVersion` only, never the first one written.
 act through a separate tool:
 
 ```bash
-fuse_write_golden_descriptor test/golden/waist-v14.bin   # after bumping kGraphVersion
+fuse_write_golden_descriptor test/golden/waist-v16.bin   # after bumping kGraphVersion to 16
 ```
 
 The previous file keeps its own name, so a reader can see what the bytes used to be. The tool and the

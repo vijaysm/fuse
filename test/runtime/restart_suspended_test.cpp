@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: BSD-3-Clause
 /// Issue #17: a restart point can only be taken at a period boundary
 /// (docs/dev/restart.md Section 1.1), because a suspended externally
 /// driven participant's coroutine frame has no serializable form. This

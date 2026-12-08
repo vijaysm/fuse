@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: BSD-3-Clause
 // A refusal that no test makes fire does not count as implemented: this
 // file exercises the participant-ABI refusal codes, view_field(),
 // fuse_coupler_abi()'s own version refusal and a double fuse_destroy().

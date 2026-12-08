@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: BSD-3-Clause
 #include "fuse/schedule/plan.hpp"
 
 #include <algorithm>

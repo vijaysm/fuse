@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: BSD-3-Clause
 // ABI-TABLE-NEGOTIATION, ABI-FAULT-INJECTION (build-evidence/abi-matrix.toml).
 //
 // Both rows are pure struct-layout / table-substitution exercises: nothing

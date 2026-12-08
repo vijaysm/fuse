@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: BSD-3-Clause
 // test/backend/native_migration_mpi_test.cpp -- real migration under a REAL
 // mpiexec, RCB-driven.
 //

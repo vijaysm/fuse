@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: BSD-3-Clause
 # pybind11 module `_pfuse`, gated by FUSE_ENABLE_PYTHON (cmake/FuseDependencies.cmake, default
 # OFF). See docs/dev/python-surface.md for the design this implements.
 #

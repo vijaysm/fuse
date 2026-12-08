@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: BSD-3-Clause
 // The last condition on the waist freeze: every rank must serialize the same
 // graph to the same bytes.
 //

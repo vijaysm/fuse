@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: BSD-3-Clause
 #pragma once
 
 /// Shared grid, mesh-index bookkeeping, and periodic-diffusion/backward-Euler

@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: BSD-3-Clause
 // Ported from upstream/soma/test/unit/capi_test.c (docs/dev/soma-import.md,
 // capi_test.c row): soma's flat C ABI had an explicit suite for its own
 // defensive contract -- version is non-empty, a double destroy is reported

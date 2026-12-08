@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: BSD-3-Clause
 // The named bit assignments fuse/model/capabilities.hpp
 // gives to the 64-bit space fuse::ComponentSemantics::capabilities,
 // fuse::FieldRequirement::required_capabilities and

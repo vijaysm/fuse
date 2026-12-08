@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: BSD-3-Clause
 // fuse_physics::fe::Quadrature -- native Gauss-Legendre/Gauss-Jacobi
 // quadrature via the Golub-Welsch eigenvalue algorithm, and collapsed-
 // coordinate (Duffy) conical products for the triangle and tetrahedron.

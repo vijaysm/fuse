@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: BSD-3-Clause
 #include "provider_adapter.hpp"
 
 #include <cstddef>

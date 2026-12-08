@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: BSD-3-Clause
 // physics.fe_geometry_map -- ported from KARMA's geometry_test.C and
 // geometry_inverse_map_contract_test.C. The inverse-map contract test is
 // the geometry-map check KARMA's own test states, ported close to verbatim,

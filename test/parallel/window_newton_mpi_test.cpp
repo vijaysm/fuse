@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: BSD-3-Clause
 // Window Newton over the region's REAL participant
 // ranks, native substrate. It calls MPI_Init and must be launched by
 // mpiexec (same constraint test/parallel/window_runner_mpi_test.cpp

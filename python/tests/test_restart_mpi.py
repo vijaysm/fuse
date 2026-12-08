@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: BSD-3-Clause
 """The MPI collective restart writer from Python (docs/dev/python-surface.md "MPI",
 docs/dev/restart.md's "Collective writer scope"). Run under an MPI launcher at exactly 2 ranks
 (python/CMakeLists.txt's python.restart_mpi ctest row: srun/mpiexec -n 2); importing and

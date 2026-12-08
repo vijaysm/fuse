@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: BSD-3-Clause
 // Matrix cell A-SPACES-TRANSPORT.
 //
 // A Runner-level, integration proof that the coupling hot loop's move onto

@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: BSD-3-Clause
 #pragma once
 
 /// `ProviderAdapter::register_fields()` (src/abi/provider_adapter.cpp)

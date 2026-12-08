@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: BSD-3-Clause
 #pragma once
 
 /// Conversion of a Storage field (binary32, bfloat16, binary16, posit16, posit32) to and

@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: BSD-3-Clause
 // A provider plugin with an adjoint, end to end through the C table (plans/2026-10-22-universal-
 // number-types.md, stage U6, the C and Fortran entry points; docs/user/providers.md, "Adjoint").
 // Both components of the coupling are C plugins (test/abi/plugins/adjoint_provider.c, built once

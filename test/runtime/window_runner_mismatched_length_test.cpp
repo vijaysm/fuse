@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: BSD-3-Clause
 // Mismatched window-member field lengths: a window member's cold-start
 // import priming (Runner::Impl::resolve_regions(), src/runtime/iteration.cpp)
 // must bound the loop reading the PROVIDER's own exported-field buffer

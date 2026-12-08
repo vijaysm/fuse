@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: BSD-3-Clause
 #pragma once
 
 /// Global degree-of-freedom numbering over a fuse_physics::spatial::Mesh,

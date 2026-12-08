@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: BSD-3-Clause
 #pragma once
 
 /// `fuse::binary16`: IEEE 754-2019 binary16 ("half precision"), 1 sign bit, 5

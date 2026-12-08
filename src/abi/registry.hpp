@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: BSD-3-Clause
 #pragma once
 
 /// Mounts providers -- of any of the three kinds docs/dev/abi-design.md's

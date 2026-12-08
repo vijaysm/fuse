@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: BSD-3-Clause
 # FUSE -- top-level superbuild.
 #
 # This builds the imported parent trees and the fuse:: layers; each layer adds

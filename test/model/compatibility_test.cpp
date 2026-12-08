@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: BSD-3-Clause
 // Graded connection compatibility: the five verdicts, stage reporting, and the
 // operator chain a compilable connection produces.
 //

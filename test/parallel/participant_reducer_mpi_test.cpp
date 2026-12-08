@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: BSD-3-Clause
 // fuse::linalg::make_participant_set_reducer()
 // (src/linalg/comm_mpi.cpp), over a REAL MPI_COMM_WORLD. Mirrors test/
 // parallel/linalg_mpi_test.cpp's own structure and its own closed-form

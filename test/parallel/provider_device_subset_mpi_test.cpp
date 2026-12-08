@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: BSD-3-Clause
 // Background: src/abi/provider_adapter.cpp's `unhosted_shell_` branch (register_fields())
 // registers EVERY field as fuse::MemorySpace::Host, count 0, on a rank that
 // does not host a Plugin component -- it never calls describe(), because the

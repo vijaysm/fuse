@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: BSD-3-Clause
 """The mutation gate (docs/dev/testing.md): a ported area is accepted only when
 each of its named mutations is KILLED -- the suite fails with it applied and
 passes without it. A green suite that survives every mutation has proved

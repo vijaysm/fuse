@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: BSD-3-Clause */
 /* ABI-C-CONSUMER (build-evidence/abi-matrix.toml): a pure-C program, C11
  * -Wpedantic, that links ONLY the installed libfuse-abi and drives a
  * two-component graph through fuse_coupler_abi() -- no fuse:: C++ type

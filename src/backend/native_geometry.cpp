@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: BSD-3-Clause
 #include "fuse/backend/native/geometry.hpp"
 
 #include <algorithm>

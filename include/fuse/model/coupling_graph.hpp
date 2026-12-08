@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: BSD-3-Clause
 #pragma once
 
 #include <algorithm>
@@ -106,6 +107,31 @@ struct IterationRegionDecl {
   /// so a region carries SNES's own defaults with no special-casing
   /// anywhere that reads it.
   NewtonConfig newton_config{};
+
+  /// Declares the seed `x_0` this region's own fixed-point / Newton solve
+  /// starts from (`fuse::IterationPredictor`, fuse/model/iteration.hpp) --
+  /// independent of `newton_config.residual_path`: the owner's own
+  /// position is that the nonlinear method must not impose how temporal
+  /// coupling is done. This is this track's own answer to the open
+  /// question docs/dev/newton-krylov.md Sec. 12.5 records ("the rollback
+  /// restriction's own scope") rather than something that section
+  /// specifies -- see `fuse::IterationPredictor`'s own top comment.
+  /// `AdvanceOnce` is the default, the pre-existing generic-first-tick
+  /// behaviour exactly. `verify_iteration_region()` (src/runtime/
+  /// checkpoint_support.cpp) refuses anything else with
+  /// `E-ITER-PREDICTOR-UNSUPPORTED` unless `acceleration.kind ==
+  /// AccelKind::Newton` -- implemented only for an ordinary (non-window)
+  /// Newton-accelerated region today. Derives, together with
+  /// `newton_config.residual_path`, whether rollback support is required
+  /// of this region's own checkpointed members at all: `Direct` with
+  /// anything but `AdvanceOnce` needs none.
+  IterationPredictor predictor = IterationPredictor::AdvanceOnce;
+
+  /// Order of the polynomial fit `predictor ==
+  /// IterationPredictor::Extrapolate` uses (`fuse::extrapolate_boundary_
+  /// value()`'s own `order` parameter, fuse/runtime/window_coupler.hpp).
+  /// Read only then. Must be >= 1.
+  int predictor_extrapolation_order = 1;
 };
 
 class CouplingGraph;
@@ -159,6 +185,11 @@ class IterationBuilder {
   /// without Newton itself.
   IterationBuilder& requires_residual(bool v = true);
   IterationBuilder& requires_linearization(bool v = true);
+
+  /// Sets `predictor` (and, when `p == IterationPredictor::Extrapolate`,
+  /// `predictor_extrapolation_order`). `order` is ignored for every other
+  /// predictor -- `verify_iteration_region()` reads it only then.
+  IterationBuilder& predictor(IterationPredictor p, int order = 1);
 
   [[nodiscard]] IterationRegionIdx id() const noexcept { return id_; }
 
@@ -744,6 +775,16 @@ inline IterationBuilder& IterationBuilder::requires_residual(bool v) {
 
 inline IterationBuilder& IterationBuilder::requires_linearization(bool v) {
   target().requires_linearization_capability = v;
+  return *this;
+}
+
+inline IterationBuilder& IterationBuilder::predictor(IterationPredictor p,
+                                                     int order) {
+  IterationRegionDecl& t = target();
+  t.predictor = p;
+  if (p == IterationPredictor::Extrapolate) {
+    t.predictor_extrapolation_order = order;
+  }
   return *this;
 }
 

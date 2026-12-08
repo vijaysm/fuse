@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: BSD-3-Clause
 # test/partition/CMakeLists.txt -- fuse::partition's own test registration.
 #
 # NOT fuse_add_gtest/fuse_add_mpi_test (test/CMakeLists.txt's own functions):

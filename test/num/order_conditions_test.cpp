@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: BSD-3-Clause
 // A generic order-condition checker (fuse/num/order_conditions.hpp) over Butcher's own
 // rooted trees, proved here against known published per-tree conditions before being
 // trusted to grade a single tableau (nothing is hand-checked

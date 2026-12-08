@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: BSD-3-Clause
 // Ported from the spine's semantics test. Five of its nine groups survive: its
 // rational-arithmetic and dyadic-conversion groups tested a rational type this
 // library replaced (fuse::Rational carries its own suite), and its two adaptation

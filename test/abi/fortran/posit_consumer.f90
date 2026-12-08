@@ -1,3 +1,4 @@
+! SPDX-License-Identifier: BSD-3-Clause
 ! Posit fields through the Fortran participant interface. Drives the same "upstream" -> "downstream" coupling as consumer.f90, over three channels:
 !
 !   p16:  posit<16, 2> to posit<16, 2>, FUSE_ELEMENT_POSIT16. A posit array is the integer pattern of its

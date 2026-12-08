@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: BSD-3-Clause
 #include <array>
 #include <fuse/transport/tags.hpp>
 #include "fuse/transport/rank_agreement.hpp"

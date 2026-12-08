@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: BSD-3-Clause
 """fuse::native::NativeMeshBackend from Python (docs/dev/python-surface.md, "The native mesh
 backend"; issue #11's backend-binding half). Unlike SerialMeshBackend ("generated:line:N"/
 "generated:box:NxMxP" only), the native backend accepts every fuse::native generator

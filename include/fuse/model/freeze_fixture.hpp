@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: BSD-3-Clause
 #pragma once
 
 #include <vector>
@@ -166,11 +167,15 @@ inline CouplingGraph freeze_fixture() {
   // round-tripped through the descriptor. `.norm = NewtonNorm::
   // MeasureWeighted` and `.residual_path = NewtonResidualPath::Direct`
   // (descriptor v14's own reason for the version bump) are this region's own non-default pins for those two fields,
-  // for the identical reason.
+  // for the identical reason. `.predictor(IterationPredictor::Extrapolate,
+  // 2)` (descriptor v16's own reason for the version bump) pins both new
+  // fields away from their own defaults (AdvanceOnce, 1) -- never
+  // actually solved (this file's own opening comment), only round-tripped.
   g.iterate({ch})
       .name("newton")
       .max_iterations(9)
       .until(Converged::Relative(1e-9, "heat_flux"))
+      .predictor(IterationPredictor::Extrapolate, 2)
       .newton(NewtonConfig{.line_search_kind = LineSearchKind::CP,
                            .forcing_choice = EisenstatWalkerChoice::Choice1,
                            .forcing_gamma = 0.85,

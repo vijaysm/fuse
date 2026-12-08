@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: BSD-3-Clause
 #pragma once
 
 /// Conversion between binary64 and a small IEEE-style binary format, by integer

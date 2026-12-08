@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: BSD-3-Clause
 // End-to-end verification of the strongly-coupled FSI channel through a
 // REAL two-component `fuse::Runner` graph (beam <-> fluid, consistent H /
 // conservative H^T on a non-matching 1D interface) -- not a hand-simulated

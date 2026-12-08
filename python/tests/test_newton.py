@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: BSD-3-Clause
 """Newton-region configuration, the capability gate, and the native-components-only boundary.
 
 New relative to upstream: soma's iteration regions had no accelerator and no Newton path at

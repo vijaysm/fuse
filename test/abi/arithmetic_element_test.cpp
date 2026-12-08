@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: BSD-3-Clause
 // FUSE_ELEMENT_DD and FUSE_ELEMENT_QD, and the gradient_size of a registered field, through
 // the plain-C participant table: a C
 // or Fortran component that keeps double-double or quad-double arrays registers them as
