@@ -419,6 +419,14 @@ Per-rank stdout and stderr land in the test's scratch directory (`u_stdout.<rank
 `HDF5_VOL_CONNECTOR` and `HDF5_PLUGIN_PATH`. The bundled participants do not use it. If it is
 unset the plugin warns on stderr and applies no bindings, so HDF5 calls then reach real files.
 
+`cmake --install` puts the plugin, `libfuse_lowfive_vol.so` (`.dylib` on macOS), in a directory of
+its own, `<prefix>/lib/fuse/hdf5-plugins` (`lib64` where `CMAKE_INSTALL_LIBDIR` says so), so
+pointing `HDF5_PLUGIN_PATH` there loads nothing else:
+
+```bash
+export HDF5_PLUGIN_PATH=<prefix>/lib/fuse/hdf5-plugins
+```
+
 ## Troubleshooting
 
 **A process aborts after `main` returns with `mutex lock failed: Invalid argument` (exit 134).**

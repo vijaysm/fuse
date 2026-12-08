@@ -155,8 +155,8 @@ backend is a `setup()`-time `E-RT-DEVICE` failure. That branch is unreachable on
 its test `GTEST_SKIP`s there, with the build's device space named in the skip message.
 
 Build environment: every TU that sees a Kokkos header must go through
-`/opt/kokkos/bin/nvcc_wrapper`, which `mpicxx` picks up from `OMPI_CXX` (set by
-`CMakePresets.json`'s `_machine` preset). A bare `cmake --build build-all` from a shell without
+`/opt/kokkos/bin/nvcc_wrapper`, which `mpicxx` picks up from `OMPI_CXX` (set it in your
+`CMakeUserPresets.json`, as `docs/user/build.md` shows). A bare `cmake --build build-all` from a shell without
 `OMPI_CXX=/opt/kokkos/bin/nvcc_wrapper` exported fails on every Kokkos-touching TU with g++
 rejecting `-Wext-lambda-captures-this`/`-arch=sm_61`.
 

@@ -11,10 +11,24 @@ Two rules keep this site honest:
 
 from __future__ import annotations
 
+import re
+from pathlib import Path
+
+
+def _project_version() -> str:
+    """The version from the top-level CMakeLists.txt, the one place it is set."""
+    text = (Path(__file__).resolve().parent.parent / "CMakeLists.txt").read_text(encoding="utf-8")
+    match = re.search(r"^project\(fuse\b[^)]*\bVERSION\s+([0-9][0-9.]*)", text, re.MULTILINE)
+    if match is None:
+        raise RuntimeError("no VERSION in the project() call of CMakeLists.txt")
+    return match.group(1)
+
+
 project = "FUSE"
 author = "Vijay Mahadevan"
 copyright = "2006-2026, Vijay Mahadevan"  # noqa: A001
-release = "0.1.0.dev0"
+release = _project_version()
+version = ".".join(release.split(".")[:2])
 
 extensions = [
     "myst_parser",

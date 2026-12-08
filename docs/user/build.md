@@ -75,6 +75,7 @@ The options below are independent of the ladder:
 | `FUSE_FP_REPRODUCIBLE` | ON | `-ffp-contract=off` on every target ([below](#floating-point-reproducibility-vs-speed)) |
 | `FUSE_ALLOW_FETCH` | OFF | Build a pinned copy of any base dependency that is not installed |
 | `FUSE_FETCHED_KOKKOS_SHARED` | ON | Build a fetched Kokkos as shared libraries |
+| `FUSE_FETCH_BUNDLED` | ON | Build a pinned copy of r3d, yaml-cpp or ArborX when one is not installed; OFF makes a missing one a configure error ([below](#how-dependencies-are-resolved)) |
 | `FUSE_ENABLE_CONNECT_ACCEPT` | probed | Independently launched multi-executable mode ([below](#the-acceptconnect-launch-mode-is-probed)) |
 | `FUSE_MPI_DYNAMIC_PROBE_RUNS`, `FUSE_MPI_DYNAMIC_PROBE_TIMEOUT` | 6, 20 | How hard that probe tries |
 | `Kokkos_ENABLE_OPENMP`, `Kokkos_ENABLE_SERIAL`, ... | Kokkos' own | Execution spaces, when Kokkos is fetched; an installed Kokkos has already decided |
@@ -91,10 +92,35 @@ cmake --preset tier0-release && cmake --build --preset tier0-release && ctest --
 cmake --preset tier1         && cmake --build --preset tier1         && ctest --preset tier1
 ```
 
-All presets inherit one hidden preset, `_machine`, which holds the install prefixes
-(`CMAKE_PREFIX_PATH`, `MOAB_DIR`, and so on) for one machine. Edit that one entry for yours, or leave
-the presets alone and pass the same variables on the command line. Presets that need an installed
-Kokkos expect it under `CMAKE_PREFIX_PATH`; they do not fetch.
+The tracked presets hold no machine paths. Presets that need an installed Kokkos expect it under
+`CMAKE_PREFIX_PATH`; they do not fetch. Either export `CMAKE_PREFIX_PATH` before running
+`cmake --preset`, or keep your prefixes in a `CMakeUserPresets.json` next to `CMakePresets.json`.
+Git ignores that file, and CMake reads it alongside the tracked one:
+
+```json
+{
+  "version": 6,
+  "configurePresets": [
+    {
+      "name": "my-tier2",
+      "inherits": "tier2",
+      "binaryDir": "${sourceDir}/build-my-tier2",
+      "cacheVariables": {
+        "CMAKE_PREFIX_PATH": "/opt/kokkos;/opt/mpich;/opt/moab",
+        "MOAB_DIR": "/opt/moab/lib/cmake/MOAB",
+        "FUSE_MOAB_MESHFILES": "/path/to/moab/MeshFiles/unittest"
+      }
+    }
+  ],
+  "buildPresets": [ { "name": "my-tier2", "configurePreset": "my-tier2" } ],
+  "testPresets": [
+    { "name": "my-tier2", "configurePreset": "my-tier2", "output": { "outputOnFailure": true } }
+  ]
+}
+```
+
+A Kokkos built with CUDA also needs `"environment": { "OMPI_CXX": "/opt/kokkos/bin/nvcc_wrapper" }`
+(or `MPICH_CXX` for MPICH) in that preset, so that `mpicxx` compiles through `nvcc_wrapper`.
 
 Two test presets, `tier0-quick` and `all-quick`, skip the slowest tests (see
 [Running the tests](#running-the-tests)).
@@ -175,10 +201,13 @@ Every configure writes `fuse-resolved-dependencies.txt` into the build directory
 dependency whether it was found (with version and location) or fetched. Keep it with any result you
 publish: a build that cannot say which versions it used cannot reproduce its own output.
 
-yaml-cpp and r3d are fetched at pinned versions by default (an installed yaml-cpp is still found
-first). Neither carries machine-specific tuning, and yaml-cpp is linked privately, so it never reaches
-your include path. MOAB and PETSc are found only, never fetched: they are large builds whose index
-size, debug or optimised mode and MPI must match the rest of your stack.
+r3d, yaml-cpp and ArborX are fetched at pinned versions when they are not installed, whatever
+`FUSE_ALLOW_FETCH` says (an installed copy is still found first). None of them carries
+machine-specific tuning, and yaml-cpp is linked privately, so it never reaches your include path. A
+distribution or offline build that must not reach the network passes `-DFUSE_FETCH_BUNDLED=OFF`;
+then a missing one is a configure error that names it. MOAB and PETSc are found only, never fetched:
+they are large builds whose index size, debug or optimised mode and MPI must match the rest of your
+stack.
 
 ### Two Kokkos installs on one machine
 
