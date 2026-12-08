@@ -131,7 +131,7 @@ option(FUSE_ENABLE_HDF5    "Restart-to-disk writer/reader (plain HDF5, never Low
 # Kokkos CUDA backend (checked where Kokkos is resolved, below).
 option(FUSE_ENABLE_CUSPARSE "cuSOLVER/cuSPARSE device sparse LU for the FSI and Gray-Scott examples" OFF)
 option(FUSE_ENABLE_PYTHON  "pybind11 module"                                        OFF)
-option(FUSE_ENABLE_FORTRAN "Fortran participant shim"                               OFF)
+option(FUSE_ENABLE_FORTRAN "Build the Fortran participant binding ffuse (needs a Fortran compiler)" ON)
 option(FUSE_ENABLE_TESTS   "Build the test suite"                                   ON)
 # physics-kit (docs/dev/physics-kit.md), the optional finite-element
 # component. Default ON, unlike FUSE_ENABLE_PYTHON/FORTRAN just above:

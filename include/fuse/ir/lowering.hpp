@@ -398,8 +398,8 @@ struct CheckpointSet {
 ///
 /// `E-NEWTON-CAPABILITY`, naming the component, when `requires_residual`
 /// is true and `Component::capabilities()` does not set
-/// `kCapabilityResidual` (fuse::ImplicitComponent is not implemented; see
-/// fuse/runtime/component.hpp), or when `requires_linearization` is true
+/// `kCapabilityResidual` (a component implementing fuse::ImplicitComponent,
+/// fuse/runtime/component.hpp, sets it), or when `requires_linearization` is true
 /// and `kCapabilityLinearization` is unset. Both flags false (no Newton
 /// solver selected for this region, `IterationRegionDecl`'s own default)
 /// makes every call a no-op.

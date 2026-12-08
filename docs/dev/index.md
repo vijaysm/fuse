@@ -8,9 +8,9 @@ organized to be read in order, foundations first.
 ## Foundations — read these first
 
 [](invariants.md) is short, and every page after it assumes those rules. Then [](layering.md) for
-where code goes (the thirteen layers `tools/check-layering.py` enforces, bottom to top: `base`,
+where code goes (the fifteen layers `tools/check-layering.py` enforces, bottom to top: `base`,
 `linalg`, `model`, `ir`, `schedule`, `num`, `field`, `search`, `backend`, `partition`, `transport`,
-`runtime`, `abi`), [](conventions.md) for how code is written (naming, formatting, commit messages,
+`runtime`, `abi`, `petsc`, `restart_io`), [](conventions.md) for how code is written (naming, formatting, commit messages,
 the project's own vocabulary), and [](testing.md) for what "done" means here — the five states
 every capability is in, the test harness, and the host-verified parallel results, since this
 environment cannot start MPI at all and every multi-rank result is a host run.
