@@ -10,7 +10,8 @@ transfers between them. FUSE checks the graph, compiles it into an inspectable s
 on one process or across many MPI ranks, in one executable or several.
 
 - [CI](https://github.com/vijaysm/fuse/actions/workflows/ci.yml) · [Documentation](docs/index.md) · [Wiki](https://github.com/vijaysm/fuse/wiki) ·
-  [Contributing](CONTRIBUTING.md) · [License](LICENSE)
+  [Contributing](CONTRIBUTING.md) · [Changelog](CHANGELOG.md) · [Code of conduct](CODE_OF_CONDUCT.md) ·
+  [Security](SECURITY.md) · [Citing](CITATION.cff) · [License](LICENSE)
 
 ## Why FUSE
 
