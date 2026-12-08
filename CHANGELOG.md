@@ -63,9 +63,9 @@ The first public release.
 Tested in continuous integration on every pull request (Ubuntu 24.04, GCC 13, Kokkos Serial and
 OpenMP):
 
-- serial and MPI (Open MPI) builds, each with the `builtin` and `eigen` linear-algebra backends, in
-  Release and Debug;
-- an UndefinedBehaviorSanitizer build and a build with C++ exceptions turned off;
+- serial builds with the `builtin` and `eigen` linear-algebra backends, in Release and Debug;
+- MPI builds (Open MPI, tests at 1 to 5 ranks) with both backends, in Release;
+- an UndefinedBehaviorSanitizer build (Debug) and a build with C++ exceptions turned off;
 - the Fortran binding, physics-kit, and the install consumers (`find_package` from C, C++ and
   Fortran);
 - the static gates (layering, invariants, ASCII, SPDX headers, generated ABI headers, the vendored
