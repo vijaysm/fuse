@@ -839,18 +839,6 @@ Result<double> fold_and_reduce_source_coverage(const NativeMeshBackend& backend,
   const std::size_t ghost_n = pattern_r.value().owner_rank.size();
   const std::size_t offset = offset_r.value();
 
-  // The SAME owned-cells-first, this-triple's-own-ghost-block-at-offset
-  // layout `remap_halo_pattern`'s own header comment documents and
-  // `test/parallel/native_halo_mpi_test.cpp`'s own exchange already relies
-  // on (`ghost_field[c - owned_n]`) -- not the general `MeshView` contract
-  // (which does not promise owned cells are a prefix), but THIS backend's
-  // own `merge_halo_cells`/`commit_remap_halo` guarantee for the mesh it
-  // just adopted into.
-  std::vector<double> owned_covered(src_covered.begin(), src_covered.begin() + static_cast<std::ptrdiff_t>(owned_n));
-  std::vector<double> ghost_covered(
-      src_covered.begin() + static_cast<std::ptrdiff_t>(owned_n + offset),
-      src_covered.begin() + static_cast<std::ptrdiff_t>(owned_n + offset + ghost_n));
-
   // `communicator_size() <= 1`/`kNullComm`, NOT `ghost_n == 0`: the exchanger
   // this rank builds is the SAME COLLECTIVE every other rank in the base
   // communicator must also build (make_mpi_exchanger's own two-phase
@@ -882,6 +870,26 @@ Result<double> fold_and_reduce_source_coverage(const NativeMeshBackend& backend,
                  "fold_and_reduce_source_coverage: could not build the ghost exchanger for this "
                  "halo's own pattern"};
   }
+
+  // The SAME owned-cells-first, this-triple's-own-ghost-block-at-offset
+  // layout `remap_halo_pattern`'s own header comment documents and
+  // `test/parallel/native_halo_mpi_test.cpp`'s own exchange already relies
+  // on (`ghost_field[c - owned_n]`) -- not the general `MeshView` contract
+  // (which does not promise owned cells are a prefix), but THIS backend's
+  // own `merge_halo_cells`/`commit_remap_halo` guarantee for the mesh it
+  // just adopted into.
+  // Sliced only here, after the no-MPI refusal above: a pattern committed
+  // without its ghost cells merged into the view (the refusal test does
+  // exactly that) has no ghost block to slice, and reading one read past
+  // the end of `src_covered` (AddressSanitizer, issue #81).
+  FUSE_ASSERT(owned_n + offset + ghost_n <= src_covered.size(),
+             "fold_and_reduce_source_coverage: the halo's ghost block [{}, {}) lies outside the "
+             "{} local source cells -- its ghost cells were never merged into the view",
+             owned_n + offset, owned_n + offset + ghost_n, src_covered.size());
+  std::vector<double> owned_covered(src_covered.begin(), src_covered.begin() + static_cast<std::ptrdiff_t>(owned_n));
+  std::vector<double> ghost_covered(
+      src_covered.begin() + static_cast<std::ptrdiff_t>(owned_n + offset),
+      src_covered.begin() + static_cast<std::ptrdiff_t>(owned_n + offset + ghost_n));
 
   const auto folded =
       accumulate_remap_halo(*exchanger, owned_covered.data(), owned_n, ghost_covered.data(), ghost_n);
