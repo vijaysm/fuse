@@ -924,6 +924,9 @@ endforeach()
 # is above.
 fuse_add_device_twin(runtime.window_runner_straddle fuse_runtime_window_runner_straddle_test)
 fuse_add_gtest(runtime component_iface THROWS)
+# Issue #34: a restart point keeps what each channel delivered. In-memory
+# restart points, so it runs in every configuration, HDF5 or not.
+fuse_add_gtest(runtime restart_delivery LIBS fuse::runtime fuse::backend)
 # The residual/linearisation seam: fuse::ImplicitComponent,
 # fuse::LinearizationToken and Component::implicit() themselves (header-
 # only; the model-level capability refusal is model.newton_capability).

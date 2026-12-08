@@ -9,6 +9,7 @@
 #include <algorithm>
 #include <cstddef>
 #include <cstdint>
+#include <limits>
 #include <memory>
 #include <optional>
 #include <span>
@@ -1139,6 +1140,18 @@ struct RegionRuntime {
   std::vector<NewtonDirectMember> newton_direct_members;
 };
 
+/// One Sink whose output aliases a component's Requires array: the value a
+/// restart point saves for it (Runner::Impl::write_deliveries()).
+struct DeliveryArc {
+  std::uint32_t arc = 0;
+  ComponentId   consumer;
+  FieldId       field;
+  std::string   qualified;  // "<component>/<field>", the Form A name
+  /// The Relax output feeding the Sink directly, whose previous iterate is
+  /// the delivered value; max() when there is none.
+  std::uint32_t relax_arc = std::numeric_limits<std::uint32_t>::max();
+};
+
 }  // namespace detail
 
 struct Runner::Impl {
@@ -2227,6 +2240,22 @@ struct Runner::Impl {
   /// See this function's own definition (iteration.
   /// cpp) for the full derivation.
   [[nodiscard]] Result<void> reprime_window_import_after_restore();
+
+  /// Restart of the values a channel delivered (docs/dev/restart.md,
+  /// "Delivered values"). A channel's Sink writes the consumer's Requires
+  /// array at the END of a period, and the consumer reads it in its first
+  /// advance() of the next one, so that array is state carried across the
+  /// restart point that no component is obliged to checkpoint. These two
+  /// save it under "__delivery/<component>/<field>", keyed by the mesh's
+  /// global ids on the consumer's own placement, unless the consumer's own
+  /// write_restart() already records that field under its graph name.
+  /// `write_deliveries()` is collective for a writer that spans ranks
+  /// (RestartWriter::spans_ranks()): every rank makes the same calls for
+  /// every delivery, whether or not it hosts the consumer.
+  std::vector<detail::DeliveryArc> deliveries;
+  [[nodiscard]] Result<void> write_deliveries(RestartWriter& writer) const;
+  [[nodiscard]] Result<void> restore_deliveries(
+      RestartReader& reader, const IdCollectingRestartWriter& component_ids);
 
   /// newton-krylov.md Sec. 9.5: the `LinearizationToken*`
   /// of the component that PROVIDES the window channel whose consumer-side

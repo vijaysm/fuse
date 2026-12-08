@@ -236,6 +236,24 @@ implementation can refuse bytes it no longer understands by name.
 | Restart at another rank count | yes | no |
 | Checked by the library | every id written once, none missing; element types on read | blob version handed back to you |
 
+### What a restart point holds
+
+Besides what each component writes, a restart point holds:
+
+- the restart time and period index;
+- each accelerated iteration region's accelerator memory, and each window member's waveform
+  history;
+- the value each channel delivered at the end of the last period. A channel's Sink writes the
+  consumer's Requires array then, and the consumer reads it in its first `advance()` of the
+  next period. The runtime saves that array as `__delivery/<component>/<field>`, keyed by the
+  mesh's global ids, and restores it into the consumer's array after the components'
+  `read_restart()`. A consumer that saves the field itself, under its graph name, is left to
+  do so.
+
+A Requires field on a region that names an entity set has no global ids the runtime can key
+by. Save such a field in the consumer's own `write_restart()`, or the write refuses with
+`E-RESTART-DELIVERY-UNKEYED`.
+
 ## Typed fields
 
 `RestartWriter::put_field<T>()`/`put_scalar<T>()` and `RestartReader::get_field<T>()`/`get_scalar<T>()`
@@ -344,6 +362,7 @@ Every refusal is a named `fuse::Failure` code, never a silent default.
 | `E-RESTART-DUPLICATE-ID`, `E-RESTART-BAD-NUMBERING` | the batched or per-call id check on write failed: an id written twice, or a numbering that does not cover `declared_global_size` |
 | `E-RESTART-DUPLICATE-CALL` | `put_field()` called twice under one name for the same point |
 | `E-RESTART-FIELD-SHAPE` | `values.size()` is not `ids.size() * components`, or a read asks for a number of components other than the file holds |
+| `E-RESTART-DELIVERY-UNKEYED` | a channel delivers into a field whose rows have no mesh global ids (a region naming an entity set), and the consumer does not save that field itself |
 | `E-RESTART-AMBIGUOUS-FIELD-NAME` | two components in the graph declare a field of the same name, so an accelerator row cannot be attributed |
 | `E-RESTART-USAGE` | `GrowingFile` used without a `point_label` |
 | `E-RESTART-TRUNCATED` | not a valid HDF5 file, or missing `@format_version` |
@@ -355,7 +374,7 @@ Every refusal is a named `fuse::Failure` code, never a silent default.
 | `E-RESTART-BAD-BOOL-BYTE` | a `Bool` field's stored byte is neither `0` nor `1` |
 | `E-RESTART-INTEGER-OVERFLOW` | an integer narrowing does not fit the target type; refused even under `AllowNarrowing` |
 | `E-RESTART-SIGNED-TO-UNSIGNED` | refused under every `ReadConversion` mode |
-| `E-RESTART-COLLECTIVE-LAYOUT-UNSUPPORTED`, `E-RESTART-COLLECTIVE-SCALAR-UNSUPPORTED`, `E-RESTART-GLOBAL-SIZE-MISMATCH` | collective-writer limits, below |
+| `E-RESTART-COLLECTIVE-LAYOUT-UNSUPPORTED`, `E-RESTART-COLLECTIVE-SCALAR-UNSUPPORTED`, `E-RESTART-COLLECTIVE-SCALAR-MISMATCH`, `E-RESTART-GLOBAL-SIZE-MISMATCH` | collective-writer limits, below |
 
 The reader hands back the provenance recorded in the file (`format_version`, `fuse_version`,
 `descriptor_version`, `descriptor_hash`, `written_by_rank_count`, `mesh_checksum`).
@@ -405,7 +424,11 @@ must call `finish()` together. Limits:
   `E-RESTART-TYPE-MISMATCH`.
 - Only `FileLayout::SeparateMeshAndPoints`; `GrowingFile` refuses with
   `E-RESTART-COLLECTIVE-LAYOUT-UNSUPPORTED`.
-- Scalars, rationals and blobs refuse with `E-RESTART-COLLECTIVE-SCALAR-UNSUPPORTED`.
+- Scalars and rationals are rank-replicated: every rank passes the same name, type and value, and
+  the writer stores it once. A value that differs on any rank refuses on every rank with
+  `E-RESTART-COLLECTIVE-SCALAR-MISMATCH`. This is how `fuse::write_restart_point()` records the
+  point's time and period index, so it works with the collective writer.
+- Blobs (Form B state) refuse with `E-RESTART-COLLECTIVE-SCALAR-UNSUPPORTED`.
 - Every rank must pass the same `declared_global_size` for a field
   (`E-RESTART-GLOBAL-SIZE-MISMATCH`).
 

@@ -52,20 +52,13 @@ class Producer(pfuse.Component):
 
 
 class Consumer(pfuse.Component):
-    """Receives producer's value every period (logged, not asserted bit-identical here) and
-    separately keeps a private recursive state of its own.
+    """Folds producer's delivered value into a private recursive state of its own, and
+    checkpoints only that state.
 
-    NOTE ON SCOPE: the recursion below deliberately depends only on `ctx.step` and the
-    consumer's OWN prior state, never on `self.inp` -- a plain (unlagged-channel-aside)
-    explicit channel's one-period delivery is staged in a Runner-owned buffer that
-    write_restart_point()/restore_restart_point() do not save (docs/dev/restart.md's own
-    state inventory covers iteration-region and window-coupler intermediates, not this one);
-    measured directly, a restored run's first period sees `inp == 0.0` exactly as period 0 of
-    any fresh run does, regardless of what the registered field already holds. This is a
-    property of fuse::Runner's own transport, identical for a C++ driver, not something this
-    binding introduces or could change -- so a value FED FORWARD into persisted state through
-    an ordinary (non-iteration) channel is not yet something restart-to-disk is proven to
-    carry, and this example does not claim otherwise."""
+    `self.inp` is the Requires array the channel fills at the end of each period; the consumer
+    reads it in its first advance() of the next one. The consumer does not save it: the
+    restart point does (docs/dev/restart.md, "Delivered values"), so the restored run's first
+    period reads the same value the uninterrupted run does."""
 
     def __init__(self):
         super().__init__("consumer")
@@ -78,7 +71,7 @@ class Consumer(pfuse.Component):
             registry.bind_numpy(fid, self.inp)
 
     def advance(self, ctx):
-        self.state[:] = 0.9 * self.state + 0.1 * float(ctx.step + 1)
+        self.state[:] = 0.9 * self.state + 0.1 * self.inp
 
     def write_restart(self, writer):
         writer.put_field("state", self._ids, self.state)
