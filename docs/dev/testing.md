@@ -143,9 +143,10 @@ documentation build with warnings as errors; and a build matrix whose legs are n
   `throws`.
 
 **Not yet in CI**: tiers 2 and 3 (MOAB, PETSc), HDF5 restart, LowFive, `pfuse`, device builds, Clang
-and macOS, and *running the mutations themselves* as a CI leg once its runtime is acceptable -- today that step (apply each mutation, build, confirm the target fails) is run
-before a port is accepted, on a developer machine, with its log committed under `build-evidence/`;
-only the staleness check above has moved into CI.
+and macOS, and *running the mutations themselves* as a CI leg once its runtime is acceptable -- today
+that step (apply each mutation, build, confirm the target fails) is run before a port is accepted, on
+a developer machine, with its log committed under `build-evidence/`; only the staleness check above
+has moved into CI.
 
 ### A test that "fails about once in eight runs" was not flaky, it was build-configuration-dependent
 
