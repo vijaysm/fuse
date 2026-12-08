@@ -103,6 +103,12 @@ if(FUSE_ENABLE_TESTS)
   # rewritten by the suite that checks it (tools/src/write_golden_descriptor.cpp).
   add_executable(fuse_write_golden_descriptor tools/src/write_golden_descriptor.cpp)
   target_link_libraries(fuse_write_golden_descriptor PRIVATE fuse::model)
+  # The C++ side of python/tests/test_newton.py's descriptor reference.
+  add_executable(fuse_write_newton_descriptor_reference
+                 tools/src/write_newton_descriptor_reference.cpp)
+  target_link_libraries(fuse_write_newton_descriptor_reference PRIVATE fuse::model)
+  target_compile_options(fuse_write_newton_descriptor_reference PRIVATE
+                         $<$<CXX_COMPILER_ID:GNU,Clang>:-ffp-contract=off>)
 endif()
 
 # physics-kit (docs/dev/physics-kit.md), the optional finite-element
