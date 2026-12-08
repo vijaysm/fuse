@@ -3,6 +3,8 @@
 Dependencies point down only. A layer may use the layers below it and must not name anything above.
 
 ```text
+restart_io  HDF5 restart writer and reader (serial and collective); nothing in the library depends on it
+petsc       PETSc substrate for the Newton seam (SNES/KSP, block-Jacobi PCSHELL); nothing depends on it
 abi         provider ABI · participant ABI · registry/adapter host · Fortran · Python · YAML · dynamic loading
 runtime     Runner · field binding · transactions · checkpoint sets · Kokkos kernels
 transport   rank matching · MPI router · crystal router · external processes

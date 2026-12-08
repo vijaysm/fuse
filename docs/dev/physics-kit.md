@@ -22,8 +22,9 @@ That direction is what keeps FUSE adoptable by a code that already has its own d
 
 physics-kit is **tier 0**: it needs nothing beyond what `fuse::runtime`, `fuse::backend`,
 `fuse::num` and `fuse::linalg` already need at tier 0 (Kokkos, fmt), so `FUSE_ENABLE_PHYSICS_KIT`
-(`cmake/FuseDependencies.cmake`) defaults **ON** -- unlike `FUSE_ENABLE_PYTHON`/`FUSE_ENABLE_FORTRAN`,
-which default OFF because they add a real third-party dependency physics-kit does not. PETSc is
+(`cmake/FuseDependencies.cmake`) defaults **ON**, like `FUSE_ENABLE_FORTRAN` (which turns itself
+off when no Fortran compiler is found) and unlike `FUSE_ENABLE_PYTHON`, which defaults OFF because
+it needs pybind11. PETSc is
 **optional**, read through the existing `FUSE_HAVE_PETSC` define (`fuse/base/config.hpp`) with no
 new `find_package(PETSc)` call of its own: a physics-kit source guards PETSc-dependent code with
 `#if FUSE_HAVE_PETSC`, the same pattern `examples/dn_heat/main.cpp` and

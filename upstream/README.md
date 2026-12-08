@@ -3,10 +3,13 @@
 Byte-identical copies of the two frozen parents, extracted with `git archive` from the
 `fuse-import-0` tag in each. **Do not edit anything in this directory.**
 
-| Directory | Parent | Tag | Files |
+| Directory | Parent | Tag | Files remaining |
 |---|---|---|---|
-| `soma/` | the coupling compiler and runtime | `fuse-import-0` | 181 |
-| `karma/` | the coupling spine, plus its finite-element stack | `fuse-import-0` | 512 |
+| `soma/` | the coupling compiler and runtime | `fuse-import-0` | 24 |
+| `karma/` | the coupling spine, plus its finite-element stack | `fuse-import-0` | 452 |
+
+The counts are the files still listed in `MANIFEST.sha256`; they shrink as superseded subtrees are
+removed (see "How this directory empties", below).
 
 The exact refs are in [`../UPSTREAMS.lock`](../UPSTREAMS.lock).
 
