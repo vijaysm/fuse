@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: BSD-3-Clause
 // A plain HDF5 program. Compare against consumer_hdf5.cpp: neither this
 // file nor that one includes anything from this repository's own
 // transport/runtime headers, and the test that is supposed to check that

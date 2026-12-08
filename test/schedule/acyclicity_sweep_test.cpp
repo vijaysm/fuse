@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: BSD-3-Clause
 // A randomized sweep over generated graphs, checked against an independently
 // computed answer.
 //

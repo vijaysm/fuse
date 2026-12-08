@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: BSD-3-Clause
 #pragma once
 
 // Demo B's OWN minimal two-process rendezvous: MPI_Open_port/Comm_accept on

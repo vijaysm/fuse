@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: BSD-3-Clause
 """Python reimplementations of examples/dn_heat/dn_component.hpp's DirichletSlab/NeumannSlab.
 
 The dn_heat byte-for-byte driver test reimplements the

@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: BSD-3-Clause
 # The tests that are too slow to run on every edit.
 #
 # A row is listed here when its measured average wall time is at least

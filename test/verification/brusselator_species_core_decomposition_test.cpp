@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: BSD-3-Clause
 // UCore/
 // VDiffusionCore decomposed over a component's own ranks, solver
 // selectable (direct|schur|pcg|gmres), verified against the single-rank

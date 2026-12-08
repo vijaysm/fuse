@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: BSD-3-Clause
 #pragma once
 
 /// The assembled linear algebra system over a fe::DofMap, adapted from

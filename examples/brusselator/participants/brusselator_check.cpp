@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: BSD-3-Clause
 // Thin CLI wrapper around brusselator_check_core's own
 // run_brusselator_check() (the assembler is a small C++ tool, not a shell
 // script). Reads u_main.c's and v_main.f90's own per-window log files (format:

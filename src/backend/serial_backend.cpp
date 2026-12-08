@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: BSD-3-Clause
 #include "fuse/backend/serial_backend.hpp"
 #include "fuse/backend/remap_halo_instructions.hpp"
 #include "fuse/base/error.hpp"

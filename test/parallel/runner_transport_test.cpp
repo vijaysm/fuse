@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: BSD-3-Clause
 // Runner + CommGraph + MpiTransport under a real mpiexec. Not a
 // fuse_add_mpi_test(): it calls MPI_Init, must be launched by mpiexec, and must
 // fail the job rather than return on a per-rank failure.

@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: BSD-3-Clause
 # Test registration. Every GoogleTest binary links the harness in test/support,
 # which reduces failure status across the communicator (docs/dev/testing.md).
 # Tests that still carry their upstream custom main() -- the rename-only state

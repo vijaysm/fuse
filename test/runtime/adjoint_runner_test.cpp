@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: BSD-3-Clause
 // Reverse mode through the Runner.
 //
 // The composed coupling is a linear map G from the inputs of a run to its final

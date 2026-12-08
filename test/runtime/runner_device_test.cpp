@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: BSD-3-Clause
 // `Runner::Impl::execute()` dispatching its elementwise
 // `OpKind`s on `RunnerConfig::RunnerExecutionSpace::Device`, run through a
 // real CouplingGraph -> lower -> schedule -> Runner pipeline (never by

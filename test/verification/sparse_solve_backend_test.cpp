@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: BSD-3-Clause
 // Verifies `fuse_examples::SparseLuBackend` (examples/common/
 // sparse_solve_backend.hpp), the one sparse direct solver both FSI-channel's
 // `StokesSolver` and Gray-Scott's `MonolithicGrayScott` hold: with

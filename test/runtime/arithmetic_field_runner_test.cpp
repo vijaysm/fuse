@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: BSD-3-Clause
 // Fields of double-double and quad-double values through the Runner and a real
 // remap. Such a field is
 // carried as limbs and every operator that adds or multiplies values does it in

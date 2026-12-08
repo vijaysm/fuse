@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: BSD-3-Clause
 """Prove that `upstream/` is byte-identical to the tagged parent trees (invariant I8).
 
 Two levels of check:

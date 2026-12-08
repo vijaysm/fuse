@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: BSD-3-Clause
 // fuse_physics::spatial::Domain -- adapted from KARMA's karma_domain.h/.C
 // and enums/domain_shape.h. See domain.hpp's header comment for the fix to the upstream assert.
 

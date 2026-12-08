@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: BSD-3-Clause
 # Stands in for "abi.install_consumer_fortran" when TARGET fuse-abi does not
 # exist at configure time: this file is reached only when the C ABI table
 # (src/abi, build-evidence/abi-matrix.toml) is not part of the checkout.

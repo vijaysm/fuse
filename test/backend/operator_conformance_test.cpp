@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: BSD-3-Clause
 // The fixture every LinearOperator instantiates.
 //
 // WHAT THIS IS FOR. The properties below were previously checked for the remap

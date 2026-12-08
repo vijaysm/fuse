@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: BSD-3-Clause
 #pragma once
 
 /// Iteration configuration: WHAT was asked for, not how it is computed.

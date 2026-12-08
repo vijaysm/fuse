@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: BSD-3-Clause
 #include "fuse/num/newton_krylov.hpp"
 
 #include <algorithm>

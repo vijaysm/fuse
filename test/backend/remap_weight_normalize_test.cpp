@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: BSD-3-Clause
 // `normalize_remap_weight`
 // (fuse/backend/remap_weight_normalize.hpp) is the one pure function that
 // decides -- given the channel's `Conservation` kind -- how an intersection

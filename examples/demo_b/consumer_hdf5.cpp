@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: BSD-3-Clause
 // A plain HDF5 program. See producer_hdf5.cpp's own comment.
 #include "consumer_hdf5.h"
 

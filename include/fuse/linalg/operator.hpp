@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: BSD-3-Clause
 #pragma once
 
 /// What the Krylov solvers (pcg.hpp, gmres.hpp) need from "a matrix": one

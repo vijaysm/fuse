@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: BSD-3-Clause */
 /* examples/brusselator/participants/brusselator_grid.h -- the ONE place the
  * Brusselator participants' grid and physics constants live.
  *

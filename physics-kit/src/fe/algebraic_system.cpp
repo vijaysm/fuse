@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: BSD-3-Clause
 // fuse_physics::fe::AlgebraicSystem -- adapted from KARMA's
 // karma_algebraic_system.h/.C. See algebraic_system.hpp's own header
 // comment for how this port's assembly sink diverges from KARMA's own

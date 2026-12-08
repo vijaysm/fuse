@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: BSD-3-Clause
 #include "registry.hpp"
 
 #include <dlfcn.h>

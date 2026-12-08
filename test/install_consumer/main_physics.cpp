@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: BSD-3-Clause
 // Install smoke test for the physics_kit component: the installed
 // fuse_physics/version.hpp is found through fuse::physics_kit's exported
 // include directory, and the installed library resolves the symbol.

@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: BSD-3-Clause
 // A field of double-double values between two components on MPI ranks, through a
 // real distributed remap:
 // a general weighted conservative channel between two differently resolved native

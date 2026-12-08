@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: BSD-3-Clause
 // src/petsc/token.cpp -- the PETSc substrate's LinearizationToken pair
 // (fuse/petsc/token.hpp's own header comment has the design). The ONE
 // translation unit (alongside solve.cpp) in fuse::petsc that names

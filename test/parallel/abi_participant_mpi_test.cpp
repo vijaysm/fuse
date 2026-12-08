@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: BSD-3-Clause
 // ABI-COLLECTIVE-AGREEMENT (build-evidence/abi-matrix.toml). Tier 1 only:
 // gated by FUSE_ENABLE_MPI in test/CMakeLists.txt and needs a working MPI
 // launcher -- see that row's own `requires = "mpi"` line. Running it, and

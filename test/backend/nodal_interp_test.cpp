@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: BSD-3-Clause
 // General (any supported cell) consistent interpolation. This file
 // exercises `fuse::build_general_interp_weights` (general_interp.hpp),
 // reached through the public dispatcher `fuse::build_consistent_interp_weights`

@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: BSD-3-Clause
 /// Implementation of FUSE's participant C ABI (docs/dev/abi-design.md,
 /// include/fuse/abi/{entries.def,types.h,participant.h}). See context.hpp's
 /// header comment for how begin_step()/end_step() drive the real

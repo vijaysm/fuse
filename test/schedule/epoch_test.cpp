@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: BSD-3-Clause
 // Rank-agreement points, and the two things the compiler proves about them.
 //
 // A data move is where ranks that were doing independent work have to meet. If

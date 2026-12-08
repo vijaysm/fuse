@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: BSD-3-Clause
 // test/partition/rcb_oracle.hpp -- serial reference for fuse::partition's RCB.
 //
 // TEST CODE, NOT LIBRARY CODE (docs/dev/testing.md, the-five-states: this is

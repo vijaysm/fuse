@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: BSD-3-Clause
 #pragma once
 /// \file sparse_solve_backend.hpp
 /// One sparse direct LU solver for the examples, with the same five calls

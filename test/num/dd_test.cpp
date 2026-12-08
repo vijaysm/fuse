@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: BSD-3-Clause
 // fuse::num::dd against exact arithmetic: every operation is compared with the exact result computed with
 // expansions (test/num/exact_expansion.hpp), which share no code with the type,
 // over random operands of many magnitudes, operands that cancel, and the

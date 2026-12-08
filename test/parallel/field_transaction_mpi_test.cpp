@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: BSD-3-Clause
 // docs/dev/field-semantics-matrix.md Section 6.1: the
 // real-communicator twin of test/field/transaction_test.cpp's
 // CommitCollectiveWith* cases, over an ACTUAL MPI_COMM_WORLD rather than

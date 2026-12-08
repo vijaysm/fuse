@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: BSD-3-Clause
 // brusselator_graph_tool.cpp's own
 // `--transport lowfive` wiring is exercised end to end by the committed
 // reference YAML + verify-graph-tool-reference.cmake (examples/

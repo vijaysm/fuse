@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: BSD-3-Clause
 // Repartition migration, emulated in one process: pack() and unpack() are
 // called directly (no exchange() -- see native_migration.hpp's own comment
 // on why this needs no MPI), splitting a mesh into P pieces and recombining

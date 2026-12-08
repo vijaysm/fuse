@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: BSD-3-Clause
 // Pins the exact text
 // FUSE_COLLECTIVE_TRACE=1 prints for one collective instruction's own
 // execution (fuse::format_collective_trace_line(), include/fuse/runtime/

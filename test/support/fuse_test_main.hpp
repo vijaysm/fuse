@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: BSD-3-Clause
 #pragma once
 /// FUSE test harness: one GoogleTest main for every tier, MPI- and device-aware.
 ///

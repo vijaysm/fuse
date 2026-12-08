@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: BSD-3-Clause
 // Lowest-order conservative remap on genuinely NON-MATCHING meshes -- the
 // capability the default build did not have. Every expectation here is either
 // a closed form or a conservation identity, so a failure names the defect

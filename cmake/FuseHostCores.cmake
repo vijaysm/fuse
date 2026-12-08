@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: BSD-3-Clause
 # fuse_host_core_count(<out>) -- how many processors this machine has,
 # independent of OMP_NUM_THREADS.
 #

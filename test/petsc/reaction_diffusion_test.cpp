@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: BSD-3-Clause
 // The structural analogue of
 // test/runtime/petsc_reaction_diffusion_component_test.cpp for
 // NeumannHalfPetsc (examples/petsc_reaction_diffusion/

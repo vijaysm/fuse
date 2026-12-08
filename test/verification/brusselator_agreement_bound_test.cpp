@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: BSD-3-Clause
 // A tier-0 unit test of examples/brusselator/
 // agreement_bound.hpp's own `agreement_bound()` (the SHARP formula) and
 // `legacy_agreement_bound()` (an earlier formula, kept only for the

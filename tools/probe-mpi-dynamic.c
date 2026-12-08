@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: BSD-3-Clause */
 /* tools/probe-mpi-dynamic.c -- can this MPI connect two separately launched
  * programs on one node?
  *

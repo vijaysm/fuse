@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: BSD-3-Clause
 // Byte-exact IR-dump regression suite, ported from
 // upstream/soma/test/golden_ir_test.cpp: it compares against the three
 // golden files under test/golden/, which enforces this project's documented

@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: BSD-3-Clause
 # The first two examples (mms_pair and dn_heat), ported from the coupler parent.
 #
 # They are EXAMPLES, and they are also the only code in the tree that drives

@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: BSD-3-Clause
 #include "fuse/base/config.hpp"
 #include "fuse/runtime/epoch_schedule.hpp"
 #include "fuse/field/collective_agreement.hpp"

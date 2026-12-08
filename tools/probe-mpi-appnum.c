@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: BSD-3-Clause */
 /* tools/probe-mpi-appnum.c -- does this MPI report a distinct MPI_APPNUM per
  * segment of an MPMD (colon-syntax) launch?
  *

@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: BSD-3-Clause
 // Moving-least-squares remap weights (`fuse/backend/mls_weights.hpp`) for
 // point clouds. Covers option parsing, the mesh entity set/discretization
 // resolution `build_mls_weights` shares no code with `intx_weights.cpp`'s

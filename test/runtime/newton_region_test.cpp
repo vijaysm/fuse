@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: BSD-3-Clause
 /// The graph-level wiring test: "the declaration sets
 /// requires_residual_capability (and linearization when a block
 /// preconditioner is requested)", proved

@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: BSD-3-Clause
 // Before the FUSE_HAVE_MPI test below: config.hpp defines the feature
 // macros, and an undefined one reads as 0 -- which had compiled this
 // file's whole parallel half out of every build, MPI or not.

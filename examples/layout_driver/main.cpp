@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: BSD-3-Clause
 // processor-processor-layout driver.
 //
 // Builds a two-component coupling graph -- comp1 provides a field, comp2

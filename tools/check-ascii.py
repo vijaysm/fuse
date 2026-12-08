@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: BSD-3-Clause
 """Refuse any tracked source file that is not pure ASCII.
 
 Rule: no non-ASCII code point anywhere in code, comments,

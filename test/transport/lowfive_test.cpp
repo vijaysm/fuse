@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: BSD-3-Clause
 // Everything in this file compiles and runs in
 // EVERY configuration, including tier 0 (no LowFive, no MPI, no MOAB) --
 // see the comment at the top of src/transport/lowfive_transport.cpp for why

@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: BSD-3-Clause
 """Check that every cell of the parallel matrix has coverage that exists.
 
 The rank counts are enumerated in test/CMakeLists.txt and the

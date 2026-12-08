@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: BSD-3-Clause
 // fuse_physics::spatial::extract_boundary_faces / extract_edge_at_coordinate
 // -- adapted from KARMA's karma_mesh_extract_face.C / karma_mesh_extract_edge.C.
 // See mesh_utils.hpp's header comment for scope and the adaptation note.

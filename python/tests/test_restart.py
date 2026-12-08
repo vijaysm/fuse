@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: BSD-3-Clause
 """Restart-to-disk from Python (docs/user/restart.md, docs/dev/python-surface.md "Restart").
 
 Serial (single-process) round trips, both file layouts: writing a restart point from one

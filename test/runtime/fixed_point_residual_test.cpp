@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: BSD-3-Clause
 /// The Newton-Krylov seam: `Runner::region_fixed_point_residual()` and
 /// the `fuse::FixedPointResidual` it returns, exercised on examples/
 /// dn_heat's own Dirichlet-Neumann pair (dn_component.hpp, on this file's

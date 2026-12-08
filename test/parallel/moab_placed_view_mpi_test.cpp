@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: BSD-3-Clause
 // test/parallel/moab_placed_view_mpi_test.cpp -- the MOAB
 // half of per-placement views: one moab::Core + moab::ParallelComm per declared processor set, run
 // under a REAL communicator of more than one rank.

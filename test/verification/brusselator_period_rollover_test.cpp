@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: BSD-3-Clause
 // The period rollover in `prime_next_request()` (src/abi/participant.cpp),
 // reached through Runner::Impl::resume_period() (src/runtime/runner.cpp)
 // and its two callers: for a window-coupled, ExternalDelivery-bound

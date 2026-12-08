@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: BSD-3-Clause
 // A provider plugin's fields in the element types the host allocates for it: binary64, the
 // storage types (binary32, bfloat16, binary16, posit16, posit32) and the arithmetic types (double-double,
 // quad-double), and a field's gradient_size. The plugin is an in-memory table, so that the adapter's own decisions are what

@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: BSD-3-Clause
 // The Storage conversions on every enabled execution space: widening and narrowing of binary32,
 // bfloat16 and binary16 inside a Kokkos kernel give the same bits as the host
 // functions, over every 16-bit pattern, over every midpoint between adjacent

@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: BSD-3-Clause
 #pragma once
 
 /// Automatic remap halo. See `OpKind::BuildRemapHalo`'s own doc

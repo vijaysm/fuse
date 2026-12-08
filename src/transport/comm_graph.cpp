@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: BSD-3-Clause
 // CommGraph. See include/fuse/transport/comm_graph.hpp for the contract and
 // docs/history/soma/specs/2026-09-11-comm-graph-design.md for the design.
 //

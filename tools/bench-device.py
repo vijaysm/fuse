@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: BSD-3-Clause
 """Timing harness for the scaled device benchmark (docs/dev/testing.md,
 "Benchmarks"). Runs fuse_bench_scaled_device_benchmark host vs device N
 times at each requested rank count, records /proc/loadavg before and

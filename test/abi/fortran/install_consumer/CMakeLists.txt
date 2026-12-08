@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: BSD-3-Clause
 # Standalone consumer project for the Fortran install/find_package() smoke
 # test (ABI-FORTRAN-CONSUMER, build-evidence/abi-matrix.toml), modelled on
 # test/install_consumer/CMakeLists.txt: NOT part of

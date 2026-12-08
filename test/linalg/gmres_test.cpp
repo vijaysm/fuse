@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: BSD-3-Clause
 // fuse::linalg::gmres at tier 0, one rank.
 //
 // WHAT EACH CASE CHECKS.

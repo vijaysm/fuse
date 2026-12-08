@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: BSD-3-Clause
 // Explicit, not transitive: the feature macros are read below (docs/dev/invariants.md).
 #include "fuse/base/config.hpp"
 #include "fuse/base/error.hpp"

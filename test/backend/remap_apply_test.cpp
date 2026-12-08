@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: BSD-3-Clause
 // Ported from upstream/soma/test/unit/remap_test.cpp's RemapApply suite
 // (docs/dev/soma-import.md, case-level table): `fuse::apply_weights()` has
 // carried the E-REMAP-ARG/E-REMAP-COO/E-REMAP-SIZE contract documented on its

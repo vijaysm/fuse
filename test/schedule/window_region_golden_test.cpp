@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: BSD-3-Clause
 // Byte-exact regression for the "Time windows" subcycling-node design: a
 // two-member, TWO-WAY, window-scoped iteration region compiled through
 // lower() and schedule() (fuse::CouplingWindowScope, fuse/schedule/

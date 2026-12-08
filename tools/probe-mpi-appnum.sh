@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# SPDX-License-Identifier: BSD-3-Clause
 # tools/probe-mpi-appnum.sh -- the acceptance test for the "mpmd" launch mode
 # (docs/user/multiple-executables.md).
 #

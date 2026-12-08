@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: BSD-3-Clause
 // fuse::partition::repartition: centroids -> rcb_partition -> migrate, at
 // the base build configuration (kNullComm, one process) where it must be the identity.
 

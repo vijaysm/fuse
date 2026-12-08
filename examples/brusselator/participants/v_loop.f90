@@ -1,3 +1,4 @@
+! SPDX-License-Identifier: BSD-3-Clause
 ! The ONE place "drive one
 ! externally-driven step of V" is written IN FORTRAN -- fuse_begin_step()
 ! (through ffuse's own Fortran wrapper), the checkpoint/restore dance,

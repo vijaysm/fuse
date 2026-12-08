@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: BSD-3-Clause
 // test/partition/refusals_test.cpp -- deliberate rejections firing
 // (docs/dev/testing.md: "counts as verified only when a test makes it
 // fire"). Every case here asserts an exception, so this whole target

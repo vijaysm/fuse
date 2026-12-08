@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: BSD-3-Clause */
 /* The exact mechanism tools/probe-hdf5-images.c's own H5open check uses
  * (dladdr() on dlsym(RTLD_DEFAULT, "H5open")), isolated from the real
  * MOAB/LowFive/HDF5 dependencies so tools/probe-hdf5-images-selftest.sh can

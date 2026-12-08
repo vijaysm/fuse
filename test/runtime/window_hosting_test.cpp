@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: BSD-3-Clause
 // The unit test of the rule `WindowMemberConfig::export_consumer_hosted`,
 // motivated by a real host MPI run of `parallel.window_runner_mpi.{2,3}`.
 //

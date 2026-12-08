@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: BSD-3-Clause
 #pragma once
 
 // The numpy-aware fuse::FieldRegistry wrapper, as a header: field_bindings.cpp binds it as

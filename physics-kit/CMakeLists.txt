@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: BSD-3-Clause
 # physics-kit -- the optional finite-element component (docs/dev/physics-kit.md).
 #
 # A separate optional component, not a fuse:: layer (docs/dev/layering.md):

@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: BSD-3-Clause
 // The bridge between the graph's FieldSpec and the semantic model the
 // compatibility stages evaluate. Its job is to state what the graph declared and
 // NOTHING more: an axis the graph cannot express must stay Unspecified, because

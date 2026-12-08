@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: BSD-3-Clause
 // "The period contract" (docs/dev/abi-design.md's section of that name;
 // fuse::Runner::run_period()'s own doc comment,
 // include/fuse/runtime/runner.hpp). The invariant stated there, generic

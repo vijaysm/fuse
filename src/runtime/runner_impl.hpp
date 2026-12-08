@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: BSD-3-Clause
 #pragma once
 
 /// Private to src/runtime/. `Runner::Impl` is shared by exactly two

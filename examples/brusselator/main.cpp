@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: BSD-3-Clause
 // Multirate 2D Brusselator: U and V on independent, non-nested native
 // meshes ("generated:quad:NxM"), coupled at independent time steps through
 // fuse::WindowCoupler, exchanging through FUSE's conservative supermesh

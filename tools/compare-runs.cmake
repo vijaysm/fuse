@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: BSD-3-Clause
 # Run BIN at OMP_NUM_THREADS=1 and =THREADS_HI and require the two standard
 # outputs to be byte-identical, after dropping the lines Kokkos prints about
 # the thread environment itself (which legitimately differ). Any other

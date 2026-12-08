@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: BSD-3-Clause
 // Fields of a Storage value type (binary32, bfloat16, binary16, posit16, posit32) through the
 // Runner and a real remap. The components hold their arrays in the narrow type; everything the
 // coupler does between them is binary64. So the value a consumer receives is the

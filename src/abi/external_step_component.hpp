@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: BSD-3-Clause
 #pragma once
 
 /// Private to src/abi/. See context.hpp's header comment for the resumable

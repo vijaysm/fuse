@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: BSD-3-Clause
 """The Python front-end must build the same fuse::CouplingGraph as C++ and YAML.
 
 Transplanted from upstream soma's test_graph.py (spec section 3.2) onto fuse's current model API

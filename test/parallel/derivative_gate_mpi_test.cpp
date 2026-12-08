@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: BSD-3-Clause
 // Tier 1: the adjoint dot-product identity
 // (include/fuse/linalg/derivative_gate.hpp) over a REAL MPI_COMM_WORLD
 // fuse::linalg::DistSparseMatrix/DistVector, at RANKS 2 and 3.

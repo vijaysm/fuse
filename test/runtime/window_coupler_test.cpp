@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: BSD-3-Clause
 // Verification-tier tests for the "Time windows" runtime driver
 // (fuse/runtime/window_coupler.hpp): a linear two-way coupled ODE with a
 // closed-form exact solution, run at commensurate ratios (1, 2, 4) and the

@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: BSD-3-Clause
 // NativeGrid's decomposition over a component's own ranks, the
 // one-row periodic halo it exposes (GridGhostPattern/GridHaloExchanger,
 // shaped to match FUSE's planned fuse::linalg::GhostPattern/GhostExchanger),

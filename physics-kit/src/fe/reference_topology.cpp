@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: BSD-3-Clause
 // fuse_physics::fe::ReferenceTopology -- adapted from KARMA's
 // karma_reference_topology.h/.C (see reference_topology.hpp's header
 // comment for the MOAB-decoupling rationale).

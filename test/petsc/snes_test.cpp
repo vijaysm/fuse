@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: BSD-3-Clause
 // fuse::petsc::solve() -- the SNES driver (fuse/petsc/solve.hpp).
 // The SAME quadratic and atan problems
 // test/num/newton_krylov_test.cpp uses, solved by BOTH substrates from

@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: BSD-3-Clause */
 /* A provider plugin for test/abi/conformance_test.cpp: a pure-C
  * implementation of the SAME physics the native C++ "upstream" component
  * and the Fortran plugin (test/abi/plugins/linear_provider.f90) implement,

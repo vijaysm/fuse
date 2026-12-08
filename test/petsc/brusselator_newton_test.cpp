@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: BSD-3-Clause
 // The Brusselator's own window-Newton region
 // (examples/brusselator, docs/dev/newton-krylov.md Sec. 9), solved by the
 // PETSc substrate (fuse::petsc::solve(), Sec. 10/11) instead of the native
