@@ -13,6 +13,8 @@
 #include "fuse/restart_io/collective_check_mpi.hpp"
 
 #include <cstdint>
+#include <cstdio>
+#include <span>
 #include <string>
 #include <unordered_map>
 #include <utility>
@@ -21,6 +23,9 @@
 #include <gtest/gtest.h>
 #include <mpi.h>
 
+#include "fuse/base/rational.hpp"
+#include "fuse/restart_io/hdf5_restart_io.hpp"
+#include "fuse/restart_io/hdf5_restart_io_mpi.hpp"
 #include "fuse_test_main.hpp"
 
 namespace {
@@ -122,6 +127,125 @@ TEST(RestartCollectiveMpi, UndercoverageAcrossRanksRefuses) {
       collective_duplicate_and_coverage_check(comm_f(), local_ids, declared);
   ASSERT_FALSE(r.ok());
   EXPECT_EQ(r.error().code, "E-RESTART-BAD-NUMBERING");
+}
+
+// ---------------------------------------------------------------------------
+// Rank-replicated scalars through the collective writer: what
+// fuse::write_restart_point() writes (its time as a rational and its period
+// index as an int64) before the fields.
+
+std::string collective_path(const std::string& leaf) {
+  return std::string(::testing::TempDir()) + "fuse_restart_collective_mpi_" + leaf;
+}
+
+fuse::Result<std::unique_ptr<fuse::restart_io::PointWriter>> open_collective(
+    const std::string& path) {
+  fuse::restart_io::Provenance prov;
+  prov.fuse_version = "test";
+  return fuse::restart_io::create_restart_point_collective(
+      fuse::restart_io::FileLayout::SeparateMeshAndPoints, path, prov, comm_f());
+}
+
+void remove_on_rank0(const std::string& path) {
+  MPI_Barrier(MPI_COMM_WORLD);
+  if (fuse::testing::rank() == 0) {
+    std::remove(path.c_str());
+    std::remove((path + ".tmp").c_str());
+  }
+  MPI_Barrier(MPI_COMM_WORLD);
+}
+
+TEST(RestartCollectiveMpi, ReplicatedScalarsRoundTripThroughTheOrdinaryReader) {
+  FUSE_REQUIRE_AT_LEAST_RANKS(2);
+  const std::string path = collective_path("scalars.h5");
+  remove_on_rank0(path);
+  {
+    auto pw = open_collective(path);
+    ASSERT_TRUE(pw.ok()) << pw.error().code << ": " << pw.error().message;
+    fuse::RestartWriter& w = pw.value()->writer();
+    const fuse::Result<void> t = w.put_scalar_rational("__point/time", fuse::Rational(7, 3));
+    ASSERT_TRUE(t.ok()) << t.error().code << ": " << t.error().message;
+    const fuse::Result<void> p = w.put_scalar<std::int64_t>("__point/period_index", 42);
+    ASSERT_TRUE(p.ok()) << p.error().code << ": " << p.error().message;
+    ASSERT_TRUE(w.put_scalar<double>("c/energy", 1.25).ok());
+    constexpr std::int64_t global_n = 9;
+    const auto [lo, hi] = my_disjoint_range(global_n);
+    std::vector<std::int64_t> ids;
+    std::vector<double> values;
+    for (std::int64_t i = lo; i < hi; ++i) {
+      ids.push_back(i);
+      values.push_back(0.5 * static_cast<double>(i));
+    }
+    ASSERT_TRUE(w.put_field<double>("c/u", ids, std::span<const double>(values), 1,
+                                    global_n)
+                    .ok());
+    const fuse::Result<void> f = pw.value()->finish();
+    ASSERT_TRUE(f.ok()) << f.error().code << ": " << f.error().message;
+  }
+  MPI_Barrier(MPI_COMM_WORLD);
+
+  auto pr = fuse::restart_io::open_restart_point(
+      fuse::restart_io::FileLayout::SeparateMeshAndPoints, path);
+  ASSERT_TRUE(pr.ok()) << pr.error().code << ": " << pr.error().message;
+  fuse::RestartReader& r = pr.value()->reader();
+  const fuse::Result<fuse::Rational> time = r.get_scalar_rational("__point/time");
+  ASSERT_TRUE(time.ok()) << time.error().code << ": " << time.error().message;
+  EXPECT_EQ(time.value(), fuse::Rational(7, 3));
+  std::int64_t period = 0;
+  ASSERT_TRUE(r.get_scalar("__point/period_index", period).ok());
+  EXPECT_EQ(period, 42);
+  double energy = 0.0;
+  ASSERT_TRUE(r.get_scalar("c/energy", energy).ok());
+  EXPECT_EQ(energy, 1.25);
+  EXPECT_EQ(pr.value()->provenance().written_by_rank_count,
+            static_cast<std::uint32_t>(fuse::testing::size()));
+  remove_on_rank0(path);
+}
+
+TEST(RestartCollectiveMpi, ScalarThatDiffersAcrossRanksRefusesOnEveryRank) {
+  FUSE_REQUIRE_AT_LEAST_RANKS(2);
+  const std::string path = collective_path("scalar_mismatch.h5");
+  remove_on_rank0(path);
+  {
+    auto pw = open_collective(path);
+    ASSERT_TRUE(pw.ok()) << pw.error().code << ": " << pw.error().message;
+    const fuse::Result<void> r = pw.value()->writer().put_scalar<std::int64_t>(
+        "__point/period_index", fuse::testing::rank());
+    ASSERT_FALSE(r.ok());
+    EXPECT_EQ(r.error().code, "E-RESTART-COLLECTIVE-SCALAR-MISMATCH");
+  }
+  remove_on_rank0(path);
+}
+
+TEST(RestartCollectiveMpi, RationalThatDiffersAcrossRanksRefusesOnEveryRank) {
+  FUSE_REQUIRE_AT_LEAST_RANKS(2);
+  const std::string path = collective_path("rational_mismatch.h5");
+  remove_on_rank0(path);
+  {
+    auto pw = open_collective(path);
+    ASSERT_TRUE(pw.ok()) << pw.error().code << ": " << pw.error().message;
+    const fuse::Result<void> r = pw.value()->writer().put_scalar_rational(
+        "__point/time", fuse::Rational(fuse::testing::rank() + 1, 2));
+    ASSERT_FALSE(r.ok());
+    EXPECT_EQ(r.error().code, "E-RESTART-COLLECTIVE-SCALAR-MISMATCH");
+  }
+  remove_on_rank0(path);
+}
+
+TEST(RestartCollectiveMpi, BlobRefuses) {
+  FUSE_REQUIRE_AT_LEAST_RANKS(2);
+  const std::string path = collective_path("blob.h5");
+  remove_on_rank0(path);
+  {
+    auto pw = open_collective(path);
+    ASSERT_TRUE(pw.ok()) << pw.error().code << ": " << pw.error().message;
+    const std::byte bytes[2] = {std::byte{1}, std::byte{2}};
+    const fuse::Result<void> r =
+        pw.value()->writer().put_blob("c/__blob", std::span<const std::byte>(bytes), 1);
+    ASSERT_FALSE(r.ok());
+    EXPECT_EQ(r.error().code, "E-RESTART-COLLECTIVE-SCALAR-UNSUPPORTED");
+  }
+  remove_on_rank0(path);
 }
 
 }  // namespace

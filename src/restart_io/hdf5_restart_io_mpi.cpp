@@ -11,6 +11,8 @@
 #include <algorithm>
 #include <cstdio>
 #include <set>
+#include <span>
+#include <string>
 #include <unordered_map>
 #include <utility>
 #include <vector>
@@ -268,12 +270,13 @@ class CollectivePointWriterImpl final : public PointWriter, public RestartWriter
 
   RestartWriter& writer() override { return *this; }
 
-  [[nodiscard]] static Result<void> scalar_unsupported(std::string_view name) {
+  [[nodiscard]] static Result<void> blob_unsupported(std::string_view name) {
     return Failure{"E-RESTART-COLLECTIVE-SCALAR-UNSUPPORTED",
-                   "collective restart writer does not support scalars, "
-                   "rationals, or blobs ('" + std::string(name) +
-                   "') -- HDF5 metadata operations are collective-required "
-                   "even for a value one task alone would host"};
+                   "collective restart writer does not support blobs ('" +
+                       std::string(name) +
+                       "'): a Form B blob is per-task state with no global id "
+                       "to place it by; use the serial writer for Form B "
+                       "components"};
   }
 
   Result<void> put_field_bytes(std::string_view name,
@@ -334,18 +337,49 @@ class CollectivePointWriterImpl final : public PointWriter, public RestartWriter
     return Result<void>::success();
   }
 
-  Result<void> put_scalar_bytes(std::string_view name, fuse::ElementType,
-                                std::span<const std::byte>) override {
-    return scalar_unsupported(name);
+  /// A scalar is rank-replicated: every task passes the same name, type and
+  /// value. The tasks agree on that first (a value that differs on any task
+  /// refuses on every task with E-RESTART-COLLECTIVE-SCALAR-MISMATCH, so no
+  /// task goes on to a collective HDF5 call alone), then create the dataset
+  /// together and rank 0 writes it, in the serial writer's layout
+  /// (`scalars/<name>`, a scalar dataspace with the type attributes), so the
+  /// ordinary reader reads it at any rank count.
+  Result<void> put_scalar_bytes(std::string_view name, fuse::ElementType type,
+                                std::span<const std::byte> value) override {
+    const Result<void> agreed = agree_replicated(
+        name, static_cast<std::int64_t>(type), value);
+    if (!agreed.ok()) return agreed;
+    const Result<std::pair<hid_t, std::size_t>> nt = native_type_for(type);
+    if (!nt.ok()) return nt.error();
+    if (value.size() != nt.value().second) {
+      return Failure{"E-RESTART-FIELD-SHAPE",
+                     "put_scalar('" + std::string(name) + "'): value size " +
+                         std::to_string(value.size()) +
+                         " does not match its element type"};
+    }
+    return write_replicated_scalar("scalars/" + std::string(name),
+                                   nt.value().first, value.data(),
+                                   &fuse::element_type_info(type));
   }
 
-  Result<void> put_scalar_rational(std::string_view name, const Rational&) override {
-    return scalar_unsupported(name);
+  /// As put_scalar_bytes(): agreed across tasks, then written once, as the
+  /// serial writer's `scalars_rational/<name>` two-element int64 dataset.
+  Result<void> put_scalar_rational(std::string_view name,
+                                   const Rational& value) override {
+    const std::int64_t nd[2] = {value.num(), value.den()};
+    const Result<void> agreed = agree_replicated(
+        name, -1, std::as_bytes(std::span<const std::int64_t>(nd)));
+    if (!agreed.ok()) return agreed;
+    int rank_in_comm = 0;
+    MPI_Comm_rank(comm_, &rank_in_comm);
+    return write_one_collective_dataset(
+        group_, comm_, "scalars_rational/" + std::string(name),
+        H5T_NATIVE_INT64, 2, 1, 0, rank_in_comm == 0 ? 2 : 0, nd, nullptr);
   }
 
   Result<void> put_blob(std::string_view name, std::span<const std::byte>,
                         std::uint32_t) override {
-    return scalar_unsupported(name);
+    return blob_unsupported(name);
   }
 
   /// The LOCAL (this task's own) half of the batched check -- already folded
@@ -419,6 +453,95 @@ class CollectivePointWriterImpl final : public PointWriter, public RestartWriter
   }
 
  private:
+  /// Collective. Every task contributes (name, tag, bytes); the result is
+  /// success on every task iff every task passed what rank 0 passed. `tag`
+  /// distinguishes the element type of a scalar (-1 for a rational).
+  [[nodiscard]] Result<void> agree_replicated(std::string_view name,
+                                              std::int64_t tag,
+                                              std::span<const std::byte> bytes) {
+    const std::string key(name);
+    std::int64_t header[2] = {static_cast<std::int64_t>(key.size()),
+                              static_cast<std::int64_t>(bytes.size())};
+    std::int64_t root_header[2] = {header[0], header[1]};
+    if (MPI_Bcast(root_header, 2, MPI_INT64_T, 0, comm_) != MPI_SUCCESS) {
+      return Failure{"E-RESTART-HDF5", "MPI_Bcast for scalar '" + key + "'"};
+    }
+    std::vector<char> root_name(static_cast<std::size_t>(root_header[0]));
+    std::vector<std::byte> root_bytes(static_cast<std::size_t>(root_header[1]));
+    std::int64_t root_tag = tag;
+    int rank_in_comm = 0;
+    MPI_Comm_rank(comm_, &rank_in_comm);
+    if (rank_in_comm == 0) {
+      std::copy(key.begin(), key.end(), root_name.begin());
+      std::copy(bytes.begin(), bytes.end(), root_bytes.begin());
+    }
+    if (MPI_Bcast(&root_tag, 1, MPI_INT64_T, 0, comm_) != MPI_SUCCESS ||
+        MPI_Bcast(root_name.data(), static_cast<int>(root_name.size()), MPI_CHAR, 0,
+                  comm_) != MPI_SUCCESS ||
+        MPI_Bcast(root_bytes.data(), static_cast<int>(root_bytes.size()), MPI_BYTE, 0,
+                  comm_) != MPI_SUCCESS) {
+      return Failure{"E-RESTART-HDF5", "MPI_Bcast for scalar '" + key + "'"};
+    }
+    const bool same =
+        root_tag == tag && header[0] == root_header[0] &&
+        header[1] == root_header[1] &&
+        std::equal(key.begin(), key.end(), root_name.begin()) &&
+        std::equal(bytes.begin(), bytes.end(), root_bytes.begin());
+    int local_same = same ? 1 : 0;
+    int all_same = 0;
+    if (MPI_Allreduce(&local_same, &all_same, 1, MPI_INT, MPI_MIN, comm_) !=
+        MPI_SUCCESS) {
+      return Failure{"E-RESTART-HDF5", "MPI_Allreduce for scalar '" + key + "'"};
+    }
+    if (all_same == 0) {
+      return Failure{"E-RESTART-COLLECTIVE-SCALAR-MISMATCH",
+                     "collective restart writer: scalar '" + key +
+                         "' was not passed with the same name, type and value "
+                         "on every task (a collective scalar is "
+                         "rank-replicated; rank 0 passed '" +
+                         std::string(root_name.begin(), root_name.end()) + "')"};
+    }
+    return Result<void>::success();
+  }
+
+  /// Collective: every task creates the scalar dataset; rank 0 alone writes
+  /// its value, the others take part with an empty selection.
+  [[nodiscard]] Result<void> write_replicated_scalar(
+      const std::string& path, hid_t native_type, const void* raw,
+      const fuse::ElementTypeInfo* type_info) {
+    const Result<HProp> lcpl = make_lcpl();
+    if (!lcpl.ok()) return lcpl.error();
+    HDataspace file_space(H5Screate(H5S_SCALAR));
+    if (!file_space.valid()) {
+      return Failure{"E-RESTART-HDF5", "H5Screate scalar " + path};
+    }
+    HDataset dset(H5Dcreate2(group_, path.c_str(), native_type, file_space,
+                            lcpl.value(), H5P_DEFAULT, H5P_DEFAULT));
+    if (!dset.valid()) return Failure{"E-RESTART-HDF5", "H5Dcreate2 " + path};
+    if (type_info != nullptr) {
+      const Result<void> mr = write_type_metadata_collective(dset, *type_info);
+      if (!mr.ok()) return mr;
+    }
+    int rank_in_comm = 0;
+    MPI_Comm_rank(comm_, &rank_in_comm);
+    HDataspace selection(H5Dget_space(dset));
+    if (!selection.valid()) return Failure{"E-RESTART-HDF5", "H5Dget_space " + path};
+    HDataspace mem_space(H5Screate(rank_in_comm == 0 ? H5S_SCALAR : H5S_NULL));
+    if (!mem_space.valid()) return Failure{"E-RESTART-HDF5", "H5Screate (mem) " + path};
+    if (rank_in_comm != 0 && H5Sselect_none(selection) < 0) {
+      return Failure{"E-RESTART-HDF5", "H5Sselect_none " + path};
+    }
+    HProp dxpl(H5Pcreate(H5P_DATASET_XFER));
+    if (!dxpl.valid()) return Failure{"E-RESTART-HDF5", "H5Pcreate (dxpl) " + path};
+    if (H5Pset_dxpl_mpio(dxpl, H5FD_MPIO_COLLECTIVE) < 0) {
+      return Failure{"E-RESTART-HDF5", "H5Pset_dxpl_mpio " + path};
+    }
+    if (H5Dwrite(dset, native_type, mem_space, selection, dxpl, raw) < 0) {
+      return Failure{"E-RESTART-HDF5", "H5Dwrite (collective) " + path};
+    }
+    return Result<void>::success();
+  }
+
   HFile file_;
   HGroup group_;
   MPI_Comm comm_;
