@@ -519,6 +519,15 @@ class WindowCoupler {
   [[nodiscard]] Result<void> resolve_pending_straddles(Rational T0);
   [[nodiscard]] Result<void> sweep_window(Rational T0, Rational T1);
 
+  /// A consistent, left-padded copy of every member's own committed
+  /// trajectory (`state_[p].last_window_waveform`), read by every straddling
+  /// member's replay in `resolve_pending_straddles()` instead of the raw
+  /// field -- see that function's own comment for why the padding, and why
+  /// building it once up front (rather than per straddling consumer) is
+  /// what makes two straddlers replaying in the same call order-independent.
+  [[nodiscard]] std::vector<std::vector<std::unique_ptr<Waveform>>>
+  pad_provider_trajectories(Rational t0) const;
+
   [[nodiscard]] int order_for(std::size_t member_idx) const {
     const int o = members_[member_idx].order;
     return o >= 2 ? o : cfg_.order;

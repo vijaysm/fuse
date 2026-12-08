@@ -12,8 +12,11 @@
 /// `local_rank % device_count > 1` against a real device backend; the
 /// mock is how that branch gets covered at all.
 
+#include <cstdlib>
 #include <cstddef>
 #include <optional>
+#include <string>
+#include <string_view>
 
 namespace fuse::abi {
 
@@ -37,6 +40,42 @@ namespace fuse::abi {
   if (device_count <= 0) return 0;
   if (local_rank < 0) local_rank = 0;
   return local_rank % device_count;
+}
+
+/// Decides which of the two spellings of an explicit device-id request
+/// wins: the `KOKKOS_DEVICE_ID` environment variable is consulted first,
+/// and a `--kokkos-device-id=N` command-line argument is used only when
+/// the variable is unset or empty (docs/user/environment.md and
+/// docs/user/power-users.md both state this precedence explicitly;
+/// docs/user/c-abi.md documents only the ABI call site, which has no
+/// `argv` at all and so never states an ordering between the two
+/// spellings, just that the environment variable is what it reads). This
+/// function is the single place that implements the precedence, so the
+/// participant ABI's `ensure_kokkos_initialized()` and the test harness's
+/// `fuse_test_main.cpp` cannot drift apart again as two separately
+/// maintained copies once did.
+///
+/// `env_value` is the raw result of `std::getenv("KOKKOS_DEVICE_ID")`,
+/// passed in rather than read here so this function stays testable
+/// without mutating the real process environment. `argc == 0`/`argv ==
+/// nullptr` (the ABI call site, which has no `argv` at all -- `fuse_create()`
+/// is a library entry point, not a `main()`) simply finds nothing in the
+/// argv scan and falls through to the environment variable, which remains
+/// the only override available there.
+[[nodiscard]] inline std::optional<int> explicit_device_id_override(
+    int argc, char** argv, const char* env_value) {
+  if (env_value != nullptr && env_value[0] != '\0') {
+    return std::atoi(env_value);
+  }
+  constexpr std::string_view kPrefix = "--kokkos-device-id=";
+  for (int i = 0; i < argc; ++i) {
+    if (argv == nullptr || argv[i] == nullptr) continue;
+    const std::string_view a{argv[i]};
+    if (a.substr(0, kPrefix.size()) == kPrefix) {
+      return std::atoi(std::string(a.substr(kPrefix.size())).c_str());
+    }
+  }
+  return std::nullopt;
 }
 
 }  // namespace fuse::abi

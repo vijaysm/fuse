@@ -1302,32 +1302,35 @@ Result<void> Runner::Impl::resolve_regions(ComponentSet& components,
         }
       }
 
-      // The straddle envelope (WindowCoupler::create()'s own
-      // check, window_coupler.cpp): a member straddles a window end only
-      // if it is Fixed and its own interval does not divide the window.
-      // The replay (run_region()'s own straddle-replay step,
-      // detail::advance_straddle_split()) handles ONE such member per
-      // window -- two replaying against each other's own UNRESOLVED
-      // trajectories at once is the case neither this Runner nor
-      // WindowCoupler supports. Checked here, once per region at setup,
-      // exactly as WindowCoupler checks it once at create() -- a
-      // graph-level property of policy+interval+window_length, not
-      // something that depends on any particular window instance ever
-      // running.
-      // WindowCoupler::create()'s OTHER
-      // refusal -- a Fixed member whose own interval exceeds the window
-      // (E-RT-WINDOW-LONGSTEP) -- was considered for mirroring here, but
-      // is deliberately NOT mirrored: this compiled path's own replay
-      // (detail::advance_straddle_split(), exercised below) already
-      // handles exactly that configuration, and
-      // test/runtime/window_runner_test.cpp's
-      // WindowRunner.FixedPolicyStraddleNowSucceeds covers it (A
-      // Adjustable, B Fixed with interval 1 on a
-      // 1/2 window, i.e. interval > window_length). Mirroring the
-      // driver's refusal here would reject a configuration this path
-      // both supports and already tests; the divergence from
-      // WindowCoupler::create() is intentional, not an oversight --
-      // recorded in docs/user/coupling-windows.md.
+      // The straddle envelope: a member straddles a window end only if it
+      // is Fixed and its own interval does not divide the window. The
+      // replay (run_region()'s own straddle-replay step, detail::
+      // advance_straddle_split()) here handles ONE such member per window
+      // -- two replaying against each other's own UNRESOLVED trajectories
+      // at once is refused below, the same check WindowCoupler::create()
+      // used to make too (window_coupler.cpp). Checked here, once per
+      // region at setup -- a graph-level property of
+      // policy+interval+window_length, not something that depends on any
+      // particular window instance ever running.
+      //
+      // As of GitHub issue #10, WindowCoupler::create() no longer refuses
+      // either straddle configuration: it fixed BOTH defects at the source
+      // (pad_provider_trajectories(), window_coupler.cpp) rather than
+      // refusing them, and now accepts simultaneously straddling Fixed
+      // members too (WindowCoupler::create()'s own comment has the
+      // detail). This Runner path mirrors only the now-removed
+      // E-RT-WINDOW-LONGSTEP's absence -- it never had that refusal, since
+      // this compiled path's own replay (detail::advance_straddle_split(),
+      // exercised below) already handled a Fixed interval exceeding the
+      // window (test/runtime/window_runner_test.cpp's
+      // WindowRunner.FixedPolicyStraddleNowSucceeds: A Adjustable, B Fixed
+      // with interval 1 on a 1/2 window). It still refuses a SECOND
+      // simultaneously straddling Fixed member below
+      // (E-RT-WINDOW-STRADDLE): resolve_pending_window_straddles()
+      // (this file) has not yet been given the equivalent padded-snapshot
+      // fix WindowCoupler's resolve_pending_straddles() has. This
+      // divergence from WindowCoupler::create() is intentional and
+      // recorded in docs/user/coupling-windows.md, not an oversight.
       bool have_straddler = false;
       for (const NodeId node : R.window_member_nodes) {
         const WindowMemberConfig& cfg = window_member_config.at(node.value());

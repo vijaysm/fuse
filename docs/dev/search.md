@@ -220,7 +220,10 @@ checks.
 ## What is verified where
 
 * **Compiled and run here (Tier 0, host)**: `BoxIndex` build/dimension/size/empty, point queries
-  against brute force in 1D/2D/3D, shared face (2D) and shared vertex (3D) tolerance behaviour, the
+  against brute force in 1D/2D/3D, box-box queries (`query_boxes`) against an independent
+  brute-force overlap reference in 1D/2D/3D (`BoxIndex.BoxQueriesMatchBruteForceIn1D2D3D`,
+  box_index_test.cpp -- the broad phase `fuse::backend::build_supermesh_weights` now uses on Host
+  for dim >= 2), shared face (2D) and shared vertex (3D) tolerance behaviour, the
   exact-boundary and padding-only-finds-it cases, `k`-nearest against the tie-tolerant brute-force
   reference in 1D/2D/3D, result determinism, every refusal (`E-SEARCH-MIXED-DIM`, `E-SEARCH-K`,
   `E-SEARCH-DIM`, `E-SEARCH-NO-GEOMETRY`, `E-SEARCH-NO-MPI`), and the mesh adapter against

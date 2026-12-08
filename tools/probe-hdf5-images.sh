@@ -173,11 +173,23 @@ if [ "$UNAME_S" = "Darwin" ]; then
 else
   LD_DEBUG=libs "$BIN" >"$RUN_LOG" 2>&1
   RUN_STATUS=$?
-  # LD_DEBUG=libs prints lines such as "trying file=/opt/hdf5/lib/libhdf5.so.310".
-  # Not verified on Linux in this environment (Darwin-only host) -- see
-  # docs/user/lowfive.md's "Linux" note.
-  HDF5_PATHS=$(grep -oE 'file=[^[:space:];]*/libhdf5\.so[0-9.]*' "$RUN_LOG" | sed 's/^file=//' | sort -u)
-  HDF5_HL_PATHS=$(grep -oE 'file=[^[:space:];]*/libhdf5_hl\.so[0-9.]*' "$RUN_LOG" | sed 's/^file=//' | sort -u)
+  # LD_DEBUG=libs prints "trying file=..." once per candidate directory ld.so
+  # walks while searching a library's RPATH/LD_LIBRARY_PATH/default path --
+  # but measured on a real host (glibc/perlmutter, with the same stub
+  # libhdf5.so.900 tools/hdf5-image-selftest/fake_hdf5.c builds, run
+  # directly under LD_DEBUG=libs before this fix existed): when an RPATH
+  # has exactly one directory and the library is found there on the first
+  # attempt, glibc logs no "trying file=" line for it at all, only
+  # "calling init:"/"calling fini:" with the full resolved path -- which
+  # DOES appear for every loaded image regardless of how it was found
+  # (every ELF shared object has an init array, even an empty one). Union
+  # both forms so neither search shape is missed; this fix together with
+  # the embedded-HDF5 detection above is what
+  # tools/probe-hdf5-images-selftest.sh now exercises end to end.
+  HDF5_PATHS=$(grep -oE '(file=|calling (init|fini): )[^[:space:];]*/libhdf5\.so[0-9.]*' "$RUN_LOG" \
+                 | sed -E 's/^(file=|calling (init|fini): )//' | sort -u)
+  HDF5_HL_PATHS=$(grep -oE '(file=|calling (init|fini): )[^[:space:];]*/libhdf5_hl\.so[0-9.]*' "$RUN_LOG" \
+                    | sed -E 's/^(file=|calling (init|fini): )//' | sort -u)
 fi
 
 N_HDF5=$(printf '%s\n' "$HDF5_PATHS" | grep -c . || true)
@@ -189,6 +201,26 @@ printf '%s\n' "$HDF5_PATHS" | sed 's/^/  /'
 echo "probe-hdf5-images.sh: libhdf5_hl images loaded ($N_HDF5_HL):"
 printf '%s\n' "$HDF5_HL_PATHS" | sed 's/^/  /'
 
+# Which image the loader actually resolves "H5open" to -- a question the
+# by-name count above cannot answer, because an HDF5 statically linked INTO
+# another library (an embedded copy) never produces a `libhdf5`-named image
+# at all (issue #16). probe-hdf5-images.c prints this as its own last line;
+# "NOTFOUND" means dlsym(RTLD_DEFAULT, "H5open") found nothing, which is
+# itself unexpected for a binary that calls H5Pcreate directly.
+H5OPEN_IMAGE=$(grep -oE '^probe: h5open_image=.*' "$RUN_LOG" | sed 's/^probe: h5open_image=//' | tail -1)
+EMBEDDED_HDF5=0
+EMBEDDED_HDF5_DETAIL=""
+if [ -z "$H5OPEN_IMAGE" ]; then
+  echo "probe-hdf5-images.sh: WARNING -- no 'probe: h5open_image=' line in the run log; the probe binary may not have reached that point (see the warning above, if any)." >&2
+elif [ "$H5OPEN_IMAGE" = "NOTFOUND" ]; then
+  EMBEDDED_HDF5=1
+  EMBEDDED_HDF5_DETAIL="dlsym(RTLD_DEFAULT, \"H5open\") inside the probe found no symbol at all, which should not happen in a binary that calls H5Pcreate directly; treated as a failure rather than silently passing."
+elif ! printf '%s\n' "$HDF5_PATHS" | grep -qxF "$H5OPEN_IMAGE"; then
+  EMBEDDED_HDF5=1
+  EMBEDDED_HDF5_DETAIL="the probe's own H5open resolves to '$H5OPEN_IMAGE', which is none of the libhdf5 image(s) listed above. HDF5 is embedded in another library there (recorded under no libhdf5 dependency of its own), invisible to the by-name image count."
+fi
+echo "probe-hdf5-images.sh: H5open resolves to: ${H5OPEN_IMAGE:-<no line found>}"
+
 if grep -q "Library not loaded\|cannot open shared object file" "$RUN_LOG"; then
   echo "probe-hdf5-images.sh: WARNING -- the probe binary could not run to" >&2
   echo "  completion (a dependency failed to load). This is reported" >&2
@@ -198,9 +230,27 @@ if grep -q "Library not loaded\|cannot open shared object file" "$RUN_LOG"; then
   echo "  warning is unexpected." >&2
 fi
 
-if [ "$N_HDF5" -eq 1 ] && [ "$N_HDF5_HL" -eq 1 ]; then
-  echo "probe-hdf5-images.sh: PASS -- exactly one libhdf5 and one libhdf5_hl image; safe to pair this LowFive with this MOAB."
+if [ "$N_HDF5" -eq 1 ] && [ "$N_HDF5_HL" -eq 1 ] && [ "$EMBEDDED_HDF5" -eq 0 ]; then
+  echo "probe-hdf5-images.sh: PASS -- exactly one libhdf5 and one libhdf5_hl image, and H5open resolves to that same image; safe to pair this LowFive with this MOAB."
   exit 0
+fi
+
+if [ "$EMBEDDED_HDF5" -eq 1 ]; then
+  cat >&2 <<EOF
+probe-hdf5-images.sh: FAIL -- an HDF5 implementation is embedded in another
+  library (issue #16). $EMBEDDED_HDF5_DETAIL This is the same process-wide-
+  state hazard the by-name image count below exists to catch, just with the
+  embedded copy wearing a different library's name; the by-name count alone
+  ($N_HDF5 distinct libhdf5 image(s), $N_HDF5_HL distinct libhdf5_hl
+  image(s)) would otherwise have reported PASS here.
+
+  Fix: rebuild the library that embeds HDF5 (commonly MOAB, when it is
+  configured against a STATIC libhdf5.a rather than a shared one) to link a
+  shared libhdf5 instead, so HDF5's symbols live in their own image rather
+  than baked into MOAB's. Then rerun this probe; H5open should resolve to
+  that shared libhdf5, matching one of the paths counted above.
+EOF
+  exit 1
 fi
 
 cat >&2 <<EOF

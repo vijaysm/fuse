@@ -10,11 +10,9 @@
 #include <numeric>
 
 // Rank-to-device binding (docs/dev/device-resident-arcs.md):
-// <optional>/<string_view> for the glue below; <fmt/format.h> for its
-// FUSE_DEVICE_DEBUG trace, the same convention every other device trace in
-// this tree uses.
+// <optional> for the glue below; <fmt/format.h> for its FUSE_DEVICE_DEBUG
+// trace, the same convention every other device trace in this tree uses.
 #include <optional>
-#include <string_view>
 #include <fmt/format.h>
 #if defined(KOKKOS_ENABLE_CUDA) || defined(KOKKOS_ENABLE_HIP) || defined(KOKKOS_ENABLE_SYCL)
 #include <impl/Kokkos_DeviceManagement.hpp>
@@ -34,28 +32,13 @@ namespace {
 int g_rank = 0;
 int g_size = 1;
 
-// Rank-to-device binding glue (docs/dev/device-resident-arcs.md):
-// gathers the real inputs fuse::abi::resolve_device_id() needs. Duplicated
-// from src/abi/participant.cpp's own private copy rather than shared --
-// the two live in different libraries (fuse_test_main links fuse::base and
-// GTest, not fuse::abi), and the logic is small enough that the
-// duplication costs less than a new shared target would.
-std::optional<int> explicit_device_id_override(int argc, char** argv) {
-  if (const char* env = std::getenv("KOKKOS_DEVICE_ID");
-      env != nullptr && env[0] != '\0') {
-    return std::atoi(env);
-  }
-  constexpr std::string_view kPrefix = "--kokkos-device-id=";
-  for (int i = 0; i < argc; ++i) {
-    if (argv == nullptr || argv[i] == nullptr) continue;
-    const std::string_view a{argv[i]};
-    if (a.substr(0, kPrefix.size()) == kPrefix) {
-      return std::atoi(std::string(a.substr(kPrefix.size())).c_str());
-    }
-  }
-  return std::nullopt;
-}
-
+// Rank-to-device binding glue (docs/dev/device-resident-arcs.md): gathers
+// the real inputs fuse::abi::resolve_device_id() needs. The env-vs-argv
+// precedence itself lives once, in fuse::abi::explicit_device_id_override
+// (device_binding.hpp), shared with src/abi/participant.cpp -- the two
+// used to carry separate copies that disagreed on which spelling won
+// (issue #27); this file keeps only the MPI/Kokkos glue that header
+// cannot see.
 int local_rank_in_node() {
 #if FUSE_HAVE_MPI
   int mpi_started = 0;
@@ -85,7 +68,8 @@ int visible_device_count() {
 }
 
 std::optional<int> resolve_device_id_for_this_process(int argc, char** argv) {
-  const std::optional<int> override_id = explicit_device_id_override(argc, argv);
+  const std::optional<int> override_id = fuse::abi::explicit_device_id_override(
+      argc, argv, std::getenv("KOKKOS_DEVICE_ID"));
   const int count = visible_device_count();
   if (count <= 0 && !override_id.has_value()) return std::nullopt;
   const int local_rank = local_rank_in_node();

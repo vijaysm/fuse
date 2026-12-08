@@ -2412,6 +2412,13 @@ struct Runner::Impl {
   /// suspension until the period it is running completes. Recreated by
   /// `resume_period()` once the previous one is done.
   std::optional<detail::Task<Result<void>>> period_task;
+  /// `Runner::defer_to_period_boundary()`'s pending action and the period
+  /// index at which it fires.
+  std::int64_t boundary_action_at = 0;
+  std::function<Result<void>()> boundary_action;
+  /// Runs `boundary_action` (and clears it) once `period_index` reaches
+  /// `boundary_action_at`; called after a period completes successfully.
+  Result<void> fire_boundary_action_if_due();
   /// The handle `resume_period()` must call
   /// `.resume()` on NEXT -- see resume.hpp's own comment on
   /// `ExternalSuspend` for why this is never simply `period_task`'s own

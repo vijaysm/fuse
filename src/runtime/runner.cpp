@@ -6365,7 +6365,9 @@ Result<void> Runner::run_period(ComponentSet& components) {
               "instead of run_period()/run() for a graph with an "
               "externally driven component"};
     }
-    return task.take_result();
+    Result<void> period_result = task.take_result();
+    if (!period_result.ok()) return period_result;
+    return impl_->fire_boundary_action_if_due();
   } catch (const std::exception& e) {
     return Failure{"E-RT-RUN", std::string{"period failed: "} + e.what()};
   } catch (...) {
@@ -7300,7 +7302,18 @@ Result<std::optional<ExternalAdvanceRequest>> Runner::Impl::resume_period(
   Result<void> r = period_task->take_result();
   period_task.reset();
   if (!r.ok()) return r.error();
+  Result<void> fired = fire_boundary_action_if_due();
+  if (!fired.ok()) return fired.error();
   return std::optional<ExternalAdvanceRequest>{};
+}
+
+Result<void> Runner::Impl::fire_boundary_action_if_due() {
+  if (!boundary_action || period_index < boundary_action_at) {
+    return Result<void>::success();
+  }
+  std::function<Result<void>()> action = std::move(boundary_action);
+  boundary_action = nullptr;
+  return action();
 }
 
 Result<void> Runner::run(ComponentSet& components, std::int64_t periods) {
@@ -7325,6 +7338,40 @@ const std::vector<IterationStats>& Runner::iteration_stats() const noexcept {
 const std::vector<std::string>& Runner::checkpoint_explanations()
     const noexcept {
   return impl_->region_explain;
+}
+
+bool Runner::has_suspended_period() const noexcept {
+  return impl_->period_task.has_value() && !impl_->period_task->done();
+}
+
+std::optional<int> Runner::base_communicator() const noexcept {
+  return impl_->config.base_communicator;
+}
+
+Result<void> Runner::defer_to_period_boundary(
+    std::int64_t at_period_index, std::function<Result<void>()> action) {
+  if (impl_->boundary_action) {
+    return Failure{"E-RT-BOUNDARY-PENDING",
+                   "defer_to_period_boundary(): an action is already pending"};
+  }
+  if (at_period_index <= impl_->period_index) {
+    return Failure{"E-RT-BOUNDARY-PAST",
+                   "defer_to_period_boundary(): period " +
+                       std::to_string(at_period_index) +
+                       " is not after the current period index " +
+                       std::to_string(impl_->period_index)};
+  }
+  impl_->boundary_action_at = at_period_index;
+  impl_->boundary_action = std::move(action);
+  return Result<void>::success();
+}
+
+bool Runner::has_deferred_boundary_action() const noexcept {
+  return static_cast<bool>(impl_->boundary_action);
+}
+
+Rational Runner::boundary_time() const {
+  return Rational{impl_->period_index} * impl_->plan.period();
 }
 
 std::optional<bool> Runner::test_only_window_block_hosted(

@@ -134,8 +134,11 @@ struct Args {
     else if (arg == "--iteration-mode") a.iteration_mode = next(i);
     else if (arg == "--no-block-jacobi") a.block_jacobi = false;
     else if (arg == "--substrate") a.substrate = next(i);
-    // Kokkos' own flags (--kokkos-device-id=N, ...) are consumed later by
-    // Kokkos::ScopeGuard; they are not this example's to refuse.
+    // Kokkos' own flags (--kokkos-device-id=N, ...) are already consumed
+    // and stripped from argv by Kokkos::ScopeGuard in main(), constructed
+    // before this function runs; this branch is a defensive fallback for
+    // any --kokkos-* spelling Kokkos itself does not recognize, so such a
+    // flag is silently ignored here rather than refused as unknown.
     else if (arg.rfind("--kokkos", 0) == 0) continue;
     else if (arg == "--help") {
       std::cout << "Couple independent U/V native-mesh solvers with FUSE's conservative "
@@ -248,6 +251,23 @@ void write_field_csv(const std::string& path, const brusselator::NativeGrid& gri
 }  // namespace
 
 int main(int argc, char** argv) {
+  // Process-wide diagnostics set-up (fuse/base/error.hpp): reads FUSE_ON_ERROR
+  // and its companions (docs/dev/debugging.md) once. Without this call the
+  // environment is parsed by nothing and the built-in defaults apply.
+  fuse::initialize();
+
+  // Both the native mesh backend's own Kokkos::View allocations
+  // (MeshArrays<Kokkos::HostSpace>) and this example's own reaction kernel
+  // (brusselator_physics.hpp's `reaction_kokkos`) need Kokkos initialised
+  // first. Constructed BEFORE parse_args() (issue #28): Kokkos::ScopeGuard's
+  // constructor consumes and strips its own `--kokkos-*` flags from
+  // `argc`/`argv` in place, so parse_args() below only ever sees this
+  // example's own flags, the same order fuse_example_gray_scott/mms_pair/
+  // dn_heat/fsi_channel and test/support/fuse_test_main.cpp already use.
+  // Parsing argv first and initialising Kokkos second, as this file used
+  // to, meant a `--kokkos-*` flag reached parse_args() unconsumed.
+  Kokkos::ScopeGuard kokkos_guard(argc, argv);
+
   const Args args = parse_args(argc, argv);
   if (!try_parse_accel(args.accel)) {
     std::fprintf(stderr,
@@ -267,20 +287,6 @@ int main(int argc, char** argv) {
   // or weight setup, not only to walk `boundaries` afterwards.
   const Rational window = to_rational(args.window);
   const Rational end = to_rational(args.end);
-
-  // Process-wide diagnostics set-up (fuse/base/error.hpp): reads FUSE_ON_ERROR
-  // and its companions (docs/dev/debugging.md) once. Without this call the
-  // environment is parsed by nothing and the built-in defaults apply.
-  fuse::initialize();
-
-  // Both the native mesh backend's own Kokkos::View allocations
-  // (MeshArrays<Kokkos::HostSpace>) and this example's own reaction kernel
-  // (brusselator_physics.hpp's `reaction_kokkos`) need Kokkos initialised
-  // first. fuse_example_gray_scott/mms_pair/dn_heat/fsi_channel ALSO need
-  // this -- the Runner's own coupling hot loop runs on Kokkos' default host
-  // execution space (fuse/num/space_kernels.hpp), so every one of them has
-  // its own `Kokkos::ScopeGuard` at the same place this one has. Same pattern as test/support/fuse_test_main.cpp's.
-  Kokkos::ScopeGuard kokkos_guard(argc, argv);
 
   // Registers NewtonSubstrate::Petsc against
   // fuse::petsc::solve() -- a no-op for every `--substrate native`

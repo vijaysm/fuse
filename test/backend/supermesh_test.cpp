@@ -15,6 +15,7 @@
 #include <string>
 #include <cmath>
 #include <numeric>
+#include <utility>
 #include <vector>
 
 #include <gtest/gtest.h>
@@ -685,12 +686,18 @@ TEST(Supermesh, ObservedOrderOnANonMatchingPairIsAtLeastOne) {
   // target cell would be a union of whole source cells and the map would be
   // exact, measuring nothing.
   //
-  // ONE DIMENSION ONLY, and deliberately. The candidate search is currently a
-  // brute-force box test, so a 3D study over five refinements would be hours:
-  // the 5x5x5 -> 7x7x7 case alone is 1.5 million clip calls. The 3D kernel is
-  // instead pinned against the closed-form tensor product above, which is a
-  // stronger statement about the geometry than a convergence slope is. A 3D
-  // study becomes affordable once the spatial index lands.
+  // ONE DIMENSION HERE: the 1D candidate search stays a brute-force box test
+  // unconditionally (axis1d has no indexed analogue -- see
+  // host_indexed_candidate_pairs's own comment, supermesh.cpp), so a 1D
+  // study is cheap regardless. The 3D kernel is additionally pinned against
+  // the closed-form tensor product above, which is a stronger statement
+  // about the geometry than a convergence slope is. The separate 3D
+  // refinement study below (ThreeDimensionalObservedOrderOnANonMatchingPair
+  // IsAtLeastOne) now runs in normal test time because the host broad phase
+  // for dim >= 2 uses search::BoxIndex instead of the nested loop -- it
+  // would have been hours of clip calls (the 5x5x5 -> 7x7x7 case alone is
+  // 1.5 million candidate pairs under the old all-pairs search) before that
+  // index existed.
   const auto exact_mean = [](double a, double b) {
     // Mean of sin(2 pi x) over [a, b], in closed form.
     constexpr double two_pi = 6.283185307179586476925287;
@@ -744,6 +751,186 @@ TEST(Supermesh, ObservedOrderOnANonMatchingPairIsAtLeastOne) {
   // a slope far above 2 would mean the errors are at rounding rather than at
   // discretisation, so the study would be measuring nothing.
   EXPECT_GT(order, 0.9) << "the map does not deliver the order it claims";
+  EXPECT_LT(order, 3.0) << "suspiciously high: is the pair accidentally nested?";
+}
+
+// ---- the spatial index against the brute-force reference ----------------
+
+namespace {
+
+/// RAII around `FUSE_SUPERMESH_HOST_BRUTE_FORCE`, the same save/restore
+/// pattern `SupermeshExecutionSpaceEnvGuard` (below, SupermeshDevice tests)
+/// uses for `FUSE_EXECUTION_SPACE` -- a gtest binary runs every `TEST()` in
+/// one process, so leaving the variable set would silently force every
+/// later test in this file onto the brute-force reference too.
+class SupermeshHostBruteForceEnvGuard {
+ public:
+  SupermeshHostBruteForceEnvGuard() {
+    const char* prev = std::getenv("FUSE_SUPERMESH_HOST_BRUTE_FORCE");
+    had_prev_ = prev != nullptr;
+    if (had_prev_) prev_value_ = prev;
+    setenv("FUSE_SUPERMESH_HOST_BRUTE_FORCE", "1", /*overwrite=*/1);
+  }
+  ~SupermeshHostBruteForceEnvGuard() {
+    if (had_prev_) {
+      setenv("FUSE_SUPERMESH_HOST_BRUTE_FORCE", prev_value_.c_str(), /*overwrite=*/1);
+    } else {
+      unsetenv("FUSE_SUPERMESH_HOST_BRUTE_FORCE");
+    }
+  }
+  SupermeshHostBruteForceEnvGuard(const SupermeshHostBruteForceEnvGuard&) = delete;
+  SupermeshHostBruteForceEnvGuard& operator=(const SupermeshHostBruteForceEnvGuard&) = delete;
+
+ private:
+  bool had_prev_ = false;
+  std::string prev_value_;
+};
+
+}  // namespace
+
+TEST(Supermesh, HostIndexedCandidatesMatchBruteForceIn2DAnd3D) {
+  // The default (indexed) path and the FUSE_SUPERMESH_HOST_BRUTE_FORCE
+  // reference must produce bitwise identical weights: both apply the same
+  // per-axis box test, visit candidates for a given target simplex in the
+  // same ascending source-index order, and visit target simplices in the
+  // same order, so the accumulation into `acc` happens in the same order
+  // either way (host_indexed_candidate_pairs's own comment, supermesh.cpp).
+  //
+  // 2D: a coprime planar triangulation pair, no shared interior lines.
+  {
+    const PlanarTriangulation src(3, false);
+    const PlanarTriangulation tgt(4, false);
+    const auto indexed = fuse::build_supermesh_weights(src, tgt, 2);
+    ASSERT_TRUE(indexed.ok()) << indexed.error().code << ": " << indexed.error().message;
+
+    fuse::RemapWeights brute;
+    {
+      SupermeshHostBruteForceEnvGuard guard;
+      const auto r = fuse::build_supermesh_weights(src, tgt, 2);
+      ASSERT_TRUE(r.ok()) << r.error().code << ": " << r.error().message;
+      brute = r.value();
+    }
+
+    ASSERT_EQ(indexed.value().row.size(), brute.row.size())
+        << "2D: the indexed and brute-force candidate searches disagree on "
+           "which pairs overlap";
+    EXPECT_EQ(indexed.value().row, brute.row);
+    EXPECT_EQ(indexed.value().col, brute.col);
+    for (std::size_t k = 0; k < brute.val.size(); ++k) {
+      EXPECT_EQ(indexed.value().val[k], brute.val[k]) << "2D entry " << k;
+    }
+    EXPECT_EQ(indexed.value().max_row_defect, brute.max_row_defect);
+    EXPECT_EQ(indexed.value().max_col_defect, brute.max_col_defect);
+  }
+
+  // 3D: the same coprime 5x5x5 -> 7x7x7 pair
+  // CoprimeThreeDimensionalGridsMatchTheClosedForm uses, many thin slivers.
+  {
+    auto p = pair_of("generated:box:5x5x5", "generated:box:7x7x7");
+    ASSERT_TRUE(p != nullptr);
+    const auto indexed = fuse::build_supermesh_weights(*p->src, *p->tgt, 3);
+    ASSERT_TRUE(indexed.ok()) << indexed.error().code << ": " << indexed.error().message;
+
+    fuse::RemapWeights brute;
+    {
+      SupermeshHostBruteForceEnvGuard guard;
+      const auto r = fuse::build_supermesh_weights(*p->src, *p->tgt, 3);
+      ASSERT_TRUE(r.ok()) << r.error().code << ": " << r.error().message;
+      brute = r.value();
+    }
+
+    ASSERT_EQ(indexed.value().row.size(), brute.row.size())
+        << "3D: the indexed and brute-force candidate searches disagree on "
+           "which pairs overlap";
+    EXPECT_EQ(indexed.value().row, brute.row);
+    EXPECT_EQ(indexed.value().col, brute.col);
+    for (std::size_t k = 0; k < brute.val.size(); ++k) {
+      EXPECT_EQ(indexed.value().val[k], brute.val[k]) << "3D entry " << k;
+    }
+    EXPECT_EQ(indexed.value().max_row_defect, brute.max_row_defect);
+    EXPECT_EQ(indexed.value().max_col_defect, brute.max_col_defect);
+  }
+}
+
+// ---- the 3D order-of-accuracy study the spatial index unlocks -----------
+
+TEST(Supermesh, ThreeDimensionalObservedOrderOnANonMatchingPairIsAtLeastOne) {
+  // 3D analogue of ObservedOrderOnANonMatchingPairIsAtLeastOne (above), now
+  // affordable because the host broad phase for dim >= 2 is a spatial index
+  // (host_indexed_candidate_pairs, supermesh.cpp) instead of the O(n_t *
+  // n_s) nested loop: the finest pair here (12x12x12 -> 20x20x20, 10368 and
+  // 48000 simplices) would be roughly half a billion candidate box tests
+  // under the old all-pairs search.
+  const auto exact_mean_1d = [](double a, double b) {
+    // Mean of sin(2 pi x) over [a, b], in closed form.
+    constexpr double two_pi = 6.283185307179586476925287;
+    return (std::cos(two_pi * a) - std::cos(two_pi * b)) / (two_pi * (b - a));
+  };
+  // A separable field: a cell's exact average over an axis-aligned box is
+  // the PRODUCT of the three per-axis closed forms above -- the same
+  // product-of-per-axis-overlaps structure analytic_box_weights (above)
+  // already relies on for the exact-weights closed-form check.
+  const auto exact_mean_3d = [&](double x0, double x1, double y0, double y1, double z0,
+                                 double z1) {
+    return exact_mean_1d(x0, x1) * exact_mean_1d(y0, y1) * exact_mean_1d(z0, z1);
+  };
+  const auto cell_bounds = [](std::size_t idx, std::size_t n) {
+    return std::pair<double, double>{static_cast<double>(idx) / static_cast<double>(n),
+                                     static_cast<double>(idx + 1) / static_cast<double>(n)};
+  };
+
+  std::vector<double> hs, errs;
+  // Ratio 5/3, deliberately not an integer (so no target cell is a union of
+  // whole source cells); ns always a multiple of 3 so nt is exact.
+  for (const std::size_t ns : {3u, 6u, 9u, 12u}) {
+    const std::size_t nt = ns * 5 / 3;
+    auto p = pair_of("generated:box:" + std::to_string(ns) + "x" + std::to_string(ns) + "x" +
+                         std::to_string(ns),
+                     "generated:box:" + std::to_string(nt) + "x" + std::to_string(nt) + "x" +
+                         std::to_string(nt));
+    ASSERT_TRUE(p != nullptr);
+    const auto r = fuse::build_supermesh_weights(*p->src, *p->tgt, 3);
+    ASSERT_TRUE(r.ok()) << r.error().code << ": " << r.error().message;
+    const fuse::RemapWeights& w = r.value();
+
+    std::vector<double> f(w.n_cols);
+    for (std::size_t i = 0; i < w.n_cols; ++i) {
+      const std::size_t si[3] = {i % ns, (i / ns) % ns, i / (ns * ns)};
+      const auto [x0, x1] = cell_bounds(si[0], ns);
+      const auto [y0, y1] = cell_bounds(si[1], ns);
+      const auto [z0, z1] = cell_bounds(si[2], ns);
+      f[i] = exact_mean_3d(x0, x1, y0, y1, z0, z1);
+    }
+    const std::vector<double> g = apply_map(w, f);
+
+    double l2 = 0.0;
+    for (std::size_t j = 0; j < w.n_rows; ++j) {
+      const std::size_t tj[3] = {j % nt, (j / nt) % nt, j / (nt * nt)};
+      const auto [x0, x1] = cell_bounds(tj[0], nt);
+      const auto [y0, y1] = cell_bounds(tj[1], nt);
+      const auto [z0, z1] = cell_bounds(tj[2], nt);
+      const double want = exact_mean_3d(x0, x1, y0, y1, z0, z1);
+      const double e = g[j] - want;
+      l2 += e * e * p->tgt->measure(3, j);
+    }
+    hs.push_back(1.0 / static_cast<double>(ns));
+    errs.push_back(std::sqrt(l2));
+  }
+
+  // Least-squares slope of log(error) against log(h), same as the 1D study.
+  double sx = 0, sy = 0, sxx = 0, sxy = 0;
+  const double n = static_cast<double>(hs.size());
+  for (std::size_t k = 0; k < hs.size(); ++k) {
+    const double x = std::log(hs[k]), y = std::log(errs[k]);
+    sx += x; sy += y; sxx += x * x; sxy += x * y;
+  }
+  const double order = (n * sxy - sx * sy) / (n * sxx - sx * sx);
+  std::printf("[ order 3D ] observed %.4f   finest L2 %.4e\n", order, errs.back());
+  for (std::size_t k = 0; k < hs.size(); ++k) {
+    std::printf("[ order 3D ]   h=%.5f  L2=%.6e\n", hs[k], errs[k]);
+  }
+
+  EXPECT_GT(order, 0.9) << "the 3D map does not deliver the order it claims";
   EXPECT_LT(order, 3.0) << "suspiciously high: is the pair accidentally nested?";
 }
 
@@ -1096,12 +1283,12 @@ TEST(Supermesh, BuildWeightsRefusesAnUnknownMethodOnTheSerialBackend) {
     EXPECT_TRUE(r.ok()) << "method '" << good << "': " << r.error().code << ": "
                         << r.error().message;
   }
-#if !FUSE_HAVE_MOAB
+  // In every build: the serial backend is not the MOAB one, so the
+  // high-order backend is not available to it with or without MOAB compiled in.
   plan.method = "tempest";
   const auto r = fuse::build_weights(plan, graph, backend);
   ASSERT_FALSE(r.ok());
   EXPECT_EQ(r.error().code, "E-REMAP-NOHIGHORDER") << r.error().message;
-#endif
 }
 
 TEST(Supermesh, BuildWeightsReachesTheSupermeshPathForANonMoabBackend) {
