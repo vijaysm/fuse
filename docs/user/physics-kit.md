@@ -551,11 +551,11 @@ steady reaction-diffusion problem solved with Newton-Krylov, boundary conditions
 diffusion-reaction physics module, the FE transfer point locator and its consistent/conservative/
 Galerkin-projection builders -- the Galerkin one reproducing KARMA's own `cg_transfer_accuracy_test.C`
 cases side by side with KARMA's own quoted numbers -- their measured convergence order under mesh
-refinement, and partition independence on 2 and 3 emulated ranks for all three variants, the
-Component/ImplicitComponent coupling adapter (single-rank and emulated-rank/1-2-3-rank rows), the
-Gray-Scott operator-split temporal order, and the provider-ABI participant) and, in an MPI build, the
+refinement, partition independence on 2 and 3 emulated ranks for all three variants, the
+Component/ImplicitComponent coupling adapter (single-rank and 1-2-3 emulated-rank rows), the Gray-Scott
+operator-split temporal order, and the provider-ABI participant) and, in an MPI build, the
 `parallel.physics_*` entries (including `parallel.physics_fe_transfer_mpi`, the same three
-partition-independence checks over a real communicator).
+partition-independence checks over a real communicator, and `parallel.diffusion_reaction_participant_mpi`).
 
 ## See also
 

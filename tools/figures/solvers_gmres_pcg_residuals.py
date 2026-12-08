@@ -12,8 +12,9 @@ FUSE_ENABLE_PHYSICS_KIT=ON), at commit dde28707 (branch docs-solvers):
   srun -n 2 ./solvers_gmres_pcg_driver 240 gmres_pcg_2rank.csv
   srun -n 4 ./solvers_gmres_pcg_driver 240 gmres_pcg_4rank.csv
 
-(tools/figures/drivers/gmres_pcg_residuals.cpp, linked against the
-installed FUSE via find_package(fuse-coupler)). gmres()'s own residual
+(tools/figures/drivers/gmres_pcg_residuals.cpp; the data were produced
+with a build against an installed FUSE, and the driver now also builds
+in-tree with -DFUSE_BUILD_FIGURE_DRIVERS=ON). gmres()'s own residual
 history is bit-for-bit identical at 1, 2 and 4 ranks here (its Jacobi
 preconditioner scales each owned row by its own reciprocal diagonal, no
 cross-rank communication at all, and the Arnoldi recurrence reduces the

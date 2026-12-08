@@ -200,9 +200,9 @@ The automated test suite verifies the model independently of this program:
 - With `FUSE_ENABLE_CUSPARSE` the fluid solve uses `cusolverRf` for the numeric refactorisation; the
   two triangular solves themselves run on the host, against the refactored factors, so two runs of
   the same case are bitwise identical (GitHub issue #13). The two `example.fsi_channel` ctest rows
-  stay disabled in that build for the reason in the previous point. The 480-period case in
-  `fsi_energy_diag_test.cpp` now runs under the flag and asserts bitwise agreement between two
-  independent runs of the same case.
+  stay disabled in that build until the IQN-IMVJ default is measured on a GPU (previous item). The
+  480-period case in `fsi_energy_diag_test.cpp` now runs under the flag and asserts bitwise agreement
+  between two independent runs of the same case.
 
 ## What to try next
 

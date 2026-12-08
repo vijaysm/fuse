@@ -558,22 +558,18 @@ Result<RemapWeights> build_supermesh_weights(const MeshView& src,
   // audit (`kCoverageTol` there), so the two paths reject on the same
   // threshold, and unit-testable directly (test/backend/supermesh_test.cpp).
 
-  // The broad phase moves off the nested O(n_t * n_s) box-test loop for
-  // every `dim >= 2` pair, on both execution spaces. Device uses
-  // `fuse::device::candidate_pairs` AND runs the clip itself as a device
-  // kernel, `fuse::device::clip_measures` (supermesh_clip_device.hpp, GitHub
-  // issue #15). Host uses `search::BoxIndex` (host_indexed_candidate_pairs,
-  // above) with the host `intersect()`, unless `FUSE_SUPERMESH_HOST_BRUTE_
-  // FORCE` asks for the nested loop explicitly (host_brute_force_forced,
-  // above) -- kept reachable as the reference a spatial index must
-  // reproduce (`HostIndexedCandidatesMatchBruteForceIn2DAnd3D`,
-  // supermesh_test.cpp). `dim == 1` stays on the nested loop everywhere
-  // (device_candidate_pairs's own comment states why: neither box test has
-  // an `axis1d` parameter). Every broad phase applies the IDENTICAL per-axis
-  // box test the nested loop does (`boxes_overlap`'s `dim >= 2` branch), so
-  // the candidate set and the accumulation order are unaffected by which
-  // one ran; Host mode's weights are bitwise unaffected by the Device
-  // branch existing at all.
+  // The broad phase leaves the nested O(n_t * n_s) box-test loop for every
+  // `dim >= 2` pair. Device: `fuse::device::candidate_pairs`, and the clip
+  // itself runs as `fuse::device::clip_measures` (supermesh_clip_device.hpp,
+  // GitHub issue #15), the device twin of `intersect()`. Host:
+  // `search::BoxIndex` (host_indexed_candidate_pairs, above) with the host
+  // `intersect()`, unless `FUSE_SUPERMESH_HOST_BRUTE_FORCE` asks for the
+  // nested loop (host_brute_force_forced, above), kept as the reference a
+  // spatial index must reproduce (`HostIndexedCandidatesMatchBruteForceIn2DAnd3D`,
+  // supermesh_test.cpp). `dim == 1` always takes the nested loop
+  // (device_candidate_pairs's own comment states why). Every broad phase
+  // applies the same per-axis box test as `boxes_overlap`'s `dim >= 2`
+  // branch, so the candidate set does not depend on which one ran.
   const auto space_r = search::resolve_execution_space();
   if (!space_r.ok()) return space_r.error();
   const bool device_broad_phase = space_r.value() == search::ExecutionSpace::Device && dim >= 2;

@@ -170,7 +170,8 @@ MOAB-backed meshes stay host-resident; their weights are built on the host and m
   would silently filter on the wrong axis whenever that axis is not axis 0. For dim >= 2 every
   broad phase applies the IDENTICAL per-axis box test the nested loop does, so the candidate set
   and the accumulation order into the triplet map match exactly regardless of which one ran
-  (`SupermeshDevice.OneDimensionalStaysOnHostBroadPhaseUnderDeviceToo`,
+  (`SupermeshDevice.ThreeDimensionalDeviceClipMatchesHostWithinTolerance`,
+  `SupermeshDevice.OneDimensionalStaysOnHostBroadPhaseUnderDeviceToo`,
   `Supermesh.HostIndexedCandidatesMatchBruteForceIn2DAnd3D`).
   **The clip itself also runs on the device** (GitHub issue #15, `fuse::device::clip_measures`,
   `include/fuse/backend/supermesh_clip_device.hpp`): the vendored r3d/r2d call path
