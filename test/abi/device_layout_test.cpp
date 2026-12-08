@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: BSD-3-Clause
 /// Field layout and host/device copies on a real CUDA/HIP/SYCL backend
 /// (run on a CUDA host). The existing
 /// MixedHostAndDeviceFieldsOnOneProviderConvergeThroughChannels row

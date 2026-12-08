@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: BSD-3-Clause
 """Convert the MyST documentation under docs/ into GitHub wiki pages.
 
     python3 tools/docs-to-wiki.py OUTDIR

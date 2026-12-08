@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: BSD-3-Clause
 // Graph AUTHORING, separate from PARTICIPATING. u_main.c and
 // v_main.f90 never build a fuse::CouplingGraph themselves -- they call
 // fuse_load_graph() on a YAML file and nothing else, exactly the way a

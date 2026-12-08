@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: BSD-3-Clause
 #pragma once
 
 /// Private to src/abi/. `fuse_ctx` (the opaque type `include/fuse/abi/types.h`

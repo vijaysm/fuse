@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: BSD-3-Clause
 // The remap halo's SERIAL contract -- the part of the `A-PARTITIONED` gap
 // that can be tested without a launcher.
 //

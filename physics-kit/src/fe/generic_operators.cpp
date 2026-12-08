@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: BSD-3-Clause
 // fuse_physics::fe::element_mass_matrix / element_stiffness_matrix /
 // element_transient_reaction_diffusion -- adapted from KARMA's
 // include/physics/common/generic_mass_operator.h and

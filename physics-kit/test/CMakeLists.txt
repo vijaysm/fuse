@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: BSD-3-Clause
 # physics-kit/test/ -- the skeleton's own test registration.
 #
 # Calls test/CMakeLists.txt's own fuse_add_gtest directly, with its new

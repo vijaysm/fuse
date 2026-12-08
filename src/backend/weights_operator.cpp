@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: BSD-3-Clause
 #include "fuse/backend/weights_operator.hpp"
 
 #include <cstddef>

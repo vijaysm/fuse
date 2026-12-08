@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: BSD-3-Clause
 #pragma once
 
 /// A TEST-ONLY seam, never installed and not part of the frozen ABI

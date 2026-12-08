@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: BSD-3-Clause
 """A coupled run that writes a restart point and resumes it to the identical state.
 
 Run this after building pfuse (docs/user/python.md, "Build and install"): put the build's

@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: BSD-3-Clause
 // physics.fe_quadrature -- ported from the quadrature-exactness portions of
 // KARMA's fe_test.C/fe_face_test.C. Verifies exact integration of
 // monomials up to the rule's declared degree, with a round-off TOLERANCE

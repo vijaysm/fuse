@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: BSD-3-Clause
 // Plan step 2 ("Multirate implicit coupling of U and V"): U and V, on the
 // SAME structured grid, coupled through fuse::WindowCoupler at independent
 // time steps -- both ways, implicitly (iterated to convergence within each

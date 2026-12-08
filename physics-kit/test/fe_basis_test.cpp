@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: BSD-3-Clause
 // physics.fe_basis -- ported from KARMA's basis_test.C (the registry and
 // metadata-consistency portions), plus the orientation-metadata tests,
 // Prism/Pyramid registry coverage, and the regression for the

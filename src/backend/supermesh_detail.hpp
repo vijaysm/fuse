@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: BSD-3-Clause
 #pragma once
 
 // PRIVATE to src/backend/: not under include/fuse/, because nothing outside

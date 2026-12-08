@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: BSD-3-Clause
 /// Restart (docs/dev/restart.md): the Brusselator Runner round trip at
 /// tier 0 (no MPI), proving the restart contract against the one example
 /// of the four that genuinely exercises Form A's own generality (docs/dev/

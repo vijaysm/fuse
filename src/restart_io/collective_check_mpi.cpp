@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: BSD-3-Clause
 /// See include/fuse/restart_io/collective_check_mpi.hpp's own header
 /// comment for the design and why
 /// an int (MPI_Comm_c2f handle), not MPI_Comm, crosses the public

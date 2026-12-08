@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: BSD-3-Clause
 """Enforce the invariants that a grep can check: I1, I6, and the output rule.
 
 I1  no floating-point time crosses an ABI

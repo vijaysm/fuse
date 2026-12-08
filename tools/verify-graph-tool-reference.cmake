@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: BSD-3-Clause
 # Runs brusselator_graph_tool with the committed
 # reference layout's own arguments and requires its output to be BYTE FOR
 # BYTE identical to the committed reference YAML, so the committed text

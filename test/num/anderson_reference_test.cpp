@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: BSD-3-Clause
 // A dense, from-scratch, TEST-ONLY reference implementation of Anderson
 // acceleration Type II (window m, mixing parameter 1, least squares via Eigen's
 // ColPivHouseholderQR on the residual-difference matrix, no column

@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: BSD-3-Clause
 #include "fuse/runtime/window_coupler.hpp"
 
 #include <algorithm>

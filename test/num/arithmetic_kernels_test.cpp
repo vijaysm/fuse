@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: BSD-3-Clause
 // The arithmetic kernels for double-double and quad-double fields on every enabled
 // execution space.
 //

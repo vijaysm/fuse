@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: BSD-3-Clause
 // The client side of test/num/universal_oracle.cpp, shared by the tests that compare
 // fuse::num types with stillwater-sc/universal (dd_universal_test.cpp,
 // posit_universal_test.cpp): a binary file of records goes to the oracle program and a

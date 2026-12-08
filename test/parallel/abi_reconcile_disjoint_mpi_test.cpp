@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: BSD-3-Clause
 // Two externally-driven components on DISJOINT rank sets, each calling
 // begin_step()/end_step() a DIFFERENT NUMBER OF TIMES. A reconciliation
 // that lands every rank on ONE shared communicator deadlocks on the call

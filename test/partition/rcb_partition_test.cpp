@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: BSD-3-Clause
 // test/partition/rcb_partition_test.cpp -- typed over EnabledExecutionSpaces
 // (fuse_test_main.hpp). Verifies fuse::partition::rcb_partition against the
 // serial oracle (rcb_oracle.hpp) at the base build configuration (comm == kNullComm, i.e. the

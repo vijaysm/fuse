@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: BSD-3-Clause
 // "Distributed rows and the exact transpose". Exercises `fuse::build_distributed_interp_rows`,
 // `apply_distributed_H` and `apply_distributed_HT`
 // (nodal_remap_distributed.hpp) directly -- not yet through the Runner, see

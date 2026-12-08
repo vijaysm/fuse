@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: BSD-3-Clause
 // fuse_physics::fe::FEBase -- adapted from KARMA's karma_fe_base.h/.C.
 // See fe_base.hpp's header comment for the mesh/quadrature decoupling and
 // scope.

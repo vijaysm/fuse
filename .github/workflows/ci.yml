@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: BSD-3-Clause
 name: ci
 
 on:
@@ -23,7 +24,13 @@ jobs:
       # ASCII-only rule: every tracked source file decodes as pure ASCII
       # except *.md (reviewed by eye) and upstream/ (vendored, not edited). Static, sub-second, no build.
       - run: python3 tools/check-ascii.py
+      # Licence rule: every project source outside upstream/ carries
+      # `SPDX-License-Identifier: BSD-3-Clause` in its first lines.
+      - run: python3 tools/check-spdx.py
       - run: python3 tools/check-throws-labels.py
+      # The C ABI headers and the Fortran module are generated from
+      # include/fuse/abi/entries.def; a hand edit or a forgotten --write fails here.
+      - run: python3 tools/gen-abi.py --check
       # Byte-identity of upstream/ against the manifest (invariant I8). The
       # stronger --parents form needs the parent repositories and runs locally.
       - run: python3 tools/verify-import.py

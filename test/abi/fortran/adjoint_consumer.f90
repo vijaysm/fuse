@@ -1,3 +1,4 @@
+! SPDX-License-Identifier: BSD-3-Clause
 ! The reverse sweep through the Fortran participant interface. Drives the same "upstream" -> "downstream" coupling as
 ! consumer.f90 for a few periods, the upstream component stepping
 !

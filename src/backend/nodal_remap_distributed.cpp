@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: BSD-3-Clause
 #include "fuse/backend/nodal_remap_distributed.hpp"
 
 #include "fuse/base/config.hpp"

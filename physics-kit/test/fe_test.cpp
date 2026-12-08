@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: BSD-3-Clause
 // physics.fe_test -- ported from KARMA's fe_test.C (the volume-
 // integration portions). Exercises FEBase against a real mesh element
 // (fuse_physics::spatial::Mesh's native Hex8 generate_box), the one

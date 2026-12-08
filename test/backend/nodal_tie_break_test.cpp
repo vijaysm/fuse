@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: BSD-3-Clause
 // The deterministic, global-id tie-break
 // for a point exactly on a shared face/edge/vertex, exercised at EVERY
 // boundary vertex of a structured mesh across several resolutions, cross-

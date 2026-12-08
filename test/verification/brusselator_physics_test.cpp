@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: BSD-3-Clause
 // Brusselator physics: the Toy's own closed-form
 // invariants (VERIFICATION.md / tests/numerical_tests.cpp), ported onto
 // this example's FUSE-native-mesh-backed physics

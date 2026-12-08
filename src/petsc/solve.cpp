@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: BSD-3-Clause
 // src/petsc/solve.cpp -- fuse::petsc::solve(), the SNES driver
 // (fuse/petsc/solve.hpp's own header comment has the design; this file's
 // own doc comment on the implementation lives at each mapping below,

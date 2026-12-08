@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: BSD-3-Clause
 // The one-rank, no-MPI-symbol-touched Reducer and GhostExchanger
 // (comm.hpp's own header comment): always compiled, the reference every
 // other implementation's one-participant behaviour must agree with.

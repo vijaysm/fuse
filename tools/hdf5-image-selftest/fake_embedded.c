@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: BSD-3-Clause */
 /* Stands in for an HDF5 implementation embedded inside another library
  * (issue #16's real-world case: an earlier MOAB install defined H5open and
  * about 3600 other H5* symbols directly in libMOAB, with no libhdf5

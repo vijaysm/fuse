@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: BSD-3-Clause
 // Demo B consumer driver. See
 // producer_main.cpp's own comment -- the same reasoning applies here.
 //

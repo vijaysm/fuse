@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: BSD-3-Clause
 // linalg.comm -- fuse::linalg::Reducer's int64_t allgather overload
 // (used by physics-kit's fe::DofMap/
 // AlgebraicSystem): an allgather moves bytes, not arithmetic,

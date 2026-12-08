@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: BSD-3-Clause
 // physics.spatial_mesh -- ported from the mesh-topology portions of
 // KARMA's mesh_test.C.
 //

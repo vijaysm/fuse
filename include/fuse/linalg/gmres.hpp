@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: BSD-3-Clause
 #pragma once
 
 /// Right-preconditioned GMRES(m): modified Gram-Schmidt Arnoldi, Givens

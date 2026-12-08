@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# SPDX-License-Identifier: BSD-3-Clause
 # tools/probe-hdf5-images-selftest.sh -- exercises the H5open-image check
 # tools/probe-hdf5-images.c and tools/probe-hdf5-images.sh added for issue
 # #16, WITHOUT needing a real MOAB/LowFive/HDF5 install: the question under

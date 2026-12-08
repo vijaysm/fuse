@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: BSD-3-Clause
 /// (docs/dev/restart.md Section 11): the refusals that
 /// can only be reached by corrupting a file -- `fuse::restart_io`'s own
 /// typed-field metadata is INTERNALLY CONSISTENT by construction on

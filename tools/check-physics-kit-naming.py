@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: BSD-3-Clause
 """Refuse a KARMA* type prefix, a karma_ file prefix or a .C extension under
 physics-kit/.
 

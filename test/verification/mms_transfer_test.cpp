@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: BSD-3-Clause
 // Spec Section 10 level 4: the first coupled run measured against an
 // analytic answer.
 //

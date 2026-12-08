@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: BSD-3-Clause
 // fuse_physics::fe::GeometryMap -- adapted from KARMA's
 // karma_geometry_map.h/.C. See geometry_map.hpp's header comment for scope.
 

@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: BSD-3-Clause
 // test/search/box_index_test.cpp -- BoxIndex against a brute-force reference
 // in 1D, 2D and 3D; shared faces/vertices; k-nearest; the empty index.
 

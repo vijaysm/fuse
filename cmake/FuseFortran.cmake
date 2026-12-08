@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: BSD-3-Clause
 # Optional Fortran language enablement for the participant binding ffuse
 # (docs/dev/abi-design.md, "Fortran: ffuse"; docs/user/fortran.md).
 #

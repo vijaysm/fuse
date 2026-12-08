@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: BSD-3-Clause
 #pragma once
 
 /// An exact distributed direct solver for `A = I - coefficient * L_h`, `L_h`

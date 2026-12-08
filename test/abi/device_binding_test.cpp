@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: BSD-3-Clause
 // Rank-to-device binding (docs/dev/device-resident-arcs.md):
 // `fuse::abi::resolve_device_id()` is pure arithmetic, tested here with a
 // mocked device count as well as the real one -- a single-GPU host

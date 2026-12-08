@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# SPDX-License-Identifier: BSD-3-Clause
 # The host-run driver behind
 # parallel.connect.mpmd.* and parallel.connect.accept.*.
 #

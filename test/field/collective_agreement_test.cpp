@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: BSD-3-Clause
 // fuse/field/collective_agreement.hpp at tier 0: the pure parts of the
 // agreement (the message every rank carries, the Failure it is packed into,
 // and the defaults of Failure's provenance fields) are pinned exactly, so the

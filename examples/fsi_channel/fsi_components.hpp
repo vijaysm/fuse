@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: BSD-3-Clause
 #pragma once
 
 /// The two `fuse::Component`s of the FSI channel: a beam and a fluid,

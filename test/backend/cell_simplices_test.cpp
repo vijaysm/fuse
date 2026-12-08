@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: BSD-3-Clause
 // The decompositions, checked as geometry rather than read as tables.
 //
 // A wrong table does not fail loudly: the clipping kernel still runs, the

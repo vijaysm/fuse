@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: BSD-3-Clause
 // The CONTROL for compile_fail_dangling_span.cpp: the same shape, written the
 // way U6 permits. It must compile, which is what proves the other file's
 // failure is the deleted overload and not a broken include or a typo.

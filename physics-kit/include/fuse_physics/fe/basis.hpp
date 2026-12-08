@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: BSD-3-Clause
 #pragma once
 
 /// Geometry-independent scalar finite-element bases, adapted from KARMA's

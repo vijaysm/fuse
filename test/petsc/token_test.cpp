@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: BSD-3-Clause
 // fuse::petsc::MffdToken/make_assembled_token -- the PETSc-backed
 // fuse::LinearizationToken pair (fuse/petsc/token.hpp). Mirrors
 // test/num/newton_krylov_test.cpp's own Mffd.* section: the SAME

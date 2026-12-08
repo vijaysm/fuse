@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: BSD-3-Clause
 #include <optional>
 
 #include "fuse/schedule/buffers.hpp"

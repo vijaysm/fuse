@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: BSD-3-Clause
 // Restart-to-disk bindings (docs/dev/python-surface.md, "Restart"; docs/dev/restart.md). A
 // separate binding file from component_bindings.cpp because these types bring in a dependency
 // (fuse::restart_io, gated by FUSE_ENABLE_HDF5) the rest of pfuse does not need -- the module

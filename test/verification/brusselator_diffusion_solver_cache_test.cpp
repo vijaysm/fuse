@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: BSD-3-Clause
 // `DiffusionSolver::factor(dt, diffusion, extra_diagonal)` takes
 // `diffusion` as a per-call argument, so all three implementations
 // (`DirectDiffusionSolver`, `SchurDiffusionSolver`, `KrylovDiffusionSolver`,

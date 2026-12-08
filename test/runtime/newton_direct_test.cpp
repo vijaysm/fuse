@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: BSD-3-Clause
 /// The direct-residual-path test:
 /// `NewtonConfig::residual_path = Advance|Direct`. Same two-fixture
 /// convention test/runtime/newton_norm_test.cpp's own top comment

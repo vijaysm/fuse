@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: BSD-3-Clause
 // physics-kit/test/physics_dof_map_mpi_test.cpp --
 // fuse_physics::fe::DofMap's own ghost resolution (pass 3 of its
 // constructor, dof_map.cpp) over a REAL multi-rank partition with

@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: BSD-3-Clause
 // ABI-C-CONSUMER's in-process half (build-evidence/abi-matrix.toml): the
 // SAME two-component, lag(1) graph main.c drives through fuse_coupler_abi(),
 // here driven directly through fuse::Runner -- no ABI, no C at all. Built

@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: BSD-3-Clause
 /// The residual/linearisation seam: fuse::ImplicitComponent,
 /// fuse::LinearizationToken and Component::implicit() themselves --
 /// test/model/newton_capability_test.cpp covers the model-level capability

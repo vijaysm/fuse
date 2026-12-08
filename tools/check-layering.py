@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: BSD-3-Clause
 """Enforce invariant I7 and the layering rule: dependencies point down only.
 
 Run from the repository root. Exits non-zero with a report of every violation,

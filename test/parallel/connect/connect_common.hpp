@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: BSD-3-Clause
 #pragma once
 
 // Shared by connect_a.cpp and connect_b.cpp. Both executables build the

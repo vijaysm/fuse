@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: BSD-3-Clause
 // fuse::num::dd and fuse::num::qd against stillwater-sc/universal's dd and qd
 //. Universal is the
 // reference implementation the two types are measured against; it is host only and

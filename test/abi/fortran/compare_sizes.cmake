@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: BSD-3-Clause
 # Driver for the "abi.fortran_sizes" ctest entry (ABI-FORTRAN-SIZES,
 # build-evidence/abi-matrix.toml). ctest's add_test COMMAND runs one program
 # with no shell redirection available; this `cmake -P` script runs

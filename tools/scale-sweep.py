@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: BSD-3-Clause
 """Sweep fuse_example_layout_driver over rank counts and processor-set shapes.
 
 Runs the processor-layout driver (examples/layout_driver/main.cpp) once per

@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: BSD-3-Clause
 // physics-kit/test/physics_mesh_mpi_test.cpp -- fuse_physics::spatial::Mesh
 // bound to a REAL multi-rank fuse::backend::NativeMeshView over
 // MPI_COMM_WORLD, the collective twin of physics-kit/test/spatial_mesh_

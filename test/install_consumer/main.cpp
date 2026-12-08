@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: BSD-3-Clause
 // Links only fuse::base -- the layer with no PRIVATE third-party dependency
 // that a fetched-not-installed package (yaml-cpp, r3d) would leave
 // unresolved at final link (cmake/fuse-couplerConfig.cmake.in explains why).

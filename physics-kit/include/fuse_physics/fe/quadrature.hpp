@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: BSD-3-Clause
 #pragma once
 
 /// Finite-element quadrature rules, adapted from KARMA's karma_quadrature.h

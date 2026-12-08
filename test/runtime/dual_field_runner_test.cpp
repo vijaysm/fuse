@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: BSD-3-Clause
 // A field of forward-mode dual numbers through the Runner and a real remap
 //: the gradient that
 // arrives equals the remap of the gradient, bitwise, because a field of dual

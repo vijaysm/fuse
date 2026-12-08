@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: BSD-3-Clause
 #include "fuse/runtime/collective_trace.hpp"
 
 #include <fmt/format.h>

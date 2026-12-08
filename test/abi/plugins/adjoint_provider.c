@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: BSD-3-Clause */
 /* A provider plugin with an adjoint, for test/abi/adjoint_plugin_test.cpp: a pure-C implementation
  * of the linear step the Runner's own adjoint test uses,
  *

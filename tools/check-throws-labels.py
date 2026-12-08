@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: BSD-3-Clause
 """Every gtest source that asserts an exception is raised must be registered
 with THROWS, so the no-exceptions CI leg (ctest -LE throws) skips it.
 

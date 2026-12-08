@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: BSD-3-Clause
 // Tier-0 probe: what happens TODAY when a two-way coupling between two
 // components on DIFFERENT clocks is placed inside one iteration region?
 //

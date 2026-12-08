@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: BSD-3-Clause
 #pragma once
 
 /// A box-shaped computational domain descriptor, adapted from KARMA's

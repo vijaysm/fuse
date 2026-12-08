@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: BSD-3-Clause
 // Every tolerance below is DERIVED and printed next to the assertion that uses it
 // (the project's own standing rule): the convergence-order bound comes from the
 // least-squares fit's own standard error on the slope, not a number chosen after a

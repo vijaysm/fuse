@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: BSD-3-Clause
 // The derivative gate
 // (docs/dev/derivative-gate.md, include/fuse/linalg/derivative_gate.hpp)
 // applied to reaction_diffusion_physics.hpp's own inner Jacobian --

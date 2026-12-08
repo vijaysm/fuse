@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: BSD-3-Clause
 #pragma once
 
 /// A preconditioner is the same shape as a `LinearOperator` (operator.hpp):

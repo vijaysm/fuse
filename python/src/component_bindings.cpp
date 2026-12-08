@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: BSD-3-Clause
 // fuse.Component (the Python-facing base class) and ForwardingComponent (the bridge into
 // fuse::Component), StepContext, RunnerConfig, RunStats, and Session (owns a graph copy +
 // registry + fuse::Runner, mirroring upstream soma.Session -- docs/dev/python-surface.md).

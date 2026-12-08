@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: BSD-3-Clause
 // Tier 1: fuse::linalg::pcg/gmres (both header-only
 // templates -- include/fuse/linalg/{pcg,gmres}.hpp) over a REAL
 // MPI_COMM_WORLD, exercising make_mpi_reducer/make_mpi_exchanger

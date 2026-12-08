@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: BSD-3-Clause
 // Spec Section 8.2's lockstep fast path.
 //
 // Lockstep is an *optimisation*, not a second set of semantics. Section 8.1 makes

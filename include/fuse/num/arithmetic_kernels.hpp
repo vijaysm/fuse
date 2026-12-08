@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: BSD-3-Clause
 #pragma once
 
 /// The kernels that do arithmetic on Arithmetic field values (double-double and

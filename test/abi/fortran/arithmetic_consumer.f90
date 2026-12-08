@@ -1,3 +1,4 @@
+! SPDX-License-Identifier: BSD-3-Clause
 ! Double-double values and a forward-mode gradient through the Fortran participant interface
 !. Drives the same "upstream" ->
 ! "downstream" coupling as consumer.f90, over two channels:

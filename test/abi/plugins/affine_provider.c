@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: BSD-3-Clause */
 /* A provider plugin for test/abi/conformance_test.cpp: a faithful, pure-C
  * reimplementation of test/abi/participant_test.cpp's own AffineComponent
  * (lines ~106-168 there), used so checkpoint/restore through a mixed

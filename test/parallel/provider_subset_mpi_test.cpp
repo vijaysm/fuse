@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: BSD-3-Clause
 // A plugin on a rank subset: the `LaunchMode::Plugin` component is placed
 // on a STRICT SUBSET of a real multi-rank base communicator and this file
 // confirms both halves: the hosting rank(s) actually call through the

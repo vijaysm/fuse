@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: BSD-3-Clause
 // fuse::num::solve(), the native Jacobian-free Newton-Krylov coupler.
 //
 // WHAT EACH SECTION CHECKS, one per mechanism.

@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: BSD-3-Clause
 // Tier-0 unit tests for include/fuse/transport/connect.hpp: everything that
 // does not need a second process (so it needs no working MPI launcher).
 // `connect()` itself is exercised

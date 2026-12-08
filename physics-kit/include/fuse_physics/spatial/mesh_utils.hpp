@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: BSD-3-Clause
 #pragma once
 
 /// Mesh boundary-extraction helpers, adapted from KARMA's

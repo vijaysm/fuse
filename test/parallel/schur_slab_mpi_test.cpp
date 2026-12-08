@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: BSD-3-Clause
 // Tier 1: fuse::linalg::SchurSlabSolver and
 // Reducer::allgather's real MPI implementation (src/linalg/comm_mpi.cpp),
 // over a REAL MPI_COMM_WORLD at 2 and 3 ranks.

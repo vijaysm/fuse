@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: BSD-3-Clause
 #pragma once
 
 /// Mesh-bound finite-element evaluator: basis values, physical gradients

@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: BSD-3-Clause
 // The native mesh's generated sources and its file round trip. Global
 // conservation across a simulated multi-rank build (each rank's own slice,
 // summed) is the load-bearing property: it is what migration's tests will

@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: BSD-3-Clause
 #pragma once
 
 /// A native, Jacobian-free Newton-Krylov (JFNK) coupler on

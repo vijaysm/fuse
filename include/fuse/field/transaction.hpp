@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: BSD-3-Clause
 #pragma once
 
 /// Staged, all-or-nothing field updates over the existing `fuse::FieldRef`/

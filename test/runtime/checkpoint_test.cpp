@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: BSD-3-Clause
 #include <gtest/gtest.h>
 #include <fuse/ir/lowering.hpp>
 #include <fuse/model/iteration.hpp>

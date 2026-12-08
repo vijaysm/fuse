@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: BSD-3-Clause
 // 2D Stokes channel with an Euler-Bernoulli wall beam, strongly coupled
 // through FUSE's implicit coupling group on a non-matching 1D interface (consistent
 // H, conservative H^T). docs/user/fsi-channel.md carries the full model,

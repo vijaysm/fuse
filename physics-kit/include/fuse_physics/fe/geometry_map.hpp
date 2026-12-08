@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: BSD-3-Clause
 #pragma once
 
 /// Isoparametric element geometry (reference-to-physical map, Jacobian,

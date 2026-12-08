@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: BSD-3-Clause
 """Driving a real coupled run from Python through fuse::Runner.
 
 Transplanted from upstream soma's SessionDrivesPythonPeers (spec section 6: a Python class is a

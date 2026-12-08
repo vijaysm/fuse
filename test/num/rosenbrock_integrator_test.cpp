@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: BSD-3-Clause
 // GRK4A's embedded "d prime" row could be re-derived from Kaps & Rentrop 1979
 // (Numer. Math. 33, 55-68). The paper itself IS locatable (numerik.mi.fu-berlin.de's
 // own scanned reproduction), but its numeric table was not reliably extractable to

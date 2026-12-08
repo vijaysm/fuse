@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: BSD-3-Clause
 // Time windows: a window-scoped iteration region's field transfers
 // compile through the ORDINARY per-channel rule (Remap/Transport/Epoch,
 // src/ir/rules_channel.cpp) at the window's own clock, unchanged, carrying

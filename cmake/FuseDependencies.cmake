@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: BSD-3-Clause
 # FUSE dependency resolution, one tier at a time.
 #
 # Policy: USE WHAT IS INSTALLED. Every dependency is resolved

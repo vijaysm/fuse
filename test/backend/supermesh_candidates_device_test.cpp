@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: BSD-3-Clause
 // fuse::device::candidate_pairs (include/fuse/backend/supermesh_candidates_
 // device.hpp): the box-overlap broad phase build_supermesh_weights's own
 // brute-force loop performs today, as a Kokkos device kernel. No function
