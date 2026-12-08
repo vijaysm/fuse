@@ -1443,12 +1443,11 @@ own numerics may legitimately differ at the solve's own floating-point tolerance
 bit (the same rule [](restart.md) states for the C++ side). `python/examples/
 restart_roundtrip.py` is a complete, runnable program built on this.
 
-A recursive private state fed by a value an ORDINARY (non-iteration) channel delivers is not
-yet proven to survive a restart: the delivery itself is staged in a Runner-owned buffer that
-`write_restart_point()`/`restore_restart_point()` do not save, identically to a C++ driver --
-see [](restart.md)'s own limitations list. Recurse on `ctx` and the component's own prior
-state (as `restart_roundtrip.py`'s `Consumer` does), not on a delivered value, until that gap
-is closed.
+The value a channel delivered at the end of the last period before the restart point, which a
+consumer reads in its first `advance()` after it, is saved with the point and restored into the
+consumer's Requires array, so a consumer need not checkpoint that array itself
+([](restart.md), "What a restart point holds"). `restart_roundtrip.py`'s `Consumer` folds its
+delivered input into its own state and saves only that state.
 
 ## Running under MPI
 

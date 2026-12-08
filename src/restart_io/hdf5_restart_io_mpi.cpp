@@ -403,6 +403,20 @@ class CollectivePointWriterImpl final : public PointWriter, public RestartWriter
     return it->second;
   }
 
+  /// finish() checks every field's ids across the whole communicator.
+  [[nodiscard]] bool spans_ranks() const override { return true; }
+
+  Result<std::int64_t> scope_total(std::int64_t local_count) override {
+    std::int64_t total = 0;
+    if (MPI_Allreduce(&local_count, &total, 1, MPI_INT64_T, MPI_SUM, comm_) !=
+        MPI_SUCCESS) {
+      return Failure{"E-RESTART-HDF5",
+                     "scope_total: MPI_Allreduce failed while summing a "
+                     "field's row counts"};
+    }
+    return total;
+  }
+
   Result<void> finish() override {
     const Result<void> check =
         collective_duplicate_and_coverage_check(MPI_Comm_c2f(comm_), local_ids_,

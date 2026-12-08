@@ -171,3 +171,18 @@ def test_write_restart_point_before_initialize_refuses():
     session = pfuse.Session(build_graph())
     with pytest.raises(pfuse.InvalidArgument):
         session.write_restart_point("/tmp/never.h5", pfuse.rational(0), 0)
+
+
+def test_restart_roundtrip_example_reproduces_a_delivered_input(tmp_path):
+    """python/examples/restart_roundtrip.py's Consumer folds the value its channel delivered
+    into its own state and saves only that state: the restart point must carry the delivered
+    value itself (issue #34)."""
+    import subprocess
+    import sys
+
+    example = os.path.join(os.path.dirname(__file__), os.pardir, "examples",
+                           "restart_roundtrip.py")
+    env = dict(os.environ, TMPDIR=str(tmp_path))
+    done = subprocess.run([sys.executable, example], env=env, capture_output=True, text=True)
+    assert done.returncode == 0, done.stdout + done.stderr
+    assert "consumer.state bit-identical: True" in done.stdout

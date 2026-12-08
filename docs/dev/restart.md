@@ -1122,23 +1122,47 @@ why, when the variable is absent.
   narrowing int-to-float conversion does not exist. `Bool` interconverts only with itself.
 - **Not yet built.** The XDMF sidecar (Section 5) and the NetCDF-UGRID writer (Section 6) are
   designed but not implemented.
-- **An ordinary explicit channel's one-period delivery lag does not survive a restart.**
-  Measured directly while building the `pfuse` restart example (`python/examples/
-  restart_roundtrip.py`): an unlagged, unaccelerated `add_channel()` between two components on
-  the SAME clock delivers "what the previous period produced" (docs/user/python.md's own
-  phrasing), which is a Runner-owned staging value, not the registered `Provides` array
-  itself -- `Transport`/`Epoch`'s own intermediate, the same class of state Section 1's
-  inventory already flags for iteration regions and window couplers, just not previously
-  measured for a PLAIN channel. A restored Runner starts that buffer exactly as a brand-new
-  one does (empty/zero, the same value period 0 of any fresh run delivers), regardless of
-  what `write_restart_point()`/`restore_restart_point()` already correctly restored into the
-  registered field. Consequence: a component whose recursive private state is fed by THIS
-  KIND of delivered value (rather than only by `ctx` and its own prior state) is not proven
-  to restart bit-identically, and should not be assumed to -- the gap is in `fuse::Runner`
-  itself, identical for a C++ driver, not introduced or fixable by the Python binding. No
-  existing C++ restart test (dn_heat, Brusselator) exercises this shape, because every one
-  uses either an iteration region (whose accelerator memory IS restored) or a component whose
-  own recursion does not read its delivered input. Filed here as a design gap for a future
-  fix (priming the delivery buffer from the registered Provides array at `initialize()` time
-  when a restored run is detected, or saving it as part of `write_restart_fields()`), not
-  attempted in this revision.
+- **Delivered values are keyed by mesh global id.** `Runner::write_restart_fields()` saves each
+  consumer's delivered Requires array (Section 9.5) under the global ids of the consumer's
+  placed view. A region naming an entity set has no such ids: a restart point refuses it with
+  `E-RESTART-DELIVERY-UNKEYED` unless the consumer saves that field itself under its graph name.
+
+### 9.5 Delivered values
+
+A channel's Sink writes the consumer's Requires array at the end of a period, and the consumer
+reads it in its first `advance()` of the next one. That array is component memory, aliased by
+the Sink's output arc (`plan_buffers()` marks every Sink output component-owned), not a
+Transport or Epoch intermediate: those are filled and consumed within one execution of the
+chain. Nothing obliged a component to checkpoint it, so before issue #34 a restored run's first
+period read whatever the fresh component held (zeros, for `restart_roundtrip.py`).
+
+`Runner::Impl::write_deliveries()` now saves each component-owned Sink output, other than a
+window-import Sink, as `__delivery/<component>/<field>`.
+
+- **Keys.** The rows are keyed by the global ids of the consumer's placed view, at the
+  region's dimension, or at dimension 0 for a nodal field.
+- **Which rows.** A writer whose id check spans ranks (`RestartWriter::spans_ranks()`, the
+  collective HDF5 writer) receives owned rows only. A per-rank writer receives every local
+  row, so a restore at the same rank count gets its ghosts back from its own file.
+- **Declared size.** It comes from `RestartWriter::scope_total()`, which is an `MPI_Allreduce`
+  for the collective writer. Every rank makes the same calls for every delivery, whether or
+  not it hosts the consumer, so the collective writer's collectives match.
+- **Skipped deliveries.** A delivery whose consumer already records that field under its graph
+  name is skipped. The ranks agree on the skip through the same `scope_total()`.
+- **Restore.** `restore_deliveries()` reads every local row back by id after the components'
+  `read_restart()`. A Storage-typed field is rounded into the component's array as the Sink
+  does. A Relax output feeding the Sink directly gets its previous iterate set to the
+  restored value.
+- **When the list is built.** The list of deliveries is resolved in `setup()`, while the
+  operator DAG is in hand. The Runner keeps only a reference to the DAG, which a caller may
+  release after `initialize()`.
+
+`runtime.restart_delivery` restarts across an identity channel and a transported one through
+an in-memory point and compares bit for bit with an uninterrupted run. It also checks that a
+consumer that saves its own input is not saved twice, and that a point missing the delivery
+refuses by name. `restart-delivery-not-saved` and `restart-delivery-not-restored`
+(`build-evidence/mutations/restart.toml`) are killed by it.
+
+Not covered: carried state inside a chain that is not the Sink output, namely a Relax iterate
+that does not feed the Sink directly, an Accumulate's partial sums, and a space-time
+Interpolate's history.

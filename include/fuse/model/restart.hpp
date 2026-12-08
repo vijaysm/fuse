@@ -263,6 +263,25 @@ class RestartWriter {
   /// restart points (a fresh `RestartWriter` instance is used per point).
   virtual Result<std::vector<std::int64_t>> recorded_ids(
       std::string_view qualified_name) const = 0;
+
+  /// Whether `finish_point()`'s id check spans several ranks, i.e. every
+  /// rank's rows of one field share one id space and one declared global
+  /// size. False (the default) for a writer whose check is this rank's
+  /// alone, such as the per-rank HDF5 writer. A caller that holds ghost
+  /// copies of rows another rank owns must put only its owned rows to a
+  /// writer for which this is true, or the ids repeat across ranks.
+  [[nodiscard]] virtual bool spans_ranks() const { return false; }
+
+  /// The `declared_global_size` to pass for a field of which this rank
+  /// puts `local_count` rows: `local_count` itself for a writer that does
+  /// not span ranks, the sum over every rank of its scope for one that
+  /// does. COLLECTIVE for a writer that spans ranks, so every rank of its
+  /// scope calls it the same number of times in the same order. Exists for
+  /// the Runner's own delivery datasets (`Runner::write_restart_fields()`),
+  /// whose sizes no component declares.
+  virtual Result<std::int64_t> scope_total(std::int64_t local_count) {
+    return local_count;
+  }
 };
 
 /// The read side of `RestartWriter`. `get_field()` asks for exactly the
@@ -393,6 +412,10 @@ class QualifyingRestartWriter final : public RestartWriter {
   Result<std::vector<std::int64_t>> recorded_ids(
       std::string_view name) const override {
     return inner_.recorded_ids(qualify(name));
+  }
+  [[nodiscard]] bool spans_ranks() const override { return inner_.spans_ranks(); }
+  Result<std::int64_t> scope_total(std::int64_t local_count) override {
+    return inner_.scope_total(local_count);
   }
 
  private:

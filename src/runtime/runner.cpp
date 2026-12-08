@@ -3734,6 +3734,12 @@ Result<void> Runner::Impl::attach_comm_graphs() {
 #endif
 }
 
+namespace {
+Result<std::vector<detail::DeliveryArc>> delivery_arcs(
+    const CouplingGraph& graph, const OperatorDAG& dag,
+    const std::vector<detail::Slot>& slots);
+}  // namespace
+
 Result<void> Runner::Impl::setup(ComponentSet& components,
                                  FieldRegistry& registry) {
   // `config.execution_space` and `DeviceExecSpace` are resolved purely
@@ -3864,6 +3870,15 @@ Result<void> Runner::Impl::setup(ComponentSet& components,
   // (E-ITER-NOCONVERGE, E-ITER-MAXITER, E-ITER-NOROLLBACK).
   r = resolve_regions(components, registry);
   if (!r.ok()) return r;
+
+  // The deliveries a restart point saves (write_deliveries()), resolved
+  // while the DAG is in hand: the Runner holds only a reference to it, which
+  // a caller may let go once initialize() has returned.
+  {
+    Result<std::vector<detail::DeliveryArc>> d = delivery_arcs(graph, dag, slots);
+    if (!d.ok()) return d.error();
+    deliveries = std::move(d.value());
+  }
 
   // docs/dev/device-resident-arcs.md: with every consumer of every
   // arc now known (instructions, regions, windows, constrains), move the
@@ -6723,6 +6738,190 @@ bool Runner::take_restart_point_request() noexcept {
   return requested;
 }
 
+namespace {
+
+/// Every Sink whose output aliases a component's Requires array, in node
+/// order, which is the same on every rank. The window-import Sink is not
+/// one: its K-wide output is coupler-owned and reprime_window_import_after_
+/// restore() rebuilds it.
+Result<std::vector<detail::DeliveryArc>> delivery_arcs(
+    const CouplingGraph& graph, const OperatorDAG& dag,
+    const std::vector<detail::Slot>& slots) {
+  std::vector<detail::DeliveryArc> out;
+  std::unordered_set<std::uint32_t> seen;
+  for (std::uint32_t i = 0; i < dag.node_count(); ++i) {
+    const Node& n = dag.node(NodeId{i});
+    if (n.kind != OpKind::Sink || !n.output.valid() || n.attrs.window_import_sink) {
+      continue;
+    }
+    const std::uint32_t arc = n.output.value();
+    if (arc >= slots.size() || !slots[arc].owned_by_component) continue;
+    if (!seen.insert(arc).second) continue;
+    const auto dot = n.label.find('.');
+    const std::optional<ComponentId> cid =
+        dot == std::string::npos ? std::nullopt
+                                 : graph.find_component(n.label.substr(0, dot));
+    const std::optional<FieldId> fid =
+        cid.has_value() ? graph.find_field(*cid, n.label.substr(dot + 1))
+                        : std::nullopt;
+    if (!fid.has_value()) {
+      return Failure{"E-RESTART-INTERNAL",
+                     "delivery_arcs: Sink '" + n.label +
+                         "' does not name a component's field"};
+    }
+    detail::DeliveryArc d;
+    d.arc = arc;
+    d.consumer = *cid;
+    d.field = *fid;
+    d.qualified = graph.component(*cid).name + "/" + graph.field(*fid).name;
+    // A Relax feeding the Sink directly carries its last output as its
+    // previous iterate, which is the delivered value itself.
+    if (n.inputs.size() == 1 && n.inputs[0].valid()) {
+      const NodeId producer = dag.arc(n.inputs[0]).producer;
+      if (producer.valid() && dag.node(producer).kind == OpKind::Relax) {
+        d.relax_arc = n.inputs[0].value();
+      }
+    }
+    out.push_back(std::move(d));
+  }
+  return out;
+}
+
+/// The global ids of a delivery's rows on the consumer's own placement, and
+/// which of them this rank owns. Fails when the rows are not the placed
+/// view's entities one for one: a region naming an entity set, which
+/// MeshView cannot enumerate.
+Result<void> delivery_ids(const CouplingGraph& graph, const MeshBackend& backend,
+                          const detail::DeliveryArc& d, std::size_t elements,
+                          std::vector<std::int64_t>& ids,
+                          std::vector<std::uint8_t>& owned) {
+  const FieldSpec& f = graph.field(d.field);
+  const Region& region = graph.region(f.region);
+  const std::string where = "delivery '" + d.qualified + "'";
+  if (!(region.entity_set.empty() || region.entity_set == "all")) {
+    return Failure{"E-RESTART-DELIVERY-UNKEYED",
+                   where + ": region '" + region.name + "' names entity set '" +
+                       region.entity_set +
+                       "', whose rows have no global ids the runtime can "
+                       "key a restart by. Save the field in the consumer's "
+                       "own write_restart() under its graph name"};
+  }
+  const Result<RegionExtentKind> kind = region_extent_kind(graph, f.region);
+  if (!kind.ok()) return kind.error();
+  const Result<MeshId> mesh = backend.mesh_id(graph.mesh(region.mesh).name);
+  if (!mesh.ok()) return mesh.error();
+  const Result<const MeshView*> view = backend.placed_view(mesh.value(), d.consumer);
+  if (!view.ok()) return view.error();
+  if (view.value() == nullptr) {
+    return Failure{"E-RESTART-DELIVERY-UNKEYED",
+                   where + ": the backend returned no view of mesh '" +
+                       graph.mesh(region.mesh).name + "'"};
+  }
+  const MeshView& v = *view.value();
+  const int dim = kind.value() == RegionExtentKind::Vertex
+                      ? 0
+                      : (region.dimension >= 0 ? region.dimension : v.dimension());
+  if (v.entity_count(dim) != elements) {
+    return Failure{"E-RESTART-DELIVERY-UNKEYED",
+                   where + ": " + std::to_string(elements) +
+                       " rows, but the consumer's view of mesh '" +
+                       graph.mesh(region.mesh).name + "' has " +
+                       std::to_string(v.entity_count(dim)) +
+                       " entities of dimension " + std::to_string(dim)};
+  }
+  ids.resize(elements);
+  owned.resize(elements);
+  for (std::size_t i = 0; i < elements; ++i) {
+    ids[i] = static_cast<std::int64_t>(v.global_id(dim, i));
+    owned[i] = v.is_owned(dim, i) ? 1 : 0;
+  }
+  return Result<void>::success();
+}
+
+}  // namespace
+
+Result<void> Runner::Impl::write_deliveries(RestartWriter& writer) const {
+  const bool spans = writer.spans_ranks();
+  for (const detail::DeliveryArc& d : deliveries) {
+    const bool hosted = !this_process.has_value() ||
+                        graph.component(d.consumer).ranks.contains(*this_process);
+    // The consumer saves this array itself: nothing is missing. Agreed
+    // across the writer's ranks, since only the hosting ones can tell.
+    const bool self_saved = hosted && writer.recorded_ids(d.qualified).ok();
+    const Result<std::int64_t> saved = writer.scope_total(self_saved ? 1 : 0);
+    if (!saved.ok()) return saved.error();
+    if (saved.value() > 0) continue;
+
+    const detail::Slot& s = slots[d.arc];
+    std::vector<std::int64_t> ids;
+    std::vector<std::uint8_t> owned;
+    Result<void> keyed = Result<void>::success();
+    if (hosted) keyed = delivery_ids(graph, backend, d, s.elements, ids, owned);
+    const Result<std::int64_t> unkeyed = writer.scope_total(keyed.ok() ? 0 : 1);
+    if (!unkeyed.ok()) return unkeyed.error();
+    if (!keyed.ok()) return keyed.error();
+    if (unkeyed.value() > 0) {
+      return Failure{"E-RESTART-DELIVERY-UNKEYED",
+                     "delivery '" + d.qualified +
+                         "' cannot be keyed by global id on another rank"};
+    }
+    if (!hosted && !spans) continue;
+
+    // A writer that spans ranks holds one row per global id, so ghosts stay
+    // with their owner; a per-rank one keeps this rank's ghosts too, since
+    // no other rank's file holds them for its restore.
+    std::vector<double> all(s.total());
+    if (hosted && !all.empty()) slot_to_host(s, all.data(), all.size());
+    const std::size_t width = static_cast<std::size_t>(s.components);
+    std::vector<std::int64_t> row_ids;
+    std::vector<double> values;
+    row_ids.reserve(ids.size());
+    values.reserve(all.size());
+    for (std::size_t i = 0; i < ids.size(); ++i) {
+      if (spans && owned[i] == 0) continue;
+      row_ids.push_back(ids[i]);
+      values.insert(values.end(), all.begin() + static_cast<std::ptrdiff_t>(i * width),
+                    all.begin() + static_cast<std::ptrdiff_t>((i + 1) * width));
+    }
+    const Result<std::int64_t> total =
+        writer.scope_total(static_cast<std::int64_t>(row_ids.size()));
+    if (!total.ok()) return total.error();
+    const Result<void> r = writer.put_field<double>(
+        "__delivery/" + d.qualified, row_ids, values, s.components, total.value());
+    if (!r.ok()) return r;
+  }
+  return Result<void>::success();
+}
+
+Result<void> Runner::Impl::restore_deliveries(
+    RestartReader& reader, const IdCollectingRestartWriter& component_ids) {
+  for (const detail::DeliveryArc& d : deliveries) {
+    const bool hosted = !this_process.has_value() ||
+                        graph.component(d.consumer).ranks.contains(*this_process);
+    if (!hosted) continue;
+    // The consumer's own read_restart() has restored it already.
+    if (component_ids.recorded_ids(d.qualified).ok()) continue;
+    const detail::Slot& s = slots[d.arc];
+    std::vector<std::int64_t> ids;
+    std::vector<std::uint8_t> owned;
+    const Result<void> keyed = delivery_ids(graph, backend, d, s.elements, ids, owned);
+    if (!keyed.ok()) return keyed;
+    // Every local row, ghosts included: the reader resolves each by id.
+    std::vector<double> values(s.total());
+    const Result<ReadConversionReport> r = reader.get_field<double>(
+        "__delivery/" + d.qualified, ids, values, s.components);
+    if (!r.ok()) return r.error();
+    if (!values.empty()) host_to_slot(values.data(), s, values.size());
+    // A Storage-typed field: the arc is its binary64 image; round it into
+    // the component's own array, as the Sink does.
+    deliver_storage_field(d.arc);
+    if (d.relax_arc < slots.size()) {
+      sync_previous(d.relax_arc, values.data(), values.size(), false);
+    }
+  }
+  return Result<void>::success();
+}
+
 Result<void> Runner::write_restart_fields(RestartWriter& writer,
                                           ComponentSet& components) const {
   if (!impl_->initialized) {
@@ -6746,6 +6945,10 @@ Result<void> Runner::write_restart_fields(RestartWriter& writer,
       if (!r.ok()) return r;
     }
   }
+
+  // What each channel delivered at the end of the last period, which the
+  // consumers read first in the next one (issue #34).
+  if (Result<void> dr = impl_->write_deliveries(writer); !dr.ok()) return dr;
 
   const Result<std::unordered_map<std::string, std::string>> owner_map =
       build_field_owner_map(impl_->graph);
@@ -6894,6 +7097,12 @@ Result<void> Runner::restore_restart_fields(RestartReader& reader,
       const Result<void> r = c.load_restart_blob(blob.value(), version);
       if (!r.ok()) return r;
     }
+  }
+
+  // The values each channel delivered before the restart point (see
+  // write_restart_fields()).
+  if (Result<void> dr = impl_->restore_deliveries(reader, id_collector); !dr.ok()) {
+    return dr;
   }
 
   const Result<std::unordered_map<std::string, std::string>> owner_map =
