@@ -147,8 +147,9 @@ cmake --preset tier0-release        # FUSE_FP_REPRODUCIBLE=ON
 cmake --preset tier0-release-fast   # FUSE_FP_REPRODUCIBLE=OFF
 ```
 
-A CUDA device build has the equivalent choice in `nvcc`'s `-fmad=false`, which this option does not
-set. It governs the host compilers only.
+A CUDA device build has the equivalent choice in `nvcc`'s `--fmad=false`. With this option on, FUSE
+passes it for `src/backend/supermesh.cpp`, so the supermesh weights are bitwise the same on the
+host and the GPU; other device code keeps `nvcc`'s default contraction.
 
 ## How dependencies are resolved
 
@@ -175,9 +176,8 @@ Every configure writes `fuse-resolved-dependencies.txt` into the build directory
 dependency whether it was found (with version and location) or fetched. Keep it with any result you
 publish: a build that cannot say which versions it used cannot reproduce its own output.
 
-yaml-cpp and r3d are fetched at pinned versions by default (an installed yaml-cpp is still found
-first). Neither carries machine-specific tuning, and yaml-cpp is linked privately, so it never reaches
-your include path. MOAB and PETSc are found only, never fetched: they are large builds whose index
+yaml-cpp is fetched at a pinned version by default (an installed yaml-cpp is still found first). It
+carries no machine-specific tuning and is linked privately, so it never reaches your include path. MOAB and PETSc are found only, never fetched: they are large builds whose index
 size, debug or optimised mode and MPI must match the rest of your stack.
 
 ### Two Kokkos installs on one machine

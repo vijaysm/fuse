@@ -78,14 +78,10 @@ endfunction()
 
 # ---------------------------------------------------------------- Tier 0 (always)
 set(FUSE_FMT_TAG        "11.0.2")
-# r3d: exact clipping of simplices and analytic moments (Powell & Abel 2015,
-# LA-UR-15-26964). It is the supermesh kernel for the ALWAYS-AVAILABLE
-# conservative path, so like yaml-cpp it is fetched by default rather than
-# required from a prefix: it carries no MPI, no index-size choice and no tuned
-# kernels, so a pinned build replaces nothing machine-specific. An installed
-# copy is still found first. Its licence is a LANL public notice that must be
-# reproduced -- see THIRD-PARTY-NOTICES.md.
-set(FUSE_R3D_TAG "58dfbfb2fd2a89e36e3c7ceb5ca6aef3f9c4c4e6" CACHE STRING "r3d commit")
+# The supermesh clip is a FUSE-owned port of r3d/r2d (Powell & Abel 2015,
+# LA-UR-15-26964; include/fuse/backend/supermesh_clip.hpp), shared by the host
+# and device paths, so r3d is not a build dependency. Its licence notice is
+# reproduced in THIRD-PARTY-NOTICES.md.
 set(FUSE_YAMLCPP_TAG     "0.8.0")
 set(FUSE_GTEST_TAG       "v1.15.2")   # git tag; the find_package version below is the same number without the v
 set(FUSE_GTEST_VERSION   "1.15.2")
@@ -94,13 +90,13 @@ set(FUSE_EIGEN_TAG      "3.4.0")
 # ArborX: the scalable BVH tree and point-cloud interpolants fuse::search
 # wraps (docs/dev/search.md) -- required at every tier, like Kokkos and fmt,
 # once Kokkos is (Kokkos is required unconditionally, so ArborX riding on it
-# costs nothing new). Unlike yaml-cpp/r3d just above, ArborX is NOT one of the
-# two always-fetched exceptions: it follows the ordinary "found first, ON
+# costs nothing new). Unlike yaml-cpp above, ArborX is NOT the
+# always-fetched exception: it follows the ordinary "found first, ON
 # ALLOW_FETCH build the pinned copy, OFF with none installed is a configure
 # error" policy every other required Tier 0 dependency does, via its own
 # fuse_resolve_arborx() below rather than the generic fuse_require() (it needs
-# CACHE variables set BEFORE the fetch, the same reason r3d/yaml-cpp have
-# their own macros instead of using fuse_require()).
+# CACHE variables set BEFORE the fetch, the same reason yaml-cpp has its own
+# macro instead of using fuse_require()).
 set(FUSE_ARBORX_VERSION "2.1")
 # Pinned by COMMIT, not just the tag, so a tag that moves upstream cannot
 # silently change what a fetch build compiles. This is the exact commit v2.1
@@ -232,10 +228,6 @@ FetchContent_Declare(yaml-cpp
   GIT_REPOSITORY https://github.com/jbeder/yaml-cpp.git GIT_TAG ${FUSE_YAMLCPP_TAG}
   GIT_SHALLOW ON
   FIND_PACKAGE_ARGS ${FUSE_YAMLCPP_TAG} NAMES yaml-cpp)
-
-FetchContent_Declare(r3d
-  GIT_REPOSITORY https://github.com/devonmpowell/r3d.git GIT_TAG ${FUSE_R3D_TAG}
-  FIND_PACKAGE_ARGS NAMES r3d)
 
 # SOURCE_SUBDIR names a directory with no CMakeLists.txt, so
 # FetchContent_MakeAvailable downloads Eigen and adds NOTHING: Eigen is
@@ -408,24 +400,6 @@ endfunction()
 # The supermesh kernel. Resolved with the core rather than in the tier ladder:
 # the lowest-order conservative path must work in the DEFAULT build, which is
 # the whole point of not depending on TempestRemap for it.
-macro(fuse_resolve_r3d)
-  find_package(r3d QUIET CONFIG)
-  if(r3d_FOUND)
-    file(APPEND "${FUSE_RESOLUTION_FILE}" "r3d=found ${r3d_DIR}\n")
-    message(STATUS "fuse: r3d found at ${r3d_DIR}")
-  else()
-    # 512 is r3d's own default and is the bound on vertices in a clipped
-    # polyhedron. Clipping one tetrahedron by another cannot approach it; the
-    # value is pinned here so the limit is a recorded choice rather than
-    # whatever a future upstream default becomes.
-    set(R3D_MAX_VERTS 512 CACHE STRING "" FORCE)
-    set(ENABLE_UNIT_TESTS OFF CACHE BOOL "" FORCE)
-    FetchContent_MakeAvailable(r3d)
-    file(APPEND "${FUSE_RESOLUTION_FILE}" "r3d=fetched ${FUSE_R3D_TAG}\n")
-    message(STATUS "fuse: r3d built from source (pinned ${FUSE_R3D_TAG})")
-  endif()
-endmacro()
-
 macro(fuse_resolve_yaml)
   find_package(yaml-cpp ${FUSE_YAMLCPP_TAG} QUIET CONFIG)
   if(yaml-cpp_FOUND)
@@ -447,7 +421,7 @@ endmacro()
 # CACHE variables set BEFORE FetchContent_MakeAvailable(ArborX) runs --
 # ARBORX_ENABLE_MPI in particular must track FUSE_ENABLE_MPI, which
 # fuse_require()'s generic fetch branch has no hook for (the same reason
-# fuse_resolve_r3d()/fuse_resolve_yaml() above are hand-written too).
+# fuse_resolve_yaml() above is hand-written too).
 macro(fuse_resolve_arborx)
   find_package(ArborX ${FUSE_ARBORX_VERSION} QUIET CONFIG)
   if(ArborX_FOUND)
@@ -475,7 +449,7 @@ macro(fuse_resolve_arborx)
     message(STATUS "fuse: ArborX ${ArborX_VERSION} found at ${ArborX_DIR} "
                    "(ARBORX_ENABLE_MPI=${ARBORX_ENABLE_MPI})")
   else()
-    # Always fetched when absent, like r3d and yaml-cpp above, and unlike the
+    # Always fetched when absent, like yaml-cpp above, and unlike the
     # FUSE_ALLOW_FETCH-gated Tier 0 dependencies: the user asked for ArborX to
     # be fetched dynamically, and a default configure must not fail for want
     # of it. An installed ArborX >= 2.1 on CMAKE_PREFIX_PATH is still preferred.
@@ -630,7 +604,6 @@ macro(fuse_resolve_dependencies)
   # Kokkos::LIBDL, whose only usage requirement is the SDK include path Kokkos was
   # configured against; the rest are listed so a different install's stale entry is
   # caught the same way.
-  fuse_resolve_r3d()
   fuse_resolve_yaml()
   fuse_resolve_arborx()
 

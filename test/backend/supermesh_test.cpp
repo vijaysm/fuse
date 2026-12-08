@@ -14,11 +14,17 @@
 #include <stdexcept>
 #include <string>
 #include <cmath>
+#include <cstdint>
+#include <cstdio>
+#include <cstring>
 #include <numeric>
 #include <utility>
 #include <vector>
 
 #include <gtest/gtest.h>
+
+#include "fuse/backend/cell_simplices.hpp"
+#include "fuse/backend/native_mesh.hpp"
 
 #include "fuse/backend/remap_plan.hpp"
 #include "fuse/backend/serial_backend.hpp"
@@ -648,8 +654,9 @@ TEST(Supermesh, WeightsAreUnchangedByACommonAffineMap) {
 
   // A rotation about z composed with a shear and a translation: no face of
   // either mesh is axis-aligned afterwards, and the two meshes are no longer
-  // in the unit cube at all.
-  const double c = std::cos(0.7), s = std::sin(0.7);
+  // in the unit cube at all. The rotation is (0.6, 0.8), a 3-4-5 triangle,
+  // written as literals so the inputs do not depend on the platform's libm.
+  const double c = 0.6, s = 0.8;
   const double m[3][3] = {{c, -s, 0.3}, {s, c, 0.0}, {0.0, 0.2, 1.1}};
   const double t[3] = {-2.5, 7.25, 0.125};
   const AffineView asrc(*p->src, m, t);
@@ -688,7 +695,7 @@ TEST(Supermesh, ObservedOrderOnANonMatchingPairIsAtLeastOne) {
   //
   // ONE DIMENSION HERE: the 1D candidate search stays a brute-force box test
   // unconditionally (axis1d has no indexed analogue -- see
-  // host_indexed_candidate_pairs's own comment, supermesh.cpp), so a 1D
+  // indexed_pair_sums's own comment, supermesh.cpp), so a 1D
   // study is cheap regardless. The 3D kernel is additionally pinned against
   // the closed-form tensor product above, which is a stronger statement
   // about the geometry than a convergence slope is. The separate 3D
@@ -793,8 +800,8 @@ TEST(Supermesh, HostIndexedCandidatesMatchBruteForceIn2DAnd3D) {
   // reference must produce bitwise identical weights: both apply the same
   // per-axis box test, visit candidates for a given target simplex in the
   // same ascending source-index order, and visit target simplices in the
-  // same order, so the accumulation into `acc` happens in the same order
-  // either way (host_indexed_candidate_pairs's own comment, supermesh.cpp).
+  // same order, so every (target, source) sum adds its measures in the same
+  // order either way (indexed_pair_sums's own comment, supermesh.cpp).
   //
   // 2D: a coprime planar triangulation pair, no shared interior lines.
   {
@@ -857,7 +864,7 @@ TEST(Supermesh, HostIndexedCandidatesMatchBruteForceIn2DAnd3D) {
 TEST(Supermesh, ThreeDimensionalObservedOrderOnANonMatchingPairIsAtLeastOne) {
   // 3D analogue of ObservedOrderOnANonMatchingPairIsAtLeastOne (above), now
   // affordable because the host broad phase for dim >= 2 is a spatial index
-  // (host_indexed_candidate_pairs, supermesh.cpp) instead of the O(n_t *
+  // (indexed_pair_sums, supermesh.cpp) instead of the O(n_t *
   // n_s) nested loop: the finest pair here (12x12x12 -> 20x20x20, 10368 and
   // 48000 simplices) would be roughly half a billion candidate box tests
   // under the old all-pairs search.
@@ -1039,6 +1046,25 @@ TEST(Supermesh, MinWeightIsZeroWhenEveryAccumulatedEntryIsDroppedAsNegligible) {
          "otherwise it is not exercising the case this test names";
   EXPECT_EQ(w.min_weight, 0.0)
       << "RemapWeights::min_weight documents zero for an empty matrix";
+}
+
+TEST(Supermesh, CoverageLeavesOutOverlapsTheFloorDrops) {
+  // One cell onto one cell shifted by 1 - 1e-13: they overlap in a slab of
+  // relative volume about 1e-13, which the clip measures and the negligible
+  // floor (1e-12) drops. The reported coverage describes the matrix returned,
+  // so it must be exactly 0; coverage formed from the accumulated overlaps
+  // would carry the dropped slab.
+  auto p = pair_of("generated:box:1x1x1", "generated:box:1x1x1");
+  ASSERT_TRUE(p != nullptr);
+  const double id[3][3] = {{1, 0, 0}, {0, 1, 0}, {0, 0, 1}};
+  const double shift[3] = {1.0 - 1e-13, 0.0, 0.0};
+  const AffineView moved_tgt(*p->tgt, id, shift);
+  const auto r = fuse::build_supermesh_weights(*p->src, moved_tgt, 3);
+  ASSERT_TRUE(r.ok()) << r.error().code << ": " << r.error().message;
+  const fuse::RemapWeights& w = r.value();
+  EXPECT_TRUE(w.val.empty()) << "nnz=" << w.nnz() << ": the slab must fall below the floor";
+  EXPECT_EQ(w.min_src_coverage, 0.0);
+  EXPECT_EQ(w.min_tgt_coverage, 0.0);
 }
 
 // ---- RemapFlags::Conservative vs. partial coverage ----
@@ -1599,9 +1625,9 @@ TEST(RemapPartial, SourceWiderThanTargetTruncatesWhenConservationIsNotAsked) {
 }
 
 // ===========================================================================
-// Device-resident arcs: the broad
-// phase (fuse::device::candidate_pairs) under Device, standing in front of
-// the UNCHANGED host clip. Host mode (no guard below) is
+// Device-resident arcs: the indexed supermesh (BoxIndex query, clip and
+// per-row sums; indexed_pair_sums, supermesh.cpp) on the device, which must
+// give the host's bits. Host mode (no guard below) is
 // covered by every test above; these rows set
 // FUSE_EXECUTION_SPACE directly (build_supermesh_weights's own
 // fuse::search::resolve_execution_space() reads it, mirroring
@@ -1641,13 +1667,56 @@ class SupermeshExecutionSpaceEnvGuard {
 
 }  // namespace
 
-TEST(SupermeshDevice, ThreeDimensionalDeviceBroadPhaseMatchesHostExactly) {
+// Host and device run the same clip (fuse::supermesh_clip::pair_measure,
+// supermesh_clip.hpp) over the same candidate set in the same order, so under
+// FUSE_FP_REPRODUCIBLE (no contraction in FUSE's code, --fmad=false for
+// supermesh.cpp under nvcc) the weights must be bitwise equal: every triplet,
+// every defect and coverage figure. Without FUSE_FP_REPRODUCIBLE the two
+// compilations may contract differently, and only the structure (which
+// triplets exist, the bound-preservation verdict) is checked; the value
+// comparison is skipped with that reason rather than replaced by a tolerance.
+void expect_device_matches_host(const fuse::RemapWeights& host_w, const fuse::RemapWeights& device_w) {
+  ASSERT_EQ(host_w.row.size(), device_w.row.size());
+  EXPECT_EQ(host_w.row, device_w.row);
+  EXPECT_EQ(host_w.col, device_w.col);
+  EXPECT_EQ(host_w.monotone, device_w.monotone);
+  ASSERT_EQ(host_w.val.size(), device_w.val.size());
+#if FUSE_FP_REPRODUCIBLE
+  EXPECT_EQ(host_w.val, device_w.val);
+  EXPECT_EQ(host_w.max_row_defect, device_w.max_row_defect);
+  EXPECT_EQ(host_w.max_col_defect, device_w.max_col_defect);
+  EXPECT_EQ(host_w.min_src_coverage, device_w.min_src_coverage);
+  EXPECT_EQ(host_w.min_tgt_coverage, device_w.min_tgt_coverage);
+#endif
+}
+
+// Prints how many device triplet values differ from the host ones and an
+// FNV-1a hash of their bits, so runs on different machines and execution
+// spaces can be compared for bitwise agreement.
+void report_device_difference(const fuse::RemapWeights& host_w, const fuse::RemapWeights& device_w,
+                              const char* what) {
+  double worst = 0.0;
+  std::size_t differing = 0;
+  std::uint64_t hash = 14695981039346656037ULL;
+  for (std::size_t k = 0; k < host_w.val.size() && k < device_w.val.size(); ++k) {
+    const double d = std::abs(host_w.val[k] - device_w.val[k]) / std::max(1.0, std::abs(host_w.val[k]));
+    if (host_w.val[k] != device_w.val[k]) ++differing;
+    worst = std::max(worst, d);
+    std::uint64_t bits = 0;
+    std::memcpy(&bits, &device_w.val[k], sizeof bits);
+    hash = (hash ^ bits) * 1099511628211ULL;
+  }
+  std::printf("[ device   ] %s: %zu of %zu triplet values differ from host, worst relative %.3e, "
+              "device bits hash %016llx\n",
+              what, differing, host_w.val.size(), worst, static_cast<unsigned long long>(hash));
+}
+
+TEST(SupermeshDevice, ThreeDimensionalDeviceClipMatchesHostBitwise) {
   // Same 3x3x3 -> 4x4x4 pair as ThreeDimensionalNonMatchingIsExactlyConservative
   // (above): no interior face plane shared, every weight from a genuine
-  // clip. dim == 3 is exactly device_candidate_pairs's own box test, so the
-  // candidate set -- and therefore every accumulated triplet, in the same
-  // accumulation order -- is identical to the host brute force's, not
-  // merely close.
+  // clip. The device runs the host's index query, clip and per-row sums on
+  // its own memory space, so the candidate set, the clip and the summation
+  // order are the host's (expect_device_matches_host above).
   auto p = pair_of("generated:box:3x3x3", "generated:box:4x4x4");
   ASSERT_TRUE(p != nullptr);
 
@@ -1666,23 +1735,47 @@ TEST(SupermeshDevice, ThreeDimensionalDeviceBroadPhaseMatchesHostExactly) {
     device_w = r.value();
   }
 
-  ASSERT_EQ(host_w.row.size(), device_w.row.size());
-  EXPECT_EQ(host_w.row, device_w.row);
-  EXPECT_EQ(host_w.col, device_w.col);
-  ASSERT_EQ(host_w.val.size(), device_w.val.size());
-  for (std::size_t k = 0; k < host_w.val.size(); ++k) {
-    EXPECT_DOUBLE_EQ(host_w.val[k], device_w.val[k]) << "triplet " << k;
+  report_device_difference(host_w, device_w, "3-D clip");
+  expect_device_matches_host(host_w, device_w);
+#if !FUSE_FP_REPRODUCIBLE
+  GTEST_SKIP() << "FUSE_FP_REPRODUCIBLE=0: bitwise host/device equality is not promised";
+#endif
+}
+
+TEST(SupermeshDevice, TwoDimensionalDeviceClipMatchesHostBitwise) {
+  // The planar triangulation pair TwoDimensionalNonMatchingIsExactlyConservative
+  // (above) uses on the host: 3x3 quads (two triangles each) against 4x4
+  // quads, no shared interior planes, every weight from a genuine clip.
+  // dim == 2 exercises clip_2d/init_poly_2d/reduce_area_2d, the 2D half of
+  // supermesh_clip.hpp that the 3D test above does not reach.
+  const PlanarTriangulation src(3, false);
+  const PlanarTriangulation tgt(4, false);
+
+  fuse::RemapWeights host_w;
+  {
+    SupermeshExecutionSpaceEnvGuard guard("host");
+    const auto r = fuse::build_supermesh_weights(src, tgt, 2);
+    ASSERT_TRUE(r.ok()) << r.error().code << ": " << r.error().message;
+    host_w = r.value();
   }
-  EXPECT_DOUBLE_EQ(host_w.max_row_defect, device_w.max_row_defect);
-  EXPECT_DOUBLE_EQ(host_w.max_col_defect, device_w.max_col_defect);
-  EXPECT_DOUBLE_EQ(host_w.min_src_coverage, device_w.min_src_coverage);
-  EXPECT_DOUBLE_EQ(host_w.min_tgt_coverage, device_w.min_tgt_coverage);
-  EXPECT_EQ(host_w.monotone, device_w.monotone);
+  fuse::RemapWeights device_w;
+  {
+    SupermeshExecutionSpaceEnvGuard guard("device");
+    const auto r = fuse::build_supermesh_weights(src, tgt, 2);
+    ASSERT_TRUE(r.ok()) << r.error().code << ": " << r.error().message;
+    device_w = r.value();
+  }
+
+  report_device_difference(host_w, device_w, "2-D clip");
+  expect_device_matches_host(host_w, device_w);
+#if !FUSE_FP_REPRODUCIBLE
+  GTEST_SKIP() << "FUSE_FP_REPRODUCIBLE=0: bitwise host/device equality is not promised";
+#endif
 }
 
 TEST(SupermeshDevice, OneDimensionalStaysOnHostBroadPhaseUnderDeviceToo) {
-  // dim == 1 never takes the device broad phase (device_candidate_pairs's
-  // own comment: its box test has no axis1d parameter) -- this is the
+  // dim == 1 never takes the indexed path (indexed_pair_sums's own
+  // comment: the index has no analogue of axis1d) -- this is the
   // regression check that Device mode's result for a 1D pair is still
   // produced by the SAME brute-force loop Host mode uses, not a silently
   // wrong device-filtered one.
@@ -1696,6 +1789,485 @@ TEST(SupermeshDevice, OneDimensionalStaysOnHostBroadPhaseUnderDeviceToo) {
   EXPECT_EQ(w.n_cols, 8u);
   EXPECT_LT(w.max_row_defect, 1e-14);
   EXPECT_LT(w.max_col_defect, 1e-14);
+}
+
+// ===========================================================================
+// Unstructured tetrahedral meshes of a genus-1 solid: the unit cube with the
+// square tunnel [3/8, 5/8]^2 x [0, 1] removed, volume 15/16. Each of the 8
+// boxes around the tunnel is a Delaunay tetrahedralization of its corners and
+// random interior points (tools/fixtures/genus1_tet_meshes.py), with different
+// seeds and densities for source (954 tetrahedra) and target (1410), so the
+// two have unrelated connectivity and neither conforms across box faces.
+// Coordinates are integers in units of 2^-12.
+// ===========================================================================
+
+namespace {
+
+class TetSoupView final : public fuse::MeshView {
+ public:
+  TetSoupView(const std::string& file, double shift_x, double shift_y, double shift_z) {
+    std::FILE* f = std::fopen(file.c_str(), "r");
+    if (f == nullptr) {
+      ADD_FAILURE() << "cannot open " << file;
+      return;
+    }
+    char line[256];
+    long nv = 0, nt = 0;
+    while (std::fgets(line, sizeof line, f) != nullptr) {
+      if (line[0] == '#') continue;
+      if (std::sscanf(line, "%ld %ld", &nv, &nt) == 2) break;
+    }
+    verts_.resize(static_cast<std::size_t>(nv));
+    for (auto& v : verts_) {
+      long x = 0, y = 0, z = 0;
+      if (std::fscanf(f, "%ld %ld %ld", &x, &y, &z) != 3) ADD_FAILURE() << "short vertex list in " << file;
+      v = fuse::Point{static_cast<double>(x) / 4096.0 + shift_x, static_cast<double>(y) / 4096.0 + shift_y,
+                      static_cast<double>(z) / 4096.0 + shift_z};
+    }
+    tets_.resize(static_cast<std::size_t>(nt));
+    for (auto& tet : tets_) {
+      if (std::fscanf(f, "%zu %zu %zu %zu", &tet[0], &tet[1], &tet[2], &tet[3]) != 4)
+        ADD_FAILURE() << "short tetrahedron list in " << file;
+    }
+    std::fclose(f);
+  }
+
+  [[nodiscard]] int dimension() const override { return 3; }
+  [[nodiscard]] std::size_t entity_count(int dim) const override {
+    return dim == 3 ? tets_.size() : (dim == 0 ? verts_.size() : 0);
+  }
+  [[nodiscard]] std::size_t owned_count(int dim) const override { return entity_count(dim); }
+  [[nodiscard]] bool is_owned(int, std::size_t) const override { return true; }
+  [[nodiscard]] std::size_t global_id(int, std::size_t i) const override { return i; }
+  [[nodiscard]] fuse::Point centroid(int, std::size_t i) const override {
+    fuse::Point c{0.0, 0.0, 0.0};
+    for (const std::size_t v : tets_[i]) {
+      c.x += verts_[v].x / 4.0;
+      c.y += verts_[v].y / 4.0;
+      c.z += verts_[v].z / 4.0;
+    }
+    return c;
+  }
+  // From edge vectors, which are exact under the power-of-two shifts the
+  // translation test applies, so the measure is translation invariant too.
+  [[nodiscard]] double measure(int, std::size_t i) const override {
+    const auto& q = tets_[i];
+    const fuse::Point& o = verts_[q[0]];
+    double e[3][3];
+    for (int k = 0; k < 3; ++k) {
+      const fuse::Point& p = verts_[q[k + 1]];
+      e[k][0] = p.x - o.x;
+      e[k][1] = p.y - o.y;
+      e[k][2] = p.z - o.z;
+    }
+    const double det = e[0][0] * (e[1][1] * e[2][2] - e[1][2] * e[2][1]) -
+                       e[0][1] * (e[1][0] * e[2][2] - e[1][2] * e[2][0]) +
+                       e[0][2] * (e[1][0] * e[2][1] - e[1][1] * e[2][0]);
+    return std::abs(det) / 6.0;
+  }
+  [[nodiscard]] std::size_t simplex_count(int dim, std::size_t) const override { return dim == 3 ? 1 : 0; }
+  void simplex_points(int, std::size_t i, std::size_t, fuse::Point* out) const override {
+    for (int k = 0; k < 4; ++k) out[k] = verts_[tets_[i][static_cast<std::size_t>(k)]];
+  }
+
+ private:
+  std::vector<fuse::Point> verts_;
+  std::vector<std::array<std::size_t, 4>> tets_;
+};
+
+std::string genus1_fixture(const char* which) {
+  return std::string{FUSE_TEST_DATA_DIR} + "/supermesh_genus1_" + which + ".tets";
+}
+
+}  // namespace
+
+TEST(Supermesh, UnstructuredGenusOneTetMeshesAreExactlyConservative) {
+  const TetSoupView src(genus1_fixture("source"), 0.0, 0.0, 0.0);
+  const TetSoupView tgt(genus1_fixture("target"), 0.0, 0.0, 0.0);
+  const auto r = fuse::build_supermesh_weights(src, tgt, 3);
+  ASSERT_TRUE(r.ok()) << r.error().code << ": " << r.error().message;
+  const fuse::RemapWeights& w = r.value();
+  EXPECT_EQ(w.n_rows, 1410u);
+  EXPECT_EQ(w.n_cols, 954u);
+  EXPECT_NEAR(w.src_measure_total, 15.0 / 16.0, 1e-13) << "the cube minus the tunnel";
+  EXPECT_NEAR(w.tgt_measure_total, 15.0 / 16.0, 1e-13);
+  // Both meshes tile the same polyhedral domain exactly, so every cell is
+  // fully covered and the map is conservative to rounding.
+  EXPECT_LT(w.max_row_defect, 1e-13) << "constants not preserved";
+  EXPECT_LT(w.max_col_defect, 1e-13) << "mass not conserved";
+  EXPECT_NEAR(w.min_src_coverage, 1.0, 1e-13);
+  EXPECT_NEAR(w.min_tgt_coverage, 1.0, 1e-13);
+  EXPECT_GE(w.min_weight, 0.0);
+  EXPECT_TRUE(w.monotone);
+  const std::vector<double> f(w.n_cols, 3.75);
+  for (const double g : apply_map(w, f)) EXPECT_NEAR(g, 3.75, 1e-13);
+}
+
+TEST(Supermesh, UnstructuredGenusOneWeightsAreTranslationInvariant) {
+  // A power-of-two shift keeps every coordinate exact, and the clip works
+  // relative to each target simplex's first vertex, so the weights must not
+  // change in a single bit.
+  const TetSoupView src(genus1_fixture("source"), 0.0, 0.0, 0.0);
+  const TetSoupView tgt(genus1_fixture("target"), 0.0, 0.0, 0.0);
+  const TetSoupView src_far(genus1_fixture("source"), 1048576.0, -2097152.0, 524288.0);
+  const TetSoupView tgt_far(genus1_fixture("target"), 1048576.0, -2097152.0, 524288.0);
+  const auto at_origin = fuse::build_supermesh_weights(src, tgt, 3);
+  const auto far = fuse::build_supermesh_weights(src_far, tgt_far, 3);
+  ASSERT_TRUE(at_origin.ok()) << at_origin.error().code << ": " << at_origin.error().message;
+  ASSERT_TRUE(far.ok()) << far.error().code << ": " << far.error().message;
+  EXPECT_EQ(at_origin.value().row, far.value().row);
+  EXPECT_EQ(at_origin.value().col, far.value().col);
+  EXPECT_EQ(at_origin.value().val, far.value().val);
+}
+
+TEST(SupermeshDevice, UnstructuredGenusOneDeviceClipMatchesHostBitwise) {
+  const TetSoupView src(genus1_fixture("source"), 0.0, 0.0, 0.0);
+  const TetSoupView tgt(genus1_fixture("target"), 0.0, 0.0, 0.0);
+  fuse::RemapWeights host_w;
+  {
+    SupermeshExecutionSpaceEnvGuard guard("host");
+    const auto r = fuse::build_supermesh_weights(src, tgt, 3);
+    ASSERT_TRUE(r.ok()) << r.error().code << ": " << r.error().message;
+    host_w = r.value();
+  }
+  fuse::RemapWeights device_w;
+  {
+    SupermeshExecutionSpaceEnvGuard guard("device");
+    const auto r = fuse::build_supermesh_weights(src, tgt, 3);
+    ASSERT_TRUE(r.ok()) << r.error().code << ": " << r.error().message;
+    device_w = r.value();
+  }
+  report_device_difference(host_w, device_w, "genus-1 unstructured");
+  expect_device_matches_host(host_w, device_w);
+#if !FUSE_FP_REPRODUCIBLE
+  GTEST_SKIP() << "FUSE_FP_REPRODUCIBLE=0: bitwise host/device equality is not promised";
+#endif
+}
+
+/// Sets or unsets one environment variable for a scope and restores it, as
+/// the guards above do for theirs.
+class ScopedEnv {
+ public:
+  ScopedEnv(const char* name, const char* value) : name_(name) {
+    const char* prev = std::getenv(name);
+    had_ = prev != nullptr;
+    if (had_) prev_ = prev;
+    if (value != nullptr) {
+      setenv(name, value, /*overwrite=*/1);
+    } else {
+      unsetenv(name);
+    }
+  }
+  ~ScopedEnv() {
+    if (had_) {
+      setenv(name_, prev_.c_str(), /*overwrite=*/1);
+    } else {
+      unsetenv(name_);
+    }
+  }
+  ScopedEnv(const ScopedEnv&) = delete;
+  ScopedEnv& operator=(const ScopedEnv&) = delete;
+
+ private:
+  const char* name_;
+  bool had_ = false;
+  std::string prev_;
+};
+
+void expect_bitwise_equal(const fuse::RemapWeights& a, const fuse::RemapWeights& b,
+                          const char* what) {
+  ASSERT_EQ(a.row.size(), b.row.size()) << what;
+  EXPECT_EQ(a.row, b.row) << what;
+  EXPECT_EQ(a.col, b.col) << what;
+  for (std::size_t k = 0; k < a.val.size(); ++k) {
+    EXPECT_EQ(a.val[k], b.val[k]) << what << " entry " << k;
+  }
+  EXPECT_EQ(a.max_row_defect, b.max_row_defect) << what;
+  EXPECT_EQ(a.max_col_defect, b.max_col_defect) << what;
+  EXPECT_EQ(a.min_src_coverage, b.min_src_coverage) << what;
+  EXPECT_EQ(a.min_tgt_coverage, b.min_tgt_coverage) << what;
+}
+
+TEST(Supermesh, TargetBatchSizeLeavesTheWeightsBitwiseUnchanged) {
+  // indexed_pair_sums (supermesh.cpp) clips the target cells in batches of
+  // whole cells; a row's sum never spans two batches, so the batch size must
+  // not move a bit. Hexahedral cells (several simplices each) and a batch of
+  // 7 simplices put most batch boundaries between cells of a split hex
+  // mesh. Runs on whichever execution space this ctest row selects.
+  auto p = pair_of("generated:box:3x3x3", "generated:box:4x4x4");
+  ASSERT_TRUE(p != nullptr);
+  fuse::RemapWeights whole;
+  {
+    ScopedEnv batch("FUSE_SUPERMESH_BATCH_SIMPLICES", nullptr);
+    const auto r = fuse::build_supermesh_weights(*p->src, *p->tgt, 3);
+    ASSERT_TRUE(r.ok()) << r.error().code << ": " << r.error().message;
+    whole = r.value();
+  }
+  for (const char* size : {"1", "7", "100"}) {
+    ScopedEnv batch("FUSE_SUPERMESH_BATCH_SIMPLICES", size);
+    const auto r = fuse::build_supermesh_weights(*p->src, *p->tgt, 3);
+    ASSERT_TRUE(r.ok()) << r.error().code << ": " << r.error().message;
+    expect_bitwise_equal(whole, r.value(), size);
+  }
+}
+
+TEST(Supermesh, UnstructuredGenusOneIndexedMatchesBruteForceBitwise) {
+  // The indexed pipeline against the nested-loop std::map reference on the
+  // unstructured genus-1 pair: same candidate set, same summation order.
+  const TetSoupView src(genus1_fixture("source"), 0.0, 0.0, 0.0);
+  const TetSoupView tgt(genus1_fixture("target"), 0.0, 0.0, 0.0);
+  SupermeshExecutionSpaceEnvGuard host("host");
+  const auto indexed = fuse::build_supermesh_weights(src, tgt, 3);
+  ASSERT_TRUE(indexed.ok()) << indexed.error().code << ": " << indexed.error().message;
+  SupermeshHostBruteForceEnvGuard guard;
+  const auto brute = fuse::build_supermesh_weights(src, tgt, 3);
+  ASSERT_TRUE(brute.ok()) << brute.error().code << ": " << brute.error().message;
+  expect_bitwise_equal(indexed.value(), brute.value(), "genus-1");
+}
+
+
+namespace {
+
+/// A structured n^3 hexahedral grid of the unit cube whose interior vertices
+/// are moved by up to `amp` of a cell along each axis (a deterministic
+/// pseudo-random field), so every interior face is non-planar while the
+/// boundary stays the cube's. `corners` false hides `cell_vertices`, so the
+/// supermesh falls back to the fixed six-tet table of `simplex_points`.
+class JitteredHexGrid final : public fuse::MeshView {
+ public:
+  JitteredHexGrid(std::size_t n, double amp, unsigned seed, bool corners)
+      : n_(n), corners_(corners) {
+    const std::size_t nv = (n + 1) * (n + 1) * (n + 1);
+    verts_.resize(nv);
+    unsigned state = seed;
+    const auto next = [&state] {
+      state = state * 1103515245u + 12345u;
+      return static_cast<double>((state >> 8) & 0xffffu) / 65535.0 - 0.5;
+    };
+    const double h = 1.0 / static_cast<double>(n);
+    for (std::size_t k = 0; k <= n; ++k) {
+      for (std::size_t j = 0; j <= n; ++j) {
+        for (std::size_t i = 0; i <= n; ++i) {
+          double p[3] = {static_cast<double>(i) * h, static_cast<double>(j) * h,
+                         static_cast<double>(k) * h};
+          const std::size_t ijk[3] = {i, j, k};
+          for (int a = 0; a < 3; ++a) {
+            const double d = 2.0 * amp * h * next();
+            if (ijk[a] > 0 && ijk[a] < n) p[a] += d;
+          }
+          verts_[vid(i, j, k)] = fuse::Point{p[0], p[1], p[2]};
+        }
+      }
+    }
+  }
+  [[nodiscard]] int dimension() const override { return 3; }
+  [[nodiscard]] std::size_t entity_count(int dim) const override {
+    return dim == 3 ? n_ * n_ * n_ : (dim == 0 ? verts_.size() : 0);
+  }
+  [[nodiscard]] std::size_t owned_count(int dim) const override { return entity_count(dim); }
+  [[nodiscard]] bool is_owned(int, std::size_t) const override { return true; }
+  [[nodiscard]] std::size_t global_id(int dim, std::size_t i) const override {
+    // Vertex ids that do not follow the lexicographic order, so the
+    // conforming split meets every diagonal choice.
+    return dim == 0 ? (i * 7919u) % 1000003u : i;
+  }
+  [[nodiscard]] fuse::Point centroid(int dim, std::size_t i) const override {
+    if (dim == 0) return verts_[i];
+    fuse::Point c{0.0, 0.0, 0.0};
+    for (const std::size_t v : corner_list(i)) {
+      c.x += verts_[v].x / 8.0;
+      c.y += verts_[v].y / 8.0;
+      c.z += verts_[v].z / 8.0;
+    }
+    return c;
+  }
+  [[nodiscard]] double measure(int, std::size_t i) const override {
+    // The fixed table's volume; the supermesh takes its own from the simplices.
+    double total = 0.0;
+    for (std::size_t s = 0; s < 6; ++s) {
+      fuse::Point p[4];
+      simplex_points(3, i, s, p);
+      const double e[3][3] = {{p[1].x - p[0].x, p[1].y - p[0].y, p[1].z - p[0].z},
+                              {p[2].x - p[0].x, p[2].y - p[0].y, p[2].z - p[0].z},
+                              {p[3].x - p[0].x, p[3].y - p[0].y, p[3].z - p[0].z}};
+      total += std::abs(e[0][0] * (e[1][1] * e[2][2] - e[1][2] * e[2][1]) -
+                        e[0][1] * (e[1][0] * e[2][2] - e[1][2] * e[2][0]) +
+                        e[0][2] * (e[1][0] * e[2][1] - e[1][1] * e[2][0])) /
+               6.0;
+    }
+    return total;
+  }
+  [[nodiscard]] std::size_t simplex_count(int dim, std::size_t) const override {
+    return dim == 3 ? 6 : 0;
+  }
+  void simplex_points(int, std::size_t i, std::size_t s, fuse::Point* out) const override {
+    const auto c = corner_list(i);
+    int idx[4] = {0, 0, 0, 0};
+    (void)fuse::simplex_corners(fuse::CellShape::Hex, 8, s, idx);
+    for (int k = 0; k < 4; ++k) out[k] = verts_[c[static_cast<std::size_t>(idx[k])]];
+  }
+  [[nodiscard]] fuse::Result<CellVertices> cell_vertices(int dim, std::size_t i) const override {
+    if (!corners_ || dim != 3) return MeshView::cell_vertices(dim, i);
+    CellVertices cv;
+    cv.shape = fuse::CellShape::Hex;
+    const auto c = corner_list(i);
+    cv.vertices.assign(c.begin(), c.end());
+    return cv;
+  }
+
+ private:
+  [[nodiscard]] std::size_t vid(std::size_t i, std::size_t j, std::size_t k) const {
+    return i + (n_ + 1) * (j + (n_ + 1) * k);
+  }
+  [[nodiscard]] std::array<std::size_t, 8> corner_list(std::size_t c) const {
+    // Each cell numbers its corners under one of the 24 rotations of the
+    // cube, as an unstructured mesh does, so the fixed table cuts shared
+    // faces along unrelated diagonals.
+    static constexpr int kRotations[24][8] = {
+    {0, 1, 2, 3, 4, 5, 6, 7},
+    {1, 2, 3, 0, 5, 6, 7, 4},
+    {3, 2, 6, 7, 0, 1, 5, 4},
+    {2, 3, 0, 1, 6, 7, 4, 5},
+    {2, 6, 7, 3, 1, 5, 4, 0},
+    {0, 3, 7, 4, 1, 2, 6, 5},
+    {7, 6, 5, 4, 3, 2, 1, 0},
+    {3, 0, 1, 2, 7, 4, 5, 6},
+    {6, 7, 3, 2, 5, 4, 0, 1},
+    {3, 7, 4, 0, 2, 6, 5, 1},
+    {6, 5, 4, 7, 2, 1, 0, 3},
+    {1, 0, 4, 5, 2, 3, 7, 6},
+    {4, 7, 6, 5, 0, 3, 2, 1},
+    {4, 5, 1, 0, 7, 6, 2, 3},
+    {7, 3, 2, 6, 4, 0, 1, 5},
+    {7, 4, 0, 3, 6, 5, 1, 2},
+    {5, 4, 7, 6, 1, 0, 3, 2},
+    {0, 4, 5, 1, 3, 7, 6, 2},
+    {5, 1, 0, 4, 6, 2, 3, 7},
+    {2, 1, 5, 6, 3, 0, 4, 7},
+    {5, 6, 2, 1, 4, 7, 3, 0},
+    {4, 0, 3, 7, 5, 1, 2, 6},
+    {1, 5, 6, 2, 0, 4, 7, 3},
+    {6, 2, 1, 5, 7, 3, 0, 4}};
+    const std::size_t i = c % n_, j = (c / n_) % n_, k = c / (n_ * n_);
+    const std::array<std::size_t, 8> base{
+        vid(i, j, k),         vid(i + 1, j, k),         vid(i + 1, j + 1, k),
+        vid(i, j + 1, k),     vid(i, j, k + 1),         vid(i + 1, j, k + 1),
+        vid(i + 1, j + 1, k + 1), vid(i, j + 1, k + 1)};
+    const int* rot = kRotations[(c * 2654435761u) % 24u];
+    std::array<std::size_t, 8> out{};
+    for (int q = 0; q < 8; ++q) out[static_cast<std::size_t>(q)] = base[static_cast<std::size_t>(rot[q])];
+    return out;
+  }
+  std::size_t n_;
+  bool corners_;
+  std::vector<fuse::Point> verts_;
+};
+
+}  // namespace
+
+TEST(Supermesh, NonPlanarHexMeshesAreExactlyConservativeUnderTheConformingSplit) {
+  // Two hexahedral grids of the unit cube with jittered interior vertices:
+  // every interior face is non-planar, as on a real hex mesh (sahex). The
+  // conforming split cuts each shared face along the same diagonal from both
+  // sides, so the source cells tile the cube without overlap and the map is
+  // conservative to rounding.
+  const JitteredHexGrid src(4, 0.2, 11, /*corners=*/true);
+  const JitteredHexGrid tgt(5, 0.2, 23, /*corners=*/true);
+  const auto r = fuse::build_supermesh_weights(src, tgt, 3);
+  ASSERT_TRUE(r.ok()) << r.error().code << ": " << r.error().message;
+  const fuse::RemapWeights& w = r.value();
+  EXPECT_LT(w.max_row_defect, 1e-13);
+  EXPECT_LT(w.max_col_defect, 1e-13);
+  EXPECT_NEAR(w.src_measure_total, 1.0, 1e-13);
+  EXPECT_NEAR(w.tgt_measure_total, 1.0, 1e-13);
+  EXPECT_NEAR(w.min_tgt_coverage, 1.0, 1e-13);
+}
+
+TEST(Supermesh, NonPlanarHexMeshesOverlapUnderTheFixedTable) {
+  // The same pair with the corners hidden, so each cell is cut by the fixed
+  // six-tet table: neighbours cut shared faces along different diagonals,
+  // their tets overlap, and the coverage audit refuses rather than return a
+  // map that is not conservative. This is the failure the sahex meshes hit.
+  const JitteredHexGrid src(4, 0.2, 11, /*corners=*/false);
+  const JitteredHexGrid tgt(5, 0.2, 23, /*corners=*/false);
+  const auto r = fuse::build_supermesh_weights(src, tgt, 3);
+  ASSERT_FALSE(r.ok()) << "the fixed table's overlap should exceed the audit tolerance";
+  EXPECT_EQ(r.error().code, "E-REMAP-INTX") << r.error().message;
+}
+
+namespace {
+
+/// The jittered grid as native mesh arrays: the same vertices, ids and
+/// corner lists, for the array lift.
+fuse::native::MeshArrays<Kokkos::HostSpace> arrays_of(const JitteredHexGrid& g) {
+  fuse::native::NativeMeshBuilder b(3);
+  for (std::size_t v = 0; v < g.entity_count(0); ++v) {
+    const fuse::Point p = g.centroid(0, v);
+    (void)b.add_vertex(static_cast<std::int64_t>(g.global_id(0, v)), p.x, p.y, p.z, 0, true);
+  }
+  for (std::size_t c = 0; c < g.entity_count(3); ++c) {
+    const auto cv = g.cell_vertices(3, c);
+    EXPECT_TRUE(cv.ok());
+    std::vector<int> corners(cv.value().vertices.begin(), cv.value().vertices.end());
+    (void)b.add_cell(fuse::native::CellType::Hex, corners, static_cast<std::int64_t>(c), 0, true);
+  }
+  auto built = b.build();
+  EXPECT_TRUE(built.ok()) << (built.ok() ? "" : built.error().message);
+  return built.value();
+}
+
+}  // namespace
+
+TEST(Supermesh, ArrayLiftMatchesThePerCellLiftBitwise) {
+  // The array lift (a kernel over mesh arrays) against the per-cell lift
+  // (MeshView calls) on the same non-planar hex cells: same simplices, same
+  // measures, so the same weights to the bit -- through the MeshArrays
+  // overload and through a NativeMeshView, which takes the array lift.
+  const JitteredHexGrid src(4, 0.2, 11, /*corners=*/true);
+  const JitteredHexGrid tgt(5, 0.2, 23, /*corners=*/true);
+  const auto per_cell = fuse::build_supermesh_weights(src, tgt, 3);
+  ASSERT_TRUE(per_cell.ok()) << per_cell.error().code << ": " << per_cell.error().message;
+
+  const auto src_arrays = arrays_of(src);
+  const auto tgt_arrays = arrays_of(tgt);
+  const auto from_arrays = fuse::build_supermesh_weights(src_arrays, tgt_arrays, 3);
+  ASSERT_TRUE(from_arrays.ok()) << from_arrays.error().code << ": " << from_arrays.error().message;
+  expect_bitwise_equal(per_cell.value(), from_arrays.value(), "MeshArrays overload");
+
+  auto src_view = fuse::native::NativeMeshView::create_from_host(src_arrays, 0);
+  auto tgt_view = fuse::native::NativeMeshView::create_from_host(tgt_arrays, 0);
+  ASSERT_TRUE(src_view.ok() && tgt_view.ok());
+  const auto native = fuse::build_supermesh_weights(*src_view.value(), *tgt_view.value(), 3);
+  ASSERT_TRUE(native.ok()) << native.error().code << ": " << native.error().message;
+  expect_bitwise_equal(per_cell.value(), native.value(), "NativeMeshView");
+}
+
+TEST(SupermeshDevice, ArrayLiftOnTheDeviceMatchesTheHostBitwise) {
+  // The array lift and the whole pipeline on the device against the host:
+  // one kernel, one clip and one summation order on both.
+  const JitteredHexGrid src(4, 0.2, 11, /*corners=*/true);
+  const JitteredHexGrid tgt(5, 0.2, 23, /*corners=*/true);
+  const auto src_arrays = arrays_of(src);
+  const auto tgt_arrays = arrays_of(tgt);
+  fuse::RemapWeights host_w;
+  {
+    SupermeshExecutionSpaceEnvGuard guard("host");
+    const auto r = fuse::build_supermesh_weights(src_arrays, tgt_arrays, 3);
+    ASSERT_TRUE(r.ok()) << r.error().code << ": " << r.error().message;
+    host_w = r.value();
+  }
+  fuse::RemapWeights device_w;
+  {
+    SupermeshExecutionSpaceEnvGuard guard("device");
+    const auto r = fuse::build_supermesh_weights(src_arrays, tgt_arrays, 3);
+    ASSERT_TRUE(r.ok()) << r.error().code << ": " << r.error().message;
+    device_w = r.value();
+  }
+  report_device_difference(host_w, device_w, "array lift");
+  expect_device_matches_host(host_w, device_w);
+#if !FUSE_FP_REPRODUCIBLE
+  GTEST_SKIP() << "FUSE_FP_REPRODUCIBLE=0: bitwise host/device equality is not promised";
+#endif
 }
 
 // ===========================================================================

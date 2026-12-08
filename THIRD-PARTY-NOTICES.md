@@ -1,13 +1,15 @@
 # Third-party notices
 
 FUSE itself is BSD 3-Clause (see `LICENSE`). The components below are obtained
-by the build and carry their own terms, reproduced here as those terms require.
+by the build, or ported into FUSE, and carry their own terms, reproduced here as
+those terms require.
 
 ## r3d
 
-Used as the geometric kernel for conservative remap: exact clipping of
-simplices and analytic moments (`src/backend/supermesh.cpp`). Pinned in
-`cmake/FuseDependencies.cmake`.
+The supermesh clip for conservative remap (exact clipping of simplices and their
+volume or area, `include/fuse/backend/supermesh_clip.hpp`) is a C++ port of part
+of r3d/r2d at commit 58dfbfb2fd2a89e36e3c7ceb5ca6aef3f9c4c4e6. r3d is not a build
+dependency.
 
 - Upstream: https://github.com/devonmpowell/r3d
 - Author: Devon Powell

@@ -299,8 +299,8 @@ against, with no configuration-dependent exemption.
 ### Applying the flag without reaching third-party sources
 
 The C/CXX half is applied in `CMakeLists.txt` right after `fuse_resolve_dependencies()` — once every
-`FetchContent_MakeAvailable` call that function makes (r3d, yaml-cpp, on a machine with neither
-installed) has already run — so it reaches `src/`, `test/`, `examples/` and the golden-descriptor
+`FetchContent_MakeAvailable` call that function makes (yaml-cpp and ArborX, on a machine with
+neither installed) has already run — so it reaches `src/`, `test/`, `examples/` and the golden-descriptor
 tool, never the vendored third-party sources or `upstream/soma`/`upstream/karma` (invariant I8: an
 import that had to be patched to build is not an import, and injecting a new compiler flag into a
 vendored build is the same category of change even without editing its own `CMakeLists.txt`). The
@@ -317,10 +317,13 @@ kernel-instantiating TU checked (`src/linalg/dist_vector.cpp`, `dist_vector_test
 **Compiler coverage.** GNU, Clang and AppleClang accept `-ffp-contract=off` identically (confirmed on
 this machine: Apple clang 21.0.0 and Homebrew GNU Fortran 16.2.0). Any other C/C++ compiler gets a
 CMake `WARNING` instead of a silently-assumed flag (MSVC's `/fp:precise` and Intel's `-fp-model=
-precise` are different flags, untested here, not added). **Not covered, by design:** a CUDA device
-build's own contraction (`nvcc`'s `-fmad`, default `ON`) needs the matching `-fmad=false` — documented
-here as follow-up for the device branch, not added, since this machine has no CUDA toolchain to
-test it against.
+precise` are different flags, untested here, not added). **Not covered build-wide:** a CUDA device
+build's own contraction (`nvcc`'s `-fmad`, default `ON`) needs the matching `--fmad=false`. It is
+applied per source file where a device kernel must reproduce a host result:
+`src/backend/supermesh.cpp` (`src/CMakeLists.txt`), whose host path and device kernel share one clip
+function, and `test/backend/supermesh_clip_device_test.cpp`, which runs that clip in its own kernel.
+There, on an A100, the device supermesh weights are bitwise the host's; a translation unit that runs
+the clip on the device without the flag differs from the host in the last few ulps.
 
 ### Measured run-time cost
 

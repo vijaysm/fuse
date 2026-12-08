@@ -543,7 +543,7 @@ test = "backend.serial_mesh"
 id = "supermesh-planes-point-outward"
 area = "backend"
 describes = "the inward test on a clipping simplex's face planes is skipped, so clipping returns the complement's measure -- a plausible number and the wrong one"
-file = "src/backend/supermesh_detail.hpp"
+file = "include/fuse/backend/supermesh_clip.hpp"
 old = "  if (side < 0.0) {"
 new = "  if (false) {"
 target = "fuse_backend_supermesh_test"
@@ -552,10 +552,10 @@ test = "backend.supermesh"
 [[mutation]]
 id = "supermesh-ignores-triangle-winding"
 area = "backend"
-describes = "a clockwise target triangle is passed to r2d as-is, which documents counterclockwise input"
-file = "src/backend/supermesh.cpp"
-old = "    if (twice_area < 0.0) std::swap(verts[1], verts[2]);"
-new = "    if (false) std::swap(verts[1], verts[2]);"
+describes = "a clockwise target triangle is clipped as-is, though the 2D clip (as r2d) requires counterclockwise input"
+file = "include/fuse/backend/supermesh_clip.hpp"
+old = "    if (twice_area < 0.0) {"
+new = "    if (false) {"
 target = "fuse_backend_supermesh_test"
 test = "backend.supermesh"
 
@@ -563,11 +563,23 @@ test = "backend.supermesh"
 id = "supermesh-ignores-tet-orientation"
 area = "backend"
 describes = "a negatively oriented target tetrahedron is initialised as-is, so its moments come out negative"
-file = "src/backend/supermesh.cpp"
-old = "  if (r3d_orient(verts) < 0.0) std::swap(verts[1], verts[2]);"
-new = "  if (false) std::swap(verts[1], verts[2]);"
+file = "include/fuse/backend/supermesh_clip.hpp"
+old = "  if (orient_sign_3d(verts) < 0.0) {"
+new = "  if (false) {"
 target = "fuse_backend_supermesh_test"
 test = "backend.supermesh"
+
+[[mutation]]
+id = "supermesh-clip-in-absolute-coordinates"
+area = "backend"
+describes = "pair_measure clips the pair where it sits instead of translating it to the target's first vertex, so the clip planes and fan volumes round at the coordinate magnitude and the measure changes with the pair's position"
+file = "include/fuse/backend/supermesh_clip.hpp"
+old = """      t[v][k] = t_in[v][k] - t_in[0][k];
+      s[v][k] = s_in[v][k] - t_in[0][k];"""
+new = """      t[v][k] = t_in[v][k];
+      s[v][k] = s_in[v][k];"""
+target = "fuse_backend_supermesh_clip_device_test"
+test = "backend.supermesh_clip_device"
 
 [[mutation]]
 id = "supermesh-keeps-rounding-level-overlaps"
@@ -594,8 +606,8 @@ id = "supermesh-divides-by-the-source-measure"
 area = "backend"
 describes = "the divisor is unconditionally the source cell's measure regardless of the channel's declared conservation kind, so an Intensive channel (which must divide by the target measure, row-sum-to-1) gets the Extensive divisor instead and loses constant-field preservation on a non-matching pair"
 file = "src/backend/supermesh.cpp"
-old = "    const double divisor = extensive ? src.measure(dim, i) : tgt.measure(dim, j);"
-new = "    const double divisor = src.measure(dim, i);"
+old = "      const double divisor = extensive ? src_m[i] : tgt_m[j];"
+new = "      const double divisor = src_m[i];"
 target = "fuse_backend_supermesh_test"
 test = "backend.supermesh"
 
@@ -617,8 +629,16 @@ area = "backend"
 # mutation that must be killed.
 describes = "the audit is computed from the accumulated overlaps rather than from the entries actually kept, so mass discarded by the negligible-overlap floor is concealed"
 file = "src/backend/supermesh.cpp"
-old = "  std::fill(src_covered.begin(), src_covered.end(), 0.0);"
-new = "  if (false) std::fill(src_covered.begin(), src_covered.end(), 0.0);"
+old = """  std::vector<double> tgt_covered(w.n_rows, 0.0);
+  for (std::size_t k = 0; k < w.val.size(); ++k) {"""
+new = """  std::vector<double> tgt_covered(w.n_rows, 0.0);
+  for (std::size_t r2 = 0; r2 < w.n_rows; ++r2) {
+    for (std::size_t k2 = pairs.row_offsets[r2]; k2 < pairs.row_offsets[r2 + 1]; ++k2) {
+      src_covered[static_cast<std::size_t>(pairs.cols[k2])] += pairs.sums[k2];
+      tgt_covered[r2] += pairs.sums[k2];
+    }
+  }
+  for (std::size_t k = 0; k < 0; ++k) {"""
 target = "fuse_backend_supermesh_test"
 test = "backend.supermesh"
 

@@ -98,10 +98,14 @@ QueryResult to_result(const Kokkos::View<std::size_t*, HostMemorySpace>& indices
   QueryResult r;
   r.offsets.assign(offsets.data(), offsets.data() + offsets.extent(0));
   r.indices.assign(indices.data(), indices.data() + indices.extent(0));
-  for (std::size_t q = 0; q + 1 < r.offsets.size(); ++q) {
-    std::sort(r.indices.begin() + static_cast<std::ptrdiff_t>(r.offsets[q]),
-              r.indices.begin() + static_cast<std::ptrdiff_t>(r.offsets[q + 1]));
-  }
+  // One query's hits per host thread: each segment's sorted order is unique,
+  // so the result does not depend on the thread count.
+  const std::size_t* off = r.offsets.data();
+  std::size_t* idx = r.indices.data();
+  const auto nq = static_cast<std::int64_t>(r.offsets.empty() ? 0 : r.offsets.size() - 1);
+  Kokkos::parallel_for(
+      "fuse::search::sort_host_segments", Kokkos::RangePolicy<HostExecutionSpace>(0, nq),
+      [=](std::int64_t q) { std::sort(idx + off[q], idx + off[q + 1]); });
   return r;
 }
 
@@ -410,6 +414,41 @@ Result<QueryResultView> BoxIndex::query_points_device_resident(
       offsets.extent(0));
   Kokkos::parallel_for(
       "fuse::search::widen_offsets",
+      Kokkos::RangePolicy<DeviceExecutionSpace>(0, static_cast<std::int64_t>(offsets.extent(0))),
+      KOKKOS_LAMBDA(std::int64_t i) { offsets_sz(i) = static_cast<std::size_t>(offsets(i)); });
+  out.offsets = offsets_sz;
+  sort_segments_on_device<DeviceExecutionSpace>(out.indices, offsets, n);
+  return out;
+}
+
+Result<QueryResultView> BoxIndex::query_boxes_device_resident(
+    Kokkos::View<const Box*, Kokkos::DefaultExecutionSpace::memory_space> boxes) const {
+  const std::size_t n = boxes.extent(0);
+  QueryResultView empty_result;
+  empty_result.offsets =
+      Kokkos::View<std::size_t*, DeviceMemorySpace>("fuse::search::box_offsets_empty", n + 1);
+  empty_result.indices =
+      Kokkos::View<std::size_t*, DeviceMemorySpace>("fuse::search::box_indices_empty", 0);
+  if (empty() || n == 0) return empty_result;
+
+  Kokkos::View<decltype(ArborX::intersects(ArborBox{}))*, DeviceMemorySpace> preds(
+      Kokkos::view_alloc(Kokkos::WithoutInitializing, "fuse::search::box_preds_device_resident"),
+      n);
+  Kokkos::parallel_for(
+      "fuse::search::build_box_preds_device_resident",
+      Kokkos::RangePolicy<DeviceExecutionSpace>(0, static_cast<std::int64_t>(n)),
+      KOKKOS_LAMBDA(std::int64_t i) { preds(i) = ArborX::intersects(to_arbor(boxes(i))); });
+
+  QueryResultView out;
+  out.indices =
+      Kokkos::View<std::size_t*, DeviceMemorySpace>("fuse::search::box_indices_device_resident", 0);
+  Kokkos::View<int*, DeviceMemorySpace> offsets("fuse::search::box_offsets_device_resident", 0);
+  impl_->device_tree.query(impl_->device_space, preds, ExtractIndex{}, out.indices, offsets);
+  Kokkos::View<std::size_t*, DeviceMemorySpace> offsets_sz(
+      Kokkos::view_alloc(Kokkos::WithoutInitializing, "fuse::search::box_offsets_sz"),
+      offsets.extent(0));
+  Kokkos::parallel_for(
+      "fuse::search::widen_box_offsets",
       Kokkos::RangePolicy<DeviceExecutionSpace>(0, static_cast<std::int64_t>(offsets.extent(0))),
       KOKKOS_LAMBDA(std::int64_t i) { offsets_sz(i) = static_cast<std::size_t>(offsets(i)); });
   out.offsets = offsets_sz;

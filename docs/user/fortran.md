@@ -142,7 +142,7 @@ target_link_libraries(participant PRIVATE fuse::abi-fortran fuse::abi)
 
 :::{note}
 Link the shared `fuse::abi`, not `fuse::abi-static`. The static variant does not carry the private
-dependencies (yaml-cpp, r3d) an installed consumer needs at its final link, and the link fails with
+dependencies (yaml-cpp) an installed consumer needs at its final link, and the link fails with
 undefined symbols.
 :::
 

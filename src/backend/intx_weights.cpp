@@ -3078,7 +3078,7 @@ Result<RemapWeights> build_weights(const RemapPlan& plan,
   // builders this translation unit was compiled with. Every check below
   // this point assumes the MOAB backend (`resolve()`'s own `dynamic_cast`
   // rejects otherwise with E-REMAP-BACKEND) -- so a plan whose meshes are
-  // NOT MoabMeshBackend must take the always-available r3d supermesh path
+  // NOT MoabMeshBackend must take the always-available supermesh path
   // here, exactly as it would in a build with no MOAB at
   // all. Without this, compiling MOAB in silently took away the capability
   // a base build configuration has for the identical plan and the identical serial mesh

@@ -151,34 +151,83 @@ MOAB-backed meshes stay host-resident; their weights are built on the host and m
   Tests: `MlsWeightsDevice.DeviceMatchesHostStructureAndValuesWithinTolerance` (1e-12 relative,
   identical CSR structure), `MlsRefusalsDevice.AllCoincidentNeighboursIsRankDeficientUnderDeviceToo`,
   and a `backend.mls_weights.device` ctest twin.
-- **Supermesh.** `build_supermesh_weights` (`src/backend/supermesh.cpp`) no longer takes an
-  O(target-simplex x source-simplex) broad phase on either execution space when the pair is 2D or
-  3D. Device dispatches to `fuse::device::candidate_pairs`
-  (`include/fuse/backend/supermesh_candidates_device.hpp`, itself still an O(n_t x n_s) box test,
-  parallelised rather than spatially indexed). Host dispatches to
-  `host_indexed_candidate_pairs` (same file), which builds a `fuse::search::BoxIndex` (ArborX BVH)
-  over the source simplices' boxes and queries it once with the target simplices' boxes
-  (`BoxIndex::query_boxes`, `include/fuse/search/box_index.hpp`) -- an O(n_s log n_s + n_t log n_s +
-  hits) broad phase instead of the nested loop, unlocking a 3D order-of-accuracy study that was
-  previously hours of clip calls
+- **Supermesh.** `build_supermesh_weights` (`src/backend/supermesh.cpp`) computes every 2D and 3D
+  pair with one pipeline, `indexed_pair_sums`, instantiated on `Kokkos::HostSpace` for Host and on
+  the default execution space's memory space for Device, so both execution spaces run the same
+  code. A `fuse::search::BoxIndex` (ArborX BVH) is built over the source simplices' boxes and
+  queried with the target simplices' boxes (`BoxIndex::query_boxes` on Host,
+  `query_boxes_device_resident` on Device; each target's candidates ascending). The clip runs one
+  Kokkos thread per candidate pair (`fuse::device::clip_measures`,
+  `include/fuse/backend/supermesh_clip.hpp`). The per-(target cell, source cell) sums are formed by
+  `fuse::device::pair_sums` (`include/fuse/backend/supermesh_pair_sums.hpp`): one thread per target
+  cell merges the sorted candidate runs of its simplices and adds each source cell's measures in the
+  order of the sequential loop (target simplices in order, each run in slot order), so the sums are
+  bitwise those of a `std::map` accumulation without a sort or an atomic. Target cells are processed
+  in batches of whole cells (2^22 simplices by default, `FUSE_SUPERMESH_BATCH_SIMPLICES` overrides),
+  which bounds the candidate CSR in memory; a row never spans two batches, so the batch size does
+  not change a bit (`Supermesh.TargetBatchSizeLeavesTheWeightsBitwiseUnchanged`). Only the summed
+  rows return to the host, where the weights are normalised and audited as before.
+  **The lift.** 3D cells are cut by the conforming split (`conforming_simplex_corners`,
+  cell_simplices.hpp: every quadrilateral face along the diagonal through its lowest global vertex
+  id, Dompierre et al. 1999), and each cell's measure is the sum of its simplices' measures, so the
+  coverage audit checks the solid that was clipped. A `native::NativeMeshView`, and the
+  `build_supermesh_weights(MeshArrays, MeshArrays, ...)` overload, are lifted by a Kokkos kernel
+  (`fuse::device::lift_cells`, `include/fuse/backend/supermesh_lift.hpp`) on the build's execution
+  space straight from the mesh arrays, with the boxes formed on the same space; any other view is
+  lifted cell by cell through `MeshView` and copied there. The two lifts give the same simplices and
+  measures to the bit (`Supermesh.ArrayLiftMatchesThePerCellLiftBitwise`,
+  `SupermeshDevice.ArrayLiftOnTheDeviceMatchesTheHostBitwise`). A MOAB mesh reaches the array lift
+  through `moab_mesh_arrays` (moab_backend.hpp), a bulk export of its coordinates, global ids and
+  corner lists. The builder's phases are Kokkos profiling regions
+  (`fuse::supermesh::lift`, `::pairs`, `::source_index`, `::batch`, `::measures`,
+  `::assemble_and_audit`), so kokkos-tools' space-time-stack reports the host phases next to the
+  device kernels.
+  `FUSE_SUPERMESH_HOST_BRUTE_FORCE` forces the O(n_t x n_s) nested loop with `std::map`
+  accumulation on Host, kept as the reference the pipeline must reproduce bit for bit
+  (`Supermesh.HostIndexedCandidatesMatchBruteForceIn2DAnd3D`,
+  `Supermesh.UnstructuredGenusOneIndexedMatchesBruteForceBitwise`,
+  `SupermeshPairSumsHost/Device.MatchesTheSequentialMapBitwise`). 1D stays on the nested loop on both
+  execution spaces: the index's box test has no analogue of the 1D path's caller-chosen single-axis
+  test, so using it there would filter on the wrong axis whenever that axis is not axis 0
+  (`SupermeshDevice.OneDimensionalStaysOnHostBroadPhaseUnderDeviceToo`). The index made a 3D
+  order-of-accuracy study affordable
   (`Supermesh.ThreeDimensionalObservedOrderOnANonMatchingPairIsAtLeastOne`,
-  test/backend/supermesh_test.cpp). `FUSE_SUPERMESH_HOST_BRUTE_FORCE` forces the old nested loop on
-  Host, kept as the reference a spatial index must reproduce exactly
-  (`Supermesh.HostIndexedCandidatesMatchBruteForceIn2DAnd3D`). 1D stays on the brute force
-  unconditionally on both execution spaces: neither `candidate_pairs`' nor `BoxIndex::query_boxes`'
-  box test has an analogue of the 1D path's caller-chosen single-axis test, so using either there
-  would silently filter on the wrong axis whenever that axis is not axis 0. For dim >= 2 every
-  broad phase applies the IDENTICAL per-axis box test the nested loop does, so the candidate set
-  and the accumulation order into the triplet map match exactly regardless of which one ran
-  (`SupermeshDevice.ThreeDimensionalDeviceBroadPhaseMatchesHostExactly`,
-  `SupermeshDevice.OneDimensionalStaysOnHostBroadPhaseUnderDeviceToo`,
-  `Supermesh.HostIndexedCandidatesMatchBruteForceIn2DAnd3D`). The clip itself (`intersect`,
-  r3d/r2d) stays host-only. The call path (`r3d_init_tet`/`r3d_clip`/`r3d_reduce`,
-  `r2d_init_poly`/`r2d_clip`/`r2d_reduce`) has no recursion, no heap allocation and only fixed-size
-  stack buffers, so it is algorithmically device-portable, but three build-system obstacles block it:
-  the vendored TUs are plain C with no `KOKKOS_FUNCTION` annotation, `r3d_clip`'s debug path calls
-  `fprintf(stderr, ...)` under `#if !defined(NDEBUG)`, and the TUs are compiled as C, not C++ (nvcc
-  identifies device code by language).
+  test/backend/supermesh_test.cpp).
+  **The clip is one implementation for both execution spaces** (GitHub issue #15):
+  `fuse::supermesh_clip::pair_measure` (`include/fuse/backend/supermesh_clip.hpp`), a FUSE-owned
+  port of the r3d/r2d routines the builder needs (`r3d_orient`, `r3d_init_tet`, `r3d_clip`,
+  `r3d_reduce`, `r2d_init_poly`, `r2d_clip`, `r2d_reduce`, polynomial order 0; Powell & Abel 2015),
+  annotated `KOKKOS_INLINE_FUNCTION`. Both execution spaces run it in `fuse::device::clip_measures`
+  (the nested reference loop calls it through `intersect()`); r3d itself is no longer a build dependency (its notice
+  stays in THIRD-PARTY-NOTICES.md). With one function, the same candidate set and the same summation
+  order on both execution spaces, the weights are bitwise equal on Host and Device under
+  `FUSE_FP_REPRODUCIBLE` (`-ffp-contract=off`, and `--fmad=false` for `supermesh.cpp` under nvcc,
+  `src/CMakeLists.txt`); `SupermeshDevice.ThreeDimensionalDeviceClipMatchesHostBitwise` and
+  `SupermeshDevice.TwoDimensionalDeviceClipMatchesHostBitwise` assert exact equality of every triplet
+  and audit figure, and skip the value comparison, saying why, when the policy is off. Before this,
+  the host called the vendored r3d/r2d, compiled with the system C compiler's own contraction (a
+  preinstalled r3d could have been built any way), so host and device could agree only to a few ulps.
+
+  `pair_measure` translates both simplices so the target's first vertex is the origin before
+  building the clipping planes. For exactly representable shifted coordinates the measure is then
+  bitwise independent of where the pair sits
+  (`SupermeshClipDevice3D/2D.TranslationByAnExactOffsetLeavesTheMeasureUnchanged`: 200 grid pairs
+  shifted by 2^30), and rounding scales with the simplex size. Without it, the clip planes
+  (`d = -(n . v)`, then `d + n . x`) and the fan volumes round at the coordinate magnitude: measured
+  relative change up to 8.7e-5 at that offset, and a measure of 0 for the exactly representable
+  test pair at 2^20 from the origin in 3D and at 2^30 in 2D
+  (`SupermeshClipDevice3D/2D.PairFarFromTheOriginKeepsItsAccuracy`, which use 2^30). On a 5^3 -> 7^3 box pair under
+  an affine map with translation the worst error against the closed form is 7.7e-15 (3D) and
+  7.3e-15 (2D), against 1.8e-14 and 2.9e-13 for upstream r3d/r2d. r3d's `SHIFT_POLY` centroid shift
+  (always compiled in r3d, never in r2d, whose source does not include `r3d-config.h`) is not ported:
+  with the translation it measured no benefit.
+
+  The port clears every `clipped` flag before each plane, as r3d's `memset` does: clearing only the
+  flags of the vertices that existed before the plane left the flags of the vertices inserted on it to
+  whatever the stack held, so a stale `true` dropped a live vertex and corrupted the neighbour links
+  (a segmentation fault or an endless neighbour walk on the contained-tetrahedron case).
+  `SupermeshClipDevice.ResultDoesNotDependOnStaleStackContents` fills the stack with `true` bytes
+  before each call, so that class of defect fails deterministically.
 - **Halo and migration.** Pack (`fuse::native::device::pack_to`/`pack_fanout`), exchange
   (`exchange_migration_buffers<Space>`) and the receive-side merge (`dedup_by_gid`, the renumbering
   pass, face-CSR gather) run on the device end to end with a self-describing wire format; a full halo
@@ -287,8 +336,11 @@ device-side packing lives in `backend`.
 
 Dot and norm reductions are bit-identical to the host. `RelaxFunctor` and `RemapMultiFunctor` are
 not: nvcc contracts `a*b + c`, and `runtime.runner_device` asserts agreement to 1e-14 relative for
-those shapes. Any new device kernel follows the same rule: bitwise where the host path is a
-reduction the determinism contract covers, working precision elsewhere, and the test says which.
+those shapes. The supermesh clip is bitwise: host and device call the same function, compiled
+without contraction (`--fmad=false` for `supermesh.cpp` under nvcc), and the tests assert exact
+equality. Any new device kernel follows the same rule: bitwise where the host path is a reduction the
+determinism contract covers or where host and device share the code, working precision elsewhere,
+and the test says which.
 
 ## Space-time projection
 
@@ -330,10 +382,70 @@ remap's exchange and the halo fill are staged through host buffers on that MPI. 
 generation on the host and is the same in both rows. These numbers are from the host-staged path;
 they have not been re-measured with the device-direct Transport path.
 
+### Supermesh weights
+
+`build_supermesh_weights` timed end to end by a standalone driver (best of two runs on the host,
+three on the device; `FUSE_FP_REPRODUCIBLE=ON`, Release, Kokkos OpenMP and CUDA) on a Perlmutter GPU
+node: AMD EPYC 7763 (64 cores) and an NVIDIA A100-SXM4-40GB, at supermesh-conforming-lift e90110af
+(with the Kokkos target fix, e08b1ca6). Genus-1 is the unstructured tetrahedral pair of the genus-1
+solid (one simplex per cell, `tools/fixtures/genus1_tet_meshes.py --seed 101 --points 20000` and
+`--seed 202 --points 30000`); the hex pairs are unit-cube grids split into six tetrahedra per cell.
+
+| pair | source x target simplices | entries | host, 1 thread (s) | host, 64 threads (s) | A100 (s) | weights hash |
+|---|---|---|---|---|---|---|
+| genus-1 | 131,362 x 197,808 | 3,369,326 | 4.92 | 0.29 | 0.20 | 4cb9dcd5959da2ba |
+| hex 40^3 -> 53^3 | 384,000 x 893,262 | 778,688 | 5.48 | 0.43 | 0.28 | 73c53faacce50dc4 |
+| hex 80^3 -> 107^3 | 3,072,000 x 7,350,258 | 6,434,856 | 46.2 | 3.19 | 2.16 | a16966fbd1a40634 |
+
+The hash (FNV-1a over every row, column and value bit) is the same on the host and the device, on a
+Milan CPU node and on Apple silicon: the weights are bitwise reproducible across execution spaces
+and machines. It changed with the conforming split (at fix-15 5795ff11 the three hashes were
+52e4bc10a5c53a6e, 9733ddeb6025aa26 and 5769bd526da5d0c6, and the times, 1 thread / 64 threads /
+A100, were 4.89 / 0.26 / 0.19 s, 5.55 / 0.38 / 0.27 s and 45.5 / 2.99 / 2.18 s) because
+each cell's measure is now the sum of its simplices' measures rather than `MeshView::measure`, which
+rounds differently. The previous host path (a `std::map` accumulation after a sequential clip loop)
+took 4.55 s on the genus-1 pair on Apple silicon, against 3.87 s for the new pipeline on one thread
+and 0.73 s on eight.
+
+On the sahex pair (MOAB meshes of 515,268 and 3,943,955 linear hexahedra with non-planar faces:
+3,091,608 and 23,663,730 simplices) the builder takes 3.03 s on the A100 and 6.46 s on 64 host
+threads from the arrays of `moab_mesh_arrays` (0.24 s to export both meshes), and 6.97 s and 10.52 s
+when the MOAB views are lifted cell by cell through `MeshView` (reverse direction: 4.40 s and 6.98 s
+from arrays, 8.65 s and 10.96 s cell by cell). All four builds give the same weights to the bit (hash
+8ad9b96215e399c4; ea5c84f49d8a1464 in reverse) and pass the coverage audit: largest row defect
+1.8e-13, smallest coverage 1 - 1.8e-13 (reverse: largest column defect 3.8e-12, smallest coverage
+1 - 3.8e-12). With the earlier fixed six-tetrahedron table the same pair took 8.1 s (A100) and
+11.0 s (64 threads), against 152 s for the sequential host path before it and 186 s with the vendored
+r3d, and both execution spaces refused it with `E-REMAP-INTX` (coverage 1.000192 of source cell 8680;
+1.000857 of cell 44851 in reverse): neighbouring cells cut a shared non-planar face along different
+diagonals, so their tetrahedra overlapped. The conforming split cuts each face the same way from both
+sides (see [](../user/geometry.md), "How a cell becomes simplices").
+
+In kokkos-tools' space-time-stack on the A100 (one run building the forward pair cell by cell and
+then from arrays) the lift kernel (`fuse::device::supermesh_lift`) takes 0.025 s for both meshes
+(0.056 s on 64 host threads), the clip kernel about 1.95 s per build, ArborX's query 0.12 s, the
+per-query sort 0.12 s and the row count and write 0.10 s; the assembly and audit take about 0.17 s
+on the host. The difference between the per-cell and array builds, about 4 s, is the per-cell lift
+through `MeshView`'s virtual calls into MOAB, which no longer runs when the arrays are given. The
+clip is now about two thirds of a device build.
+
+The clip itself (`pair_measure`, one pair at a time over the same candidate pairs, Milan, `-O3`)
+is faster than the vendored r3d it was ported from: 159.5 against 253.1 ns per pair on a structured
+3D pair, 1.49x faster in 2D, 248.6 against 318.8 ns on the genus-1 pair, and 168.6 against 242.7 ns
+over 6,005,592 pairs of a sahex sub-box. With r3d's vertex buffer cut to the port's 32
+(`R3D_MAX_VERTS`, 512 by default) the structured 3D ratio is 1.13x and the genus-1 ratio 1.05x: most
+of the difference is the smaller buffer and leaving the vertices uninitialised, as r3d does, rather
+than a different algorithm. The algorithm is r3d's (Powell and Abel 2015).
+
 ## Open items
 
-- The supermesh (r3d/r2d) clip stays host-only; the device feasibility measurement is blocked on the
-  three build-system items above, not on the algorithm.
+- The 1D supermesh case stays on the host nested loop in every execution space: the index's box
+  test has no `axis1d` analogue (see the Supermesh item above).
+- A `MeshView` other than `NativeMeshView` is still lifted cell by cell on the host; a MOAB mesh
+  avoids that through `moab_mesh_arrays` and the `MeshArrays` overload, which the coupler's MOAB
+  dispatch (MOAB's own intersection for MOAB pairs, intx_weights.cpp) does not use yet.
+- In one kokkos-tools run on the 80^3 -> 107^3 pair, ArborX's first-pass exclusive scan took 11 s
+  on the device against a 2.2 s whole build without the tool; not yet explained.
 - `MeshView::measure()` has no device-callable form: the distributed nodal remap's H^T input gather
   runs on the host regardless of `Space`.
 - `DistVector`, the accelerators (Aitken, IQN-ILS, IQN-IMVJ) and the Newton solves are host-only:
