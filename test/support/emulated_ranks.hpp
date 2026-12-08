@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: BSD-3-Clause
 #pragma once
 // Emulated ranks: N ranks of a parallel run as N threads of one process,
 // for tests of collective code that must run without an MPI launcher.

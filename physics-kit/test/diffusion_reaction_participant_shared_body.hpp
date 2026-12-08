@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: BSD-3-Clause
 #pragma once
 // The ONE body diffusion_reaction_participant_emulated_ranks_test.cpp (tier
 // 0, run_emulated_ranks) and diffusion_reaction_participant_mpi_test.cpp

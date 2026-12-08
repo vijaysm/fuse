@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: BSD-3-Clause
 // physics.fe_point_locator -- fuse_physics::fe::PointLocator, adapted from
 // KARMA's karma_point_locator.h/karma_moab_point_locator.h/.C. See
 // point_locator.hpp's own header comment for what is and is not a literal

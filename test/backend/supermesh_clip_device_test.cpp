@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: BSD-3-Clause
 // fuse::device::pair_measure/clip_measures (include/fuse/backend/
 // supermesh_clip_device.hpp), GitHub issue #15's hand-ported, device-callable
 // r3d/r2d clip. Checked here against CLOSED-FORM references independent of

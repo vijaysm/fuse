@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: BSD-3-Clause
 // MUST NOT COMPILE. Registered with WILL_FAIL, paired with the control
 // below it, the same shape field/compile_fail_dangling_span.cpp uses.
 //

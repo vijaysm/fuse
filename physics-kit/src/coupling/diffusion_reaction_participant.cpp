@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: BSD-3-Clause
 #include "fuse_physics/coupling/diffusion_reaction_participant.hpp"
 
 #include <algorithm>

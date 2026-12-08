@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: BSD-3-Clause
 #pragma once
 
 /// Drives an arbitrary fuse_provider_abi_v1 table (include/fuse/abi/

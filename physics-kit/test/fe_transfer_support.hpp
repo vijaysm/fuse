@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: BSD-3-Clause
 #pragma once
 // Shared helpers for the FE transfer tests (fe_transfer_test.cpp,
 // fe_transfer_convergence_test.cpp, fe_transfer_emulated_ranks_test.cpp,

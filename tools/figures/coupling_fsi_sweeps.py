@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: BSD-3-Clause
 """FSI-channel implicit-coupling sweeps per time step, IQN-ILS vs IQN-IMVJ.
 
 Data: docs/user/figures/data/coupling-fsi-sweeps.csv, from two runs of the

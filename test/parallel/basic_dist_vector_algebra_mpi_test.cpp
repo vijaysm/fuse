@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: BSD-3-Clause
 // Tier 1: BasicDistVector<float>'s reductions (dot/norm2/norm_inf,
 // widened to double per dist_vector.hpp's own VectorAlgebraElement
 // comment), over a REAL MPI_COMM_WORLD. The same pattern and derived

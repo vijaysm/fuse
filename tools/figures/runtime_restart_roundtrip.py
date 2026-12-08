@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: BSD-3-Clause
 """docs/user/restart.md, docs/user/python.md figure: pfuse restart round trip.
 
 Data: docs/user/figures/data/runtime-restart-roundtrip.csv, produced by

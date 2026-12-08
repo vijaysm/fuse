@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: BSD-3-Clause
 // fuse_physics::fe::BoundaryConditionManager -- see boundary_condition.hpp's
 // own header comment for how physics-kit's geometric boundary identity and
 // single-rank scope diverge from KARMA's own MOAB side-set lookup.

@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: BSD-3-Clause
 // Tier 1: BasicDistVector<std::int64_t>'s byte-path ghost exchange
 // (fuse::linalg::GhostExchanger::update_bytes, comm.hpp), over a REAL
 // MPI_COMM_WORLD. The same pattern and reference values as

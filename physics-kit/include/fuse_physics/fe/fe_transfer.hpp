@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: BSD-3-Clause
 #pragma once
 
 /// Finite-element field transfer as a `fuse::LinearOperator`: samples or

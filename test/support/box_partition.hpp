@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: BSD-3-Clause
 #pragma once
 // A deterministic partition of a structured box mesh (2-D Quad4, 3-D
 // Hex8) into `world_size` slabs of elements, for the emulated-rank

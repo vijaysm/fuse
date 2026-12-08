@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: BSD-3-Clause
 // Tier 0: fuse::linalg::BasicDistSparseMatrix<float> (dist_sparse_matrix.hpp),
 // the X4 stage of the S8 linalg track -- a GENUINELY DISTRIBUTED,
 // NON-DIAGONAL operator (the periodic 1-D discrete Laplacian, tridiag(-1,

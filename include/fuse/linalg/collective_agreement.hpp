@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: BSD-3-Clause
 #pragma once
 // Collective agreement on a per-rank outcome, with provenance, over a
 // fuse::linalg::Reducer -- the same contract

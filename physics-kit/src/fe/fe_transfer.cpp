@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: BSD-3-Clause
 // fuse_physics::fe FE transfer -- adapted from KARMA's karma_fem_transfer.h/.C,
 // karma_transfer_map.h/.C and karma_distributed_point_locator.h/.C (fe_transfer.hpp's
 // own header comment states what is and is not a literal port).

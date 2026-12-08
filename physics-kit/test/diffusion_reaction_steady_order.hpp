@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: BSD-3-Clause
 #pragma once
 // The convergence-order study of the steady nonlinear problem solved
 // through fuse_physics::fe::DiffusionReactionSystem and fuse::num::solve on

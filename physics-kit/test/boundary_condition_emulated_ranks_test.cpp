@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: BSD-3-Clause
 // fuse_physics::fe::BoundaryConditionManager on 1, 2 and 3 emulated
 // ranks (test/support/emulated_ranks.hpp): the global counts of
 // Dirichlet dofs (each counted once, by its OWNING rank) and of

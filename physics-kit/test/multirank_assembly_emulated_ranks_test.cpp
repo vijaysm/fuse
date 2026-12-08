@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: BSD-3-Clause
 // The shared bodies of physics_mesh_mpi_test.cpp, physics_dof_map_mpi_
 // test.cpp and physics_assembly_mpi_test.cpp (multirank_shared_bodies.hpp),
 // run on 2 and 3 EMULATED ranks (test/support/emulated_ranks.hpp) rather

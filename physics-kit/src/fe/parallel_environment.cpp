@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: BSD-3-Clause
 // fuse_physics::fe::ParallelEnvironment -- see parallel_environment.hpp's
 // own header comment for why this is the one place a Fortran
 // communicator handle is resolved into a Reducer and exchanger factory.

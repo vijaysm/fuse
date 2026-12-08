@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: BSD-3-Clause
 // tools/figures/drivers/runtime_restart_rank_change_driver.cpp
 //
 // Figure driver for docs/user/restart.md ("Change the rank count between write and restore"):

@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: BSD-3-Clause
 // physics.fe_transfer_emulated_ranks -- partition independence of the
 // DISTRIBUTED FE transfer builders (fe_transfer.hpp): splitting the SAME
 // global source mesh and the SAME global set of target points across 2 or

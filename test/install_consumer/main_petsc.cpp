@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: BSD-3-Clause
 // Links the installed fuse::petsc. The address of one of its functions is
 // taken so that the library's object files, and with them PETSc and the MPI
 // C library, must be resolved by the link; nothing is called.

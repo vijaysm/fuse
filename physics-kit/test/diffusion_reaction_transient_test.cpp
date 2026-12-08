@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: BSD-3-Clause
 // physics.diffusion_reaction_transient -- the transient contract of
 // fuse_physics::fe::DiffusionReactionSystem: its mass form (M u' = f) and
 // its explicit form (u' = M^-1 f), and time integration of both through

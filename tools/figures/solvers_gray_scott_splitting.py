@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: BSD-3-Clause
 """solvers-gray-scott-splitting.png: temporal order of
 fuse_physics::fe::advance_operator_split() under Lie (order 1) and Strang
 (order 2) splitting, measured against an RK4 integration of the reduced

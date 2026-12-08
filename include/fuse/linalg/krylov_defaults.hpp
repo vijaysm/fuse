@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: BSD-3-Clause
 #pragma once
 
 /// The default tolerances `gmres()`/`pcg()` (gmres.hpp, pcg.hpp) use when a

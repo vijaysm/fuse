@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: BSD-3-Clause
 #pragma once
 // Shared bodies for physics-kit's own multi-rank mesh/DofMap/assembly
 // contract, each a pure function of (rank, world_size, ParallelEnvironment)

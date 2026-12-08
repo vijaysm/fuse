@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: BSD-3-Clause
 // fuse_physics::fe::DiffusionReactionSystem, STEADY part, on 1, 2 and 3
 // emulated ranks (test/support/emulated_ranks.hpp): assemble_residual's
 // identity-row override and the accumulated spatial operator are LOCAL-

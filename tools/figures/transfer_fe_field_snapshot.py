@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: BSD-3-Clause
 """A field before and after a non-matching-mesh FE transfer.
 
 Data: docs/user/figures/data/transfer-fe-field-snapshot.csv, written by

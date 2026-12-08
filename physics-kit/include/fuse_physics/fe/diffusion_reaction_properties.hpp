@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: BSD-3-Clause
 #pragma once
 
 /// Material properties for fuse_physics::fe::DiffusionReactionSystem.

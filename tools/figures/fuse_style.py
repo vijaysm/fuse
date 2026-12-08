@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: BSD-3-Clause
 """Shared style for the documentation figures under docs/user/figures.
 
 Every figure script in tools/figures imports this module, reads the data file

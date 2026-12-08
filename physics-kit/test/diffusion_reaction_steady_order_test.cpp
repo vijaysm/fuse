@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: BSD-3-Clause
 // physics.diffusion_reaction_steady_order -- convergence order of the steady
 // nonlinear diffusion-reaction problem for bilinear and biquadratic
 // quadrilaterals and trilinear hexahedra. The problem, the band and the

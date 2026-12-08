@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: BSD-3-Clause
 // Figure driver for docs/user/linear-algebra.md: records the
 // Newton-Krylov residual history (fuse::num::solve) for T = double and
 // T = float on the same arctangent system docs/user/linear-algebra.md's

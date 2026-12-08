@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: BSD-3-Clause
 // fuse/linalg/collective_agreement.hpp: the message shape, the single-rank
 // case, and the agreement among 2, 3 and 4 emulated ranks
 // (test/support/emulated_ranks.hpp): which rank is reported, that every

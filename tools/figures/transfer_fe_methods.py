@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: BSD-3-Clause
 """FE field transfer methods: pointwise RMS error against mesh spacing.
 
 Data: docs/user/figures/data/transfer-fe-methods.csv, produced by

@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: BSD-3-Clause
 // num.newton_attainable_accuracy -- what fuse::num::solve does when a
 // forcing term asks the linear solve for more than the differenced
 // Jacobian action can deliver (newton_krylov.hpp, "ATTAINABLE ACCURACY OF

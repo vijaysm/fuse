@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: BSD-3-Clause
 // fuse::num::solve<T>(), the X5 stage of the S8 linalg track: templating
 // the native Jacobian-free Newton-Krylov coupler (newton_krylov.hpp) over
 // BasicDistVector<T>, T = float alongside the existing double behaviour.

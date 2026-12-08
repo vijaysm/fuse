@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: BSD-3-Clause
 # Figure-data drivers for docs/user, built with -DFUSE_BUILD_FIGURE_DRIVERS=ON.
 # Tools, not tests or examples: each is run by hand, and the matching script
 # under tools/figures/ turns the CSV it writes into the figure under

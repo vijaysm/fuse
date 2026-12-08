@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: BSD-3-Clause
 // fuse_physics::fe::DiffusionReactionSystem. The header comment of
 // diffusion_reaction_system.hpp states the semi-discrete system, its two
 // integrator-facing forms and the treatment of Dirichlet rows.

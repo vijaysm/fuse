@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: BSD-3-Clause
 """solvers-gmres-pcg-residuals.png: relative residual vs. iteration for
 pcg() (SSOR-preconditioned) and gmres() (Jacobi-preconditioned), T = double
 and T = float, on the row-distributed periodic 1-D Laplacian (global_n =

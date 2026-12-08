@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: BSD-3-Clause
 // BasicDistVector<T> vector algebra: double (unchanged, confirmed against
 // fixed data below) and float (reductions widened to double, per
 // dist_vector.hpp's own VectorAlgebraElement comment; axpy/scale stay

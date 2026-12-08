@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: BSD-3-Clause
 """Newton-Krylov coupled iterations per period, by declared predictor.
 
 Data: docs/user/figures/data/coupling-predictor-iterations.csv, from

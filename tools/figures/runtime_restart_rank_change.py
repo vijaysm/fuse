@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: BSD-3-Clause
 """docs/user/restart.md figure: restoring a restart point at a different rank count.
 
 Data: docs/user/figures/data/runtime-restart-rank-change.csv, produced by

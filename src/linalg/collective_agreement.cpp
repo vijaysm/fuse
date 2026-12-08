@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: BSD-3-Clause
 // fuse::linalg::agree_outcome -- see collective_agreement.hpp's own
 // header comment for the algorithm and why this is not a second overload
 // of fuse::agree_outcome (fuse/field/collective_agreement.hpp).

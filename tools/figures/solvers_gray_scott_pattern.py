@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: BSD-3-Clause
 """solvers-gray-scott-pattern.png: the V-species field of examples/
 gray_scott at t_end=400 on a 48x48 grid with the Pearson 'lambda' Gray-
 Scott parameters (F=0.0392, k=0.0649, Du=2e-5, Dv=1e-5, L=2.5, the

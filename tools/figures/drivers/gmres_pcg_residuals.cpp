@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: BSD-3-Clause
 // Figure driver for docs/user/linear-algebra.md: records the relative
 // residual at every iteration of pcg() and gmres() on the periodic 1-D
 // Laplacian (the same row-distributed operator

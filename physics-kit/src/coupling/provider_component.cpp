@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: BSD-3-Clause
 #include "fuse_physics/coupling/provider_component.hpp"
 
 #include <vector>

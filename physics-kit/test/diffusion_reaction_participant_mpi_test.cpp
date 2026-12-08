@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: BSD-3-Clause
 // physics-kit/test/diffusion_reaction_participant_mpi_test.cpp -- the REAL
 // multi-rank row diffusion_reaction_participant_emulated_ranks_test.cpp's
 // own SteadyResidualAgreesAcross1And2And3Ranks measures on emulated ranks

@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: BSD-3-Clause
 // physics.diffusion_reaction_system -- fuse_physics::fe::
 // DiffusionReactionSystem's steady interface: the residual, the assembled
 // Jacobian a preconditioner is built from, the refusals and the lifecycle.

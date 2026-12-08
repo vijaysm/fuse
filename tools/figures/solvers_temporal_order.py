@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: BSD-3-Clause
 """solvers-temporal-order.png: error vs. step size (log-log) for DIRK
 (ESDIRK3(2)4L[2]SA, order 3) and Rosenbrock (ROS3P, order 3) on a scalar
 ODE, and for physics-kit's Crank-Nicolson transient (order 2) on a

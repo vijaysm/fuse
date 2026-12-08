@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: BSD-3-Clause
 // physics.boundary_condition -- fuse_physics::fe::BoundaryConditionManager,
 // adapted from KARMA's karma_boundary_condition.h/karma_physics_bc_manager.h.
 // See boundary_condition.hpp's own header comment for how physics-kit's

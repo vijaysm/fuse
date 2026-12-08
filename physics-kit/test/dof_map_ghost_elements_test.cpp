@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: BSD-3-Clause
 // fuse::physics::fe::DofMap and AlgebraicSystem on a partition with ghost
 // elements (BoxPartitionSpec::include_ghost_elements). Both loop over
 // owned elements only (Mesh::is_element_owned: DofMap::classify_owned_and_

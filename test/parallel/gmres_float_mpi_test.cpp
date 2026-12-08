@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: BSD-3-Clause
 // Tier 1: gmres() over BasicDistVector<float>, the SAME power-of-two
 // diagonal problem and derived bounds as
 // test/linalg/gmres_pcg_float_test.cpp's own

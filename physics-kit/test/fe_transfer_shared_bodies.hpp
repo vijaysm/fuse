@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: BSD-3-Clause
 #pragma once
 // Shared body of FeTransferEmulatedRanksTest.ConsistentTransferMatchesThe
 // SerialReferenceOn2And3Ranks (fe_transfer_emulated_ranks_test.cpp, 2 and

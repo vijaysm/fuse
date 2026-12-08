@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: BSD-3-Clause
 #pragma once
 
 /// The supermesh clip itself (fuse::device::pair_measure, below), moved to a

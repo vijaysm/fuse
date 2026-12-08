@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: BSD-3-Clause
 // test/support/box_partition.hpp's own self-test: owned counts sum to
 // the global total, the shared-vertex ownership rule agrees across
 // ranks, and global ids/coordinates agree with the single-rank

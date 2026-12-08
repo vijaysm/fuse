@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: BSD-3-Clause
 // physics.provider_abi_participant -- the Gray-Scott reference participants
 // THROUGH THE PROVIDER ABI (gray_scott_provider.hpp), mounted into a real
 // fuse::Component via ProviderComponent (provider_component.hpp) and run

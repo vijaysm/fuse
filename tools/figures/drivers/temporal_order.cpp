@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: BSD-3-Clause
 // Figure driver for docs/user/integrators.md and docs/user/physics-kit.md:
 // measures error vs. step size for fuse::num's DIRK and Rosenbrock
 // integrators on a scalar ODE with a known exact solution, and for

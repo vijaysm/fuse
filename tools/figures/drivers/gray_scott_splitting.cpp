@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: BSD-3-Clause
 // Figure driver for docs/user/physics-kit.md: measures the temporal order
 // of fuse_physics::fe::advance_operator_split() under Lie and Strang
 // splitting, re-running the SAME homogeneous-field problem

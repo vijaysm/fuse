@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: BSD-3-Clause
 // physics.diffusion_reaction_participant -- the single-rank mechanics of
 // fuse_physics::fe::DiffusionReactionParticipant
 // (coupling/diffusion_reaction_participant.hpp), the

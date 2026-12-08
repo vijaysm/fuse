@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: BSD-3-Clause
 #include "fuse_physics/coupling/operator_split.hpp"
 
 namespace fuse::physics::fe {

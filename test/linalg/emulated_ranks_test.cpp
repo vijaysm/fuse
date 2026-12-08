@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: BSD-3-Clause
 // test/support/emulated_ranks.hpp: the emulated Reducer and GhostExchanger
 // return what their contracts (fuse/linalg/comm.hpp) state for known data
 // on 1, 2 and 3 ranks, and a collective call that cannot complete ends in

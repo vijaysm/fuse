@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: BSD-3-Clause
 #pragma once
 
 /// One trapezoidal-rule (Crank-Nicolson, theta = 1/2) time step of the

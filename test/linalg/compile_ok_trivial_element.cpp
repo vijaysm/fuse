@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: BSD-3-Clause
 // The control for compile_fail_non_trivial_element.cpp: the SAME shape
 // (construct a BasicDistVector of a plain struct), for a type that IS
 // trivially copyable -- this MUST build, so the paired test's failure is

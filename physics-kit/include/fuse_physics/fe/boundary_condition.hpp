@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: BSD-3-Clause
 #pragma once
 
 /// Boundary conditions on a box-shaped fuse_physics::spatial::Domain:

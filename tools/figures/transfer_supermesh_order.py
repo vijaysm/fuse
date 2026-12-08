@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: BSD-3-Clause
 """Supermesh conservative-remap observed order of accuracy, 2D and 3D.
 
 Data: docs/user/figures/data/transfer-supermesh-order.csv, produced by

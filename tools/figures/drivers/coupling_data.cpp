@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: BSD-3-Clause
 // Standalone data drivers for the FUSE documentation's coupling-algorithm
 // figures (docs/user/convergence.md, coupling-windows.md, dn-heat.md). Each
 // driver links the built library through its public headers only (fuse::

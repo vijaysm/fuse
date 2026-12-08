@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: BSD-3-Clause
 // linalg.gmres_attainable_accuracy -- fuse::linalg::gmres's stopping rule
 // for an operator that is applied inexactly (gmres.hpp, "ATTAINABLE
 // ACCURACY").

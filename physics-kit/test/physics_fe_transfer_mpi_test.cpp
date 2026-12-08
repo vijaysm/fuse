@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: BSD-3-Clause
 // physics-kit/test/physics_fe_transfer_mpi_test.cpp -- fuse_physics::fe
 // FE transfer's own partition independence over a REAL multi-rank
 // communicator, calling consistent_partition_independence_body

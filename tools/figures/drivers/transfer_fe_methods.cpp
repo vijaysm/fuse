@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: BSD-3-Clause
 // Compares the three physics-kit FE field-transfer operators
 // (fuse_physics/fe/fe_transfer.hpp) on a non-matching pair of generated
 // 2D box meshes: CONSISTENT (pointwise sampling, not conservative),

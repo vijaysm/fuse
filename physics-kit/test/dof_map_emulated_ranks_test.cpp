@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: BSD-3-Clause
 // fuse::physics::fe::DofMap numbered collectively by 2 and 3 emulated
 // ranks (test/support/emulated_ranks.hpp), through the constructor that
 // takes a ParallelEnvironment.

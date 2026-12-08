@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: BSD-3-Clause
 // physics.fe_transfer_galerkin -- fuse_physics::fe::GalerkinProjectionOperator,
 // the literal port of KARMA's project_cg (fe_transfer.hpp's own header,
 // "GALERKIN PROJECTION"). Every bound below quotes the matching number from

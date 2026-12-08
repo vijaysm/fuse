@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: BSD-3-Clause
 // The control for compile_fail_int64_vector_algebra.cpp: the SAME shape
 // (construct, call dot()), on BasicDistVector<float>, for which
 // VectorAlgebraElement is true -- this MUST build, so the paired

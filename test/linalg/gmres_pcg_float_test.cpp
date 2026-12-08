@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: BSD-3-Clause
 // gmres()/pcg() over BasicDistVector<T>: double stays bit-for-bit
 // unchanged (compared against values recorded from HEAD), float solves a
 // symmetric positive definite diagonal problem with an EXACTLY KNOWN

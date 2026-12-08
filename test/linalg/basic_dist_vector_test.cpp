@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: BSD-3-Clause
 // BasicDistVector<T> for T other than `double`: storage and ghost exchange
 // only (dist_vector.hpp's own "TWO LEVELS" comment) -- no tolerance
 // anywhere in this file, every comparison is exact (an integer, a float

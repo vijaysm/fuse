@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: BSD-3-Clause
 """dn_heat: residual history of the final coupling period, by accelerator.
 
 Data: docs/user/figures/data/coupling-dn-heat-residuals.csv, from

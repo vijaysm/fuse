@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: BSD-3-Clause
 // physics.fe_transfer -- fuse_physics::fe FE transfer builders, adapted
 // from KARMA's karma_fem_transfer.h/.C and karma_transfer_map.h/.C. See
 // fe_transfer.hpp's own header comment for what is and is not a literal

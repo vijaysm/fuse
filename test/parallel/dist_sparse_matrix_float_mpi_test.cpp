@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: BSD-3-Clause
 // Tier 1: fuse::linalg::BasicDistSparseMatrix<float> (dist_sparse_matrix.hpp),
 // the X4 stage of the S8 linalg track, over a REAL MPI_COMM_WORLD --
 // test/linalg/dist_sparse_matrix_float_test.cpp's own emulated-rank rows,

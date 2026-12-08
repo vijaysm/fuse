@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: BSD-3-Clause
 #pragma once
 
 /// Gray-Scott U and V as reference participants THROUGH THE PROVIDER ABI

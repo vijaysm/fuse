@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: BSD-3-Clause
 """Figure driver for docs/user/restart.md and docs/user/python.md -- a per-period trajectory
 for a straight-through pfuse run against the same run split by a restart-to-disk round trip.
 

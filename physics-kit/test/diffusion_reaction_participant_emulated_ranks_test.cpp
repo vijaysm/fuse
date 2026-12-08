@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: BSD-3-Clause
 // physics.diffusion_reaction_participant_emulated_ranks -- the MULTI-RANK
 // row plan step 1 asks for: DiffusionReactionParticipant::evaluate_residual()
 // (the steady path, built on DiffusionReactionSystem::assemble_residual(),

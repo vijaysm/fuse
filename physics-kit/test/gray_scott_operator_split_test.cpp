@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: BSD-3-Clause
 // physics.gray_scott_operator_split -- temporal order of
 // fuse_physics::fe::advance_operator_split() (operator_split.hpp) on the
 // SAME problem upstream/karma's own gray_scott_operator_split_test.C

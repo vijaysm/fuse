@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: BSD-3-Clause
 """WindowCoupler self-convergence: error vs step size, order 2 in time.
 
 Data: docs/user/figures/data/coupling-window-convergence.csv, from

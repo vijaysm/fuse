@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: BSD-3-Clause
 #pragma once
 
 /// Runs one fuse_physics::fe::DiffusionReactionSystem as a FUSE participant:

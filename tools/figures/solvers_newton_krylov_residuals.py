@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: BSD-3-Clause
 """solvers-newton-krylov-residuals.png: fuse::num::solve() (Newton-Krylov)
 nonlinear residual history, T = double and T = float, on the arctangent
 system F(x)_i = atan(x_i) - atan(c_i) (docs/user/linear-algebra.md's own
