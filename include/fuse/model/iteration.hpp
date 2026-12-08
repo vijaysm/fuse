@@ -422,6 +422,73 @@ enum class NewtonResidualPath {
   return "?";
 }
 
+/// How the seed `x_0` an iteration region's own fixed-point / Newton solve
+/// starts from is obtained -- declared on `IterationRegionDecl` itself
+/// (fuse/model/coupling_graph.hpp), independently of `NewtonResidualPath`
+/// above and of which nonlinear method the region selects. docs/dev/
+/// newton-krylov.md Sec. 12.5 records "the rollback restriction's own
+/// scope" as an OPEN QUESTION -- lifting E-ITER-NOROLLBACK for
+/// NewtonResidualPath::Direct "means teaching [step_period()'s] generic
+/// tick itself to skip the rollback bracket for a region whose OWN
+/// residual path never needs to undo it", left unattempted there. This
+/// enum, and the predictor-vs-residual-path derivation built on it, is
+/// this track's own answer to that open question, not something Sec. 12.5
+/// itself specifies: the owner's stated position is that the nonlinear
+/// method must not impose how temporal coupling is done, so the choice of
+/// predictor is kept out of `NewtonResidualPath` and out of
+/// `NewtonConfig` entirely.
+///
+/// IMPLEMENTED ONLY FOR AN ORDINARY (non-window) NEWTON-ACCELERATED
+/// region today. A Picard (or other-accelerator) sweep always re-advances
+/// every checkpointed member every sweep regardless of what seeded the
+/// first one, so there is no rollback relief to gain by skipping the
+/// generic first tick there, and the seeding plumbing below (`resolve_
+/// regions()`, src/runtime/iteration.cpp) is not wired for it; a region
+/// whose own `acceleration.kind != AccelKind::Newton` declaring anything
+/// but `AdvanceOnce` is refused at setup with `E-ITER-PREDICTOR-
+/// UNSUPPORTED`. A window-scoped region keeps its own, separate predictor
+/// (`CouplingWindowScope`'s own lagged-import/extrapolation machinery,
+/// `window_coupler.hpp`), untouched by this field.
+enum class IterationPredictor {
+  /// Advance every checkpointed member once, under save_state()/
+  /// restore_state(), before the region's own solve begins -- step_
+  /// period()'s own generic first tick (runner.cpp), unchanged -- and
+  /// seed `x_0` from what that advance delivered. The default.
+  AdvanceOnce,
+  /// Seed `x_0` from the interface value the PREVIOUS period left
+  /// behind: the generic first tick is skipped entirely for this
+  /// region's own members (`Runner::Impl::skip_generic_tick`,
+  /// runner_impl.hpp), so whatever each member's registered Provides
+  /// storage already held -- the value its last REAL advance (the
+  /// previous period's own committing sweep) produced -- is what the
+  /// solve starts from. Zeroth-order in time. Combined with
+  /// `NewtonResidualPath::Direct`, no member of the region needs
+  /// `kCapabilityRollback` at all -- this is this track's own resolution
+  /// of the open question docs/dev/newton-krylov.md Sec. 12.5 records
+  /// (see this enum's own top comment): nothing ever advances the member
+  /// except the one committing evaluation, at the converged iterate,
+  /// once per period.
+  PreviousWindowValue,
+  /// Seed `x_0` by polynomial extrapolation of this region's own past
+  /// converged period values (`fuse::extrapolate_boundary_value()`,
+  /// fuse/runtime/window_coupler.hpp -- the SAME fit a coupling window's
+  /// own boundary predictor uses), of degree `predictor_extrapolation_
+  /// order` (`IterationRegionDecl::predictor_extrapolation_order`,
+  /// reduced to however many points are actually on record yet, exactly
+  /// like that function's own reduction). The generic first tick is
+  /// skipped, for the identical reason `PreviousWindowValue` skips it.
+  Extrapolate,
+};
+
+[[nodiscard]] constexpr const char* to_cstring(IterationPredictor p) noexcept {
+  switch (p) {
+    case IterationPredictor::AdvanceOnce:         return "AdvanceOnce";
+    case IterationPredictor::PreviousWindowValue: return "PreviousWindowValue";
+    case IterationPredictor::Extrapolate:         return "Extrapolate";
+  }
+  return "?";
+}
+
 /// WHAT is asked of the Newton solver, named the same way
 /// `AccelConfig` already does for the quasi-Newton ladder -- every numeric
 /// default here is SNES's own default for the matching option

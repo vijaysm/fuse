@@ -387,9 +387,23 @@ struct CheckpointSet {
 /// `determinism_level() == DeterminismLevel::Nondeterministic`: the sweep
 /// loop's convergence test compares successive iterates, and noise in a
 /// component is indistinguishable from a residual.
+///
+/// `rollback_required` (default `true`, every pre-existing call site's own
+/// behaviour) is `false` only for a `NewtonResidualPath::Direct` region
+/// whose own `IterationPredictor` is not `AdvanceOnce` -- this track's own
+/// resolution of the open question docs/dev/newton-krylov.md Sec. 12.5
+/// records ("the rollback restriction's own scope"), not something that
+/// section specifies: nothing in such a region's own solve ever advances
+/// a checkpointed member except the one committing evaluation at the
+/// converged iterate, so `E-ITER-NOROLLBACK` is not raised for
+/// `supports_rollback() == false` there -- the determinism checks below
+/// still apply regardless, since a member's own residual evaluation
+/// still needs to be reproducible for Newton's own convergence test to
+/// mean anything.
 [[nodiscard]] Diagnostics verify_rollback_support(const CouplingGraph& g,
                                                   const CheckpointSet& set,
-                                                  const ComponentSet& components);
+                                                  const ComponentSet& components,
+                                                  bool rollback_required = true);
 
 /// The Newton-Krylov seam. Over the SAME checkpoint set
 /// `verify_rollback_support()` checks -- the Newton coupler re-advances
@@ -489,12 +503,32 @@ struct MeasureTarget {
 /// true -- everything verify_newton_capability_
 /// support() checks. Both default to `false` (no Newton solver selected
 /// for this region).
+/// `acceleration_kind`/`predictor`/`residual_path`/`window_scoped`
+/// (defaults: `AccelKind::None`, `IterationPredictor::AdvanceOnce`,
+/// `NewtonResidualPath::Advance`, `false` -- every pre-existing call
+/// site's own implicit state) additionally gate and derive two things
+/// specific to the predictor declaration (`IterationRegionDecl::
+/// predictor`, fuse/model/coupling_graph.hpp): `E-ITER-PREDICTOR-
+/// UNSUPPORTED` when `predictor != AdvanceOnce` and EITHER
+/// `acceleration_kind != AccelKind::Newton` OR `window_scoped` is true
+/// (implemented only for an ordinary, non-window, Newton-accelerated
+/// region today -- a window-scoped region keeps its own, separate
+/// predictor, `CouplingWindowScope`'s own lagged-import/extrapolation
+/// machinery, untouched by this field, so a non-default value there
+/// would otherwise be silently ignored rather than refused), and the
+/// `rollback_required` argument `verify_rollback_support()` reads --
+/// `false` only for `residual_path == Direct` with a non-`AdvanceOnce`
+/// predictor.
 [[nodiscard]] Diagnostics verify_iteration_region(
     const CouplingGraph& g, const OperatorDAG& dag,
     const OperatorDAG::IterationRegion& region,
     const ConvergenceCriterion& convergence, const ComponentSet& components,
     bool requires_residual_capability = false,
-    bool requires_linearization_capability = false);
+    bool requires_linearization_capability = false,
+    AccelKind acceleration_kind = AccelKind::None,
+    IterationPredictor predictor = IterationPredictor::AdvanceOnce,
+    NewtonResidualPath residual_path = NewtonResidualPath::Advance,
+    bool window_scoped = false);
 
 /// Defined across src/ir/rules_channel.cpp and src/ir/rules_derived.cpp.
 void register_builtin_rules(LoweringRegistry& reg);

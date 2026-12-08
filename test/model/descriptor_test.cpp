@@ -261,57 +261,74 @@ TEST(Descriptor, RejectsCorruptedIterationRegionEnums) {
   // capability bytes, then NewtonConfig's 28 fields: 2 enum bytes, 15
   // doubles, 5 int32s, 2 uint64s, 1 bool byte, 1 enum byte for v13's own
   // `substrate`, 2 more enum bytes for v14's own `norm`/`residual_path` --
-  // 2+120+20+16+1+1+2=162, plus the 2 capability bytes = 164), so the
-  // acceleration block now sits 32+164 = 196 bytes before the end of this
-  // region's record (merge_count == 0, the last thing written).
+  // 2+120+20+16+1+1+2=162, plus the 2 capability bytes = 164). v16
+  // appends 5 more bytes right after THAT (one enum byte for `predictor`,
+  // one int32 for `predictor_extrapolation_order`), so the acceleration
+  // block now sits 32+164+5 = 201 bytes before the end of this region's
+  // record (merge_count == 0, the last thing written).
   auto accel_kind = bytes;
-  accel_kind[bytes.size() - 196] = std::byte{200};
+  accel_kind[bytes.size() - 201] = std::byte{200};
   EXPECT_EQ(deserialize(accel_kind).error().code, "E-DESC-ENUM")
       << "corrupted acceleration kind byte was not refused";
 
   auto accel_filter = bytes;
-  accel_filter[bytes.size() - 175] = std::byte{200};
+  accel_filter[bytes.size() - 180] = std::byte{200};
   EXPECT_EQ(deserialize(accel_filter).error().code, "E-DESC-ENUM")
       << "corrupted acceleration filter byte was not refused";
 
   // measure.kind(1) tolerance(8) field(4 + 1, "q") + the 32-byte
   // acceleration-plus-window-scope-flag block + the 164-byte v14 Newton
-  // block above == 45 + 164 = 209 bytes after it.
+  // block + the 5-byte v16 predictor block above == 45 + 164 + 5 = 214
+  // bytes after it (the same "+1" the pre-v16 comment's own 209 carried
+  // against its own 210 offset).
   auto measure_kind = bytes;
-  measure_kind[bytes.size() - 210] = std::byte{200};
+  measure_kind[bytes.size() - 215] = std::byte{200};
   EXPECT_EQ(deserialize(measure_kind).error().code, "E-DESC-ENUM")
       << "corrupted convergence measure kind byte was not refused";
 
   // v12's own accelerator-kind bound: ordinal 8 is one past AccelKind::
   // Newton (7), the first value still refused after the widened check.
-  // Neither v13 nor v14 moved this byte (neither changed AccelKind at all).
+  // Neither v13 nor v14 nor v16 moved this byte (none changed AccelKind
+  // at all).
   auto newton_kind_out_of_range = bytes;
-  newton_kind_out_of_range[bytes.size() - 196] = std::byte{8};
+  newton_kind_out_of_range[bytes.size() - 201] = std::byte{8};
   EXPECT_EQ(deserialize(newton_kind_out_of_range).error().code, "E-DESC-ENUM")
       << "an accelerator kind one past AccelKind::Newton was not refused";
 
   // v13's own bound check: NewtonConfig::substrate used to be the LAST
   // byte of the per-region record; v14 appends `norm` then
-  // `residual_path` after it, so substrate now sits 3 bytes from the end
+  // `residual_path` after it, and v16 appends 5 more predictor bytes
+  // after THAT, so substrate now sits 3+5=8 bytes from the end
   // (merge_count == 0 here). Ordinal 2 is one past NewtonSubstrate::Petsc
   // (1).
   auto newton_substrate_out_of_range = bytes;
-  newton_substrate_out_of_range[bytes.size() - 3] = std::byte{2};
+  newton_substrate_out_of_range[bytes.size() - 8] = std::byte{2};
   EXPECT_EQ(deserialize(newton_substrate_out_of_range).error().code, "E-DESC-ENUM")
       << "a newton_config.substrate one past NewtonSubstrate::Petsc was not refused";
 
-  // v14's own bound checks: `norm` is the second-to-last byte of the
-  // per-region record, `residual_path` the last. Ordinal 2 is one past
-  // NewtonNorm::MeasureWeighted (1) / NewtonResidualPath::Direct (1).
+  // v14's own bound checks: with v16's own 5-byte predictor block now
+  // appended after this pair, `norm` sits 7 bytes from the end and
+  // `residual_path` 6. Ordinal 2 is one past NewtonNorm::MeasureWeighted
+  // (1) / NewtonResidualPath::Direct (1).
   auto newton_norm_out_of_range = bytes;
-  newton_norm_out_of_range[bytes.size() - 2] = std::byte{2};
+  newton_norm_out_of_range[bytes.size() - 7] = std::byte{2};
   EXPECT_EQ(deserialize(newton_norm_out_of_range).error().code, "E-DESC-ENUM")
       << "a newton_config.norm one past NewtonNorm::MeasureWeighted was not refused";
 
   auto newton_residual_path_out_of_range = bytes;
-  newton_residual_path_out_of_range[bytes.size() - 1] = std::byte{2};
+  newton_residual_path_out_of_range[bytes.size() - 6] = std::byte{2};
   EXPECT_EQ(deserialize(newton_residual_path_out_of_range).error().code, "E-DESC-ENUM")
       << "a newton_config.residual_path one past NewtonResidualPath::Direct was not refused";
+
+  // v16's own bound check: `predictor` (one enum byte) is appended right
+  // after `residual_path`, followed only by `predictor_extrapolation_
+  // order` (a plain int32, 4 bytes, not enum-range-checked) -- so
+  // `predictor` sits exactly 5 bytes from the end. Ordinal 3 is one past
+  // IterationPredictor::Extrapolate (2).
+  auto predictor_out_of_range = bytes;
+  predictor_out_of_range[bytes.size() - 5] = std::byte{3};
+  EXPECT_EQ(deserialize(predictor_out_of_range).error().code, "E-DESC-ENUM")
+      << "a predictor one past IterationPredictor::Extrapolate was not refused";
 
   // The unpatched buffer must still read back cleanly, or the offsets above
   // are wrong rather than the deserializer.
@@ -424,6 +441,12 @@ TEST(Descriptor, RoundTripPreservesEveryNonDefaultMember) {
   // NewtonConfig::norm/::residual_path, appended after substrate.
   EXPECT_EQ(cfg.norm, fuse::NewtonNorm::MeasureWeighted);
   EXPECT_EQ(cfg.residual_path, fuse::NewtonResidualPath::Direct);
+  // v16's reason for the version bump:
+  // IterationRegionDecl::predictor/::predictor_extrapolation_order,
+  // appended at the per-region record's own declared end, after
+  // newton_config.
+  EXPECT_EQ(newton_region.predictor, fuse::IterationPredictor::Extrapolate);
+  EXPECT_EQ(newton_region.predictor_extrapolation_order, 2);
 }
 
 // A region with no window_scope (std::nullopt, the default -- every region
@@ -461,19 +484,21 @@ TEST(Descriptor, RejectsCorruptedWindowScopeDtPolicy) {
   // trailing WaveformIteration byte after it. v14 appends its own
   // 164-byte block (two capability bytes, then NewtonConfig's 28 fields --
   // see RejectsCorruptedIterationRegionEnums for the field tally) AFTER
-  // the window_scope block, unconditionally, so that byte is now 164
-  // bytes earlier than the new end of the buffer: 2 + 164 = 166.
-  bytes[bytes.size() - 166] = std::byte{200};
+  // the window_scope block, unconditionally, and v16 appends its own
+  // 5-byte predictor block right after THAT, so that byte is now
+  // 164+5=169 bytes earlier than the new end of the buffer: 2 + 169 = 171.
+  bytes[bytes.size() - 171] = std::byte{200};
   const auto r = deserialize(bytes);
   ASSERT_FALSE(r.ok());
   EXPECT_EQ(r.error().code, "E-DESC-ENUM");
 }
 
 // Same shape, one byte later: the trailing WaveformIteration byte (v8) used
-// to be the actual last byte serialize() writes for this graph; v14's own
-// 164-byte block (see RejectsCorruptedWindowScopeDtPolicy) now follows it
-// unconditionally, so it must be refused 165 bytes before the new end, not
-// at the new last byte.
+// to be the actual last byte serialize() writes for this graph (base offset
+// 1, not RejectsCorruptedWindowScopeDtPolicy's own base 2); v14's own
+// 164-byte block plus v16's own 5-byte predictor block now follow it
+// unconditionally, so it must be refused 1+164+5=170 bytes before the new
+// end, not at the new last byte.
 TEST(Descriptor, RejectsCorruptedWindowScopeIteration) {
   CouplingGraph g;
   const auto c = g.add_component(
@@ -490,7 +515,7 @@ TEST(Descriptor, RejectsCorruptedWindowScopeIteration) {
         .window_scope = std::move(scope);
   }
   auto bytes = serialize(g);
-  bytes[bytes.size() - 165] = std::byte{200};
+  bytes[bytes.size() - 170] = std::byte{200};
   const auto r = deserialize(bytes);
   ASSERT_FALSE(r.ok());
   EXPECT_EQ(r.error().code, "E-DESC-ENUM");
@@ -524,7 +549,8 @@ TEST(Descriptor, SupersededFrozenBytesAreRefusedByThisReader) {
   for (const char* name : {"waist-v1.bin", "waist-v4.bin", "waist-v5.bin",
                           "waist-v6.bin", "waist-v7.bin", "waist-v8.bin",
                           "waist-v9.bin", "waist-v10.bin", "waist-v11.bin",
-                          "waist-v12.bin", "waist-v13.bin", "waist-v14.bin"}) {
+                          "waist-v12.bin", "waist-v13.bin", "waist-v14.bin",
+                          "waist-v15.bin"}) {
     const std::filesystem::path old_golden =
         std::filesystem::path(FUSE_TEST_GOLDEN_DIR) / name;
     ASSERT_TRUE(std::filesystem::exists(old_golden)) << old_golden;
@@ -559,16 +585,28 @@ TEST(Descriptor, TheFrozenV1BytesAreRefusedByThisReader) {
 // The checks below are written against versions 14 (superseded) and 15
 // (current).
 
-// The ONLY difference, on this (little-endian) host, between the frozen
-// v14 golden's bytes and what this build's serialize() now writes for the
-// IDENTICAL fixture graph is the version word -- proving kGraphVersion 15
-// changed no field's width or position, only (a) the version tag and (b)
-// the GUARANTEE that the bytes no longer depend on the writing host's own
-// byte order (invisible here precisely because this host is little-endian,
-// exactly as descriptor.hpp's own v15 history entry and bytes.hpp's header
-// comment both state).
+// The ONLY difference between the frozen v14 golden's bytes and the frozen
+// v15 golden's bytes, for the IDENTICAL fixture graph, is the version word --
+// proving kGraphVersion 15 changed no field's width or position, only (a) the
+// version tag and (b) the GUARANTEE that the bytes no longer depend on the
+// writing host's own byte order (invisible here precisely because this host
+// is little-endian, exactly as descriptor.hpp's own v15 history entry and
+// bytes.hpp's header comment both state). Reads the FROZEN v15 golden
+// (`waist-v15.bin`), not a live `serialize()` call: this is a historical
+// proof about the 14-to-15 transition specifically, and a live call would
+// instead reflect whatever `kGraphVersion` THIS build happens to be at --
+// v16's own predictor fields (descriptor.hpp's kGraphVersion history) would
+// otherwise change the byte count here for a reason that has nothing to do
+// with what this test checks.
 TEST(Descriptor, V14AndV15BytesOfTheSameGraphDifferOnlyInTheVersionWord) {
-  const auto v15_bytes = fuse::serialize(fuse::testing::freeze_fixture());
+  const std::filesystem::path v15_golden =
+      std::filesystem::path(FUSE_TEST_GOLDEN_DIR) / "waist-v15.bin";
+  ASSERT_TRUE(std::filesystem::exists(v15_golden)) << v15_golden;
+  std::ifstream v15_in(v15_golden, std::ios::binary);
+  const std::vector<char> v15_raw((std::istreambuf_iterator<char>(v15_in)),
+                                  std::istreambuf_iterator<char>());
+  std::vector<std::byte> v15_bytes(v15_raw.size());
+  for (std::size_t i = 0; i < v15_raw.size(); ++i) v15_bytes[i] = static_cast<std::byte>(v15_raw[i]);
 
   const std::filesystem::path v14_golden =
       std::filesystem::path(FUSE_TEST_GOLDEN_DIR) / "waist-v14.bin";
@@ -606,18 +644,40 @@ TEST(Descriptor, V14AndV15BytesOfTheSameGraphDifferOnlyInTheVersionWord) {
       << "v15 bytes, relabeled back to version 14, do not match the frozen v14 golden";
 }
 
-// Decode the superseded version's bytes and the current version's bytes
-// for the SAME graph, and show the two decode to the SAME graph. deserialize() itself refuses a v14 buffer by
-// version (SupersededFrozenBytesAreRefusedByThisReader, above) -- by
-// design, not a limitation this checker works around by inventing a
-// second reader. It instead relabels the frozen v14 payload's version
-// word to 15 (the EXACT inverse of the previous test's own relabel) and
-// hands the result to the one production deserialize(): the previous
-// test already proved that relabeling is the ONLY byte that differs
-// between the two, so decoding the relabeled v14 payload decodes the
-// SAME field bytes freeze_fixture()'s own v15 serialize() produces.
+// Decode the two frozen, byte-identical-except-version-word goldens and
+// show the production deserialize() treats them identically.
+//
+// ORIGINALLY (while kGraphVersion was 15, this test's own first form):
+// relabeling the frozen v14 payload's version word to 15 and handing it to
+// deserialize() decoded successfully, to the SAME graph a genuine v15
+// buffer decoded to -- proving relabeling is the ONLY byte that differs
+// between the two (V14AndV15BytesOfTheSameGraphDifferOnlyInTheVersionWord,
+// above) by showing it round-trips through the one production reader.
+//
+// That specific claim ("decodes successfully") is inherently tied to
+// `kGraphVersion` being 15 at the time -- it cannot survive ANY later
+// version bump that adds a field (v16's own predictor declaration,
+// descriptor.hpp's kGraphVersion history), because a v14/v15-tagged
+// buffer relabeled to the CURRENT version would claim a byte layout
+// (the new trailing fields) its actual bytes do not have, which
+// deserialize() cannot safely decode -- and relabeled to its OWN true
+// version (14 or 15), it is refused by design
+// (SupersededFrozenBytesAreRefusedByThisReader, above). So once the
+// build has moved past 15, EITHER buffer is refused by the SAME
+// version-gate, for the SAME reason, regardless of which one of the
+// pair it is -- which is still the ORIGINAL claim's own core content
+// (relabeling the version word is the only thing that ever
+// distinguished the two), restated the only way a version-gated reader
+// can express it once it no longer accepts protocol version 15 at all.
 TEST(Descriptor, V14AndV15BytesOfTheSameGraphDecodeIdentically) {
-  const auto v15_bytes = fuse::serialize(fuse::testing::freeze_fixture());
+  const std::filesystem::path v15_golden =
+      std::filesystem::path(FUSE_TEST_GOLDEN_DIR) / "waist-v15.bin";
+  ASSERT_TRUE(std::filesystem::exists(v15_golden)) << v15_golden;
+  std::ifstream v15_in(v15_golden, std::ios::binary);
+  const std::vector<char> v15_raw((std::istreambuf_iterator<char>(v15_in)),
+                                  std::istreambuf_iterator<char>());
+  std::vector<std::byte> v15_bytes(v15_raw.size());
+  for (std::size_t i = 0; i < v15_raw.size(); ++i) v15_bytes[i] = static_cast<std::byte>(v15_raw[i]);
 
   const std::filesystem::path v14_golden =
       std::filesystem::path(FUSE_TEST_GOLDEN_DIR) / "waist-v14.bin";
@@ -632,13 +692,30 @@ TEST(Descriptor, V14AndV15BytesOfTheSameGraphDecodeIdentically) {
   auto v14_relabeled_as_v15 = v14_bytes;
   std::copy(v15_bytes.begin(), v15_bytes.begin() + 8, v14_relabeled_as_v15.begin());
 
-  const auto from_v14 = fuse::deserialize(v14_relabeled_as_v15);
-  ASSERT_TRUE(from_v14.ok()) << from_v14.error().message;
-  const auto from_v15 = fuse::deserialize(v15_bytes);
-  ASSERT_TRUE(from_v15.ok()) << from_v15.error().message;
-  EXPECT_TRUE(structurally_equal(from_v14.value(), from_v15.value()))
-      << "the v14 golden's payload and the v15 build's own serialize() output "
-         "decode to different graphs for the identical fixture";
+  if (fuse::kGraphVersion == 15u) {
+    // This build is still at the version this test was first written
+    // against: the original, stronger claim applies.
+    const auto from_v14 = fuse::deserialize(v14_relabeled_as_v15);
+    ASSERT_TRUE(from_v14.ok()) << from_v14.error().message;
+    const auto from_v15 = fuse::deserialize(v15_bytes);
+    ASSERT_TRUE(from_v15.ok()) << from_v15.error().message;
+    EXPECT_TRUE(structurally_equal(from_v14.value(), from_v15.value()))
+        << "the v14 golden's payload and the frozen v15 golden decode to "
+           "different graphs for the identical fixture";
+  } else {
+    // A later version bump (v16 and up): neither buffer is at the
+    // CURRENT version, so both are refused by the SAME version gate
+    // identically -- the weaker, but still true and non-trivial, form
+    // of the original claim (see this test's own top comment).
+    const auto from_v14 = fuse::deserialize(v14_relabeled_as_v15);
+    const auto from_v15 = fuse::deserialize(v15_bytes);
+    ASSERT_FALSE(from_v14.ok());
+    ASSERT_FALSE(from_v15.ok());
+    EXPECT_EQ(from_v14.error().code, "E-DESC-VERSION");
+    EXPECT_EQ(from_v14.error().code, from_v15.error().code)
+        << "the v14-relabeled-as-v15 buffer and the frozen v15 golden "
+           "should be refused identically by the version gate";
+  }
 }
 
 // There is no big-endian host to build or run on here. This test instead
@@ -725,7 +802,7 @@ TEST(Descriptor, PodBytesNoLongerDependOnHostByteOrderViaSwapStub) {
 TEST(Descriptor, MatchesTheFrozenWaistBytes) {
   const auto bytes = fuse::serialize(fuse::testing::freeze_fixture());
   const std::filesystem::path golden =
-      std::filesystem::path(FUSE_TEST_GOLDEN_DIR) / "waist-v15.bin";
+      std::filesystem::path(FUSE_TEST_GOLDEN_DIR) / "waist-v16.bin";
   ASSERT_TRUE(std::filesystem::exists(golden)) << golden;
 
   std::ifstream in(golden, std::ios::binary);

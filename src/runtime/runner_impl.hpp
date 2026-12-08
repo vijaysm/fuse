@@ -1138,6 +1138,39 @@ struct RegionRuntime {
     std::vector<std::uint32_t> provides_source_arcs;
   };
   std::vector<NewtonDirectMember> newton_direct_members;
+
+  /// Copied from `IterationRegionDecl::predictor`/
+  /// `::predictor_extrapolation_order` in resolve_regions() (src/runtime/
+  /// iteration.cpp) -- fuse/model/iteration.hpp's own `IterationPredictor`
+  /// doc has the full account of what each value means and what it
+  /// implies for `rollback_required` below.
+  IterationPredictor predictor = IterationPredictor::AdvanceOnce;
+  int                predictor_extrapolation_order = 1;
+
+  /// Derived once in resolve_regions() from `predictor` and
+  /// `IterationRegionDecl::newton_config.residual_path` -- the SAME
+  /// derivation `verify_iteration_region()`'s own setup-time gate
+  /// (src/runtime/checkpoint_support.cpp) already applied, kept here so
+  /// checkpoint_regions() (runner.cpp) and run_region_newton() (this
+  /// file's own sibling, iteration.cpp) can skip their own save_state()/
+  /// restore_state() calls for this region's members entirely rather than
+  /// rely on those calls being harmless no-ops for a component that
+  /// declares no rollback support. `true` (rollback IS required) unless
+  /// `predictor != AdvanceOnce` AND `newton_config.residual_path ==
+  /// NewtonResidualPath::Direct`.
+  bool rollback_required = true;
+
+  /// Per stacked element (length `n`), the region's own past CONVERGED
+  /// period-end values as `(period end time, value)` pairs -- read and
+  /// written only when `predictor == IterationPredictor::Extrapolate`,
+  /// to seed `x_0` via `fuse::extrapolate_boundary_value()` (fuse/
+  /// runtime/window_coupler.hpp); appended at the end of every period
+  /// this region solved (run_region_newton(), iteration.cpp, right after
+  /// the committing evaluation succeeds). Each inner vector capped at
+  /// `max(predictor_extrapolation_order, 1) + 1` entries (the order is
+  /// clamped up to 1 first) -- the most that function's own polynomial
+  /// fit ever reads -- oldest evicted first.
+  std::vector<std::vector<std::pair<Rational, double>>> predictor_history;
 };
 
 }  // namespace detail
@@ -1333,6 +1366,18 @@ struct Runner::Impl {
   std::vector<std::size_t>         sample_count;  // per arc, for Accumulate
   std::vector<detail::Resolved>    resolved;      // parallel to instructions
   std::vector<detail::Tick>        ticks;         // one period's worth, sorted
+  /// Parallel to `ticks`. Set once in resolve_regions() for every index
+  /// that is a non-window iteration region member's own generic tick
+  /// (`RegionRuntime::tick_indices`) whose region's own `IterationRegionDecl::
+  /// predictor` (fuse/model/iteration.hpp) is not `IterationPredictor::
+  /// AdvanceOnce` -- step_period()'s own two tick walks (runner.cpp) skip
+  /// the physical advance() call there entirely, so the region's own seed
+  /// `x_0` comes from whatever the member's registered Provides storage
+  /// already held (the previous period's own committing advance), never
+  /// from a throwaway advance that would otherwise need undoing. Sized to
+  /// `ticks.size()` in resolve_regions(); every entry 0 (false) for a
+  /// graph with no such region, the common case.
+  std::vector<char>                skip_generic_tick;
   /// Every component's steps, identical on every process. `ticks` is the
   /// subset this process performs (a component is stepped only on its own
   /// processor set); checks whose verdict must agree across processes read

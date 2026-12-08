@@ -6053,7 +6053,16 @@ detail::Task<Result<void>> Runner::Impl::step_period(ComponentSet& components) {
       // blocked (Impl::downstream_of), the rest still step. Their values are
       // as valid as in a period that succeeded, and the period still reports
       // the failure at its end.
-      if (may_advance(ticks[ti].slot)) {
+      //
+      // `skip_generic_tick[ti]` (resolve_regions(), iteration.cpp): this
+      // tick is a non-window iteration region member's own generic first
+      // tick, and that region's own IterationPredictor is not
+      // AdvanceOnce -- the region's own solve seeds its iterate from
+      // whatever this member's registered Provides storage already
+      // holds, not from a throwaway advance here that would otherwise
+      // need undoing before the region is entered.
+      if (may_advance(ticks[ti].slot) &&
+          (ti >= skip_generic_tick.size() || !skip_generic_tick[ti])) {
         const Result<void> a = co_await advance(components, ticks[ti], 0);
         if (!a.ok()) {
           if (!step_failure.has_value()) step_failure = a.error();
@@ -6133,6 +6142,8 @@ detail::Task<Result<void>> Runner::Impl::step_period(ComponentSet& components) {
     // routinely ALL land here, so breaking made one component's refusal skip
     // every other component's step, unrelated ones included.
     if (!may_advance(ticks[ti].slot)) continue;
+    // See the mid-stream walk's own comment on `skip_generic_tick` above.
+    if (ti < skip_generic_tick.size() && skip_generic_tick[ti]) continue;
     const Result<void> a = co_await advance(components, ticks[ti], 0);
     if (!a.ok()) {
       if (!step_failure.has_value()) step_failure = a.error();

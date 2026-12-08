@@ -10,6 +10,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -34,6 +35,11 @@ struct SnesFnContext {
   std::size_t n = 0;
   bool failed = false;  // sticky: SNESSolve's own return code is checked
                         // separately, but this records WHICH call failed.
+  // The exact Failure `f` itself returned, so the caller gets the same
+  // `NewtonResult::function_error` the plain Newton-Krylov substrate
+  // (src/num/newton_krylov.cpp) populates, not just the fact that some
+  // call failed.
+  std::optional<Failure> error;
 };
 
 PetscErrorCode snes_function(SNES, Vec x, Vec Fx, void* raw_ctx) {
@@ -56,6 +62,7 @@ PetscErrorCode snes_function(SNES, Vec x, Vec Fx, void* raw_ctx) {
   if (ierr) return ierr;
   if (!r.ok()) {
     ctx->failed = true;
+    ctx->error = r.error();
     return static_cast<PetscErrorCode>(PETSC_ERR_USER);
   }
   return PETSC_SUCCESS;
@@ -536,6 +543,7 @@ Result<fuse::num::NewtonResult> solve(const fuse::num::ResidualFn& f, DistVector
 
     result.status = fn_ctx.failed ? fuse::num::NewtonStatus::DivergedFunctionError
                                   : map_reason(reason);
+    if (fn_ctx.failed) result.function_error = fn_ctx.error;
     result.iterations = static_cast<int>(its);
     result.function_evaluations = static_cast<std::size_t>(nfevals);
     result.initial_residual_norm = result.trace.empty() ? 0.0 : result.trace.front().norm_f;
