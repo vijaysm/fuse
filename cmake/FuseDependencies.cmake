@@ -22,6 +22,21 @@ include(FetchContent)
 include(FuseMpiDynamic)
 set(FETCHCONTENT_QUIET OFF)
 option(FUSE_ALLOW_FETCH "Build a pinned copy of any Tier 0 dependency that is not installed" OFF)
+# r3d, yaml-cpp and ArborX carry no machine tuning, so a pinned copy is built
+# whenever one is not installed, whatever FUSE_ALLOW_FETCH says. A packager or
+# an offline build that must not reach the network sets this OFF; a missing one
+# is then a configure error naming the package.
+option(FUSE_FETCH_BUNDLED "Build a pinned copy of r3d, yaml-cpp or ArborX when one is not installed" ON)
+
+# Configure-time refusal for FUSE_FETCH_BUNDLED=OFF.
+function(fuse_refuse_bundled_fetch package)
+  if(NOT FUSE_FETCH_BUNDLED)
+    message(FATAL_ERROR
+      "fuse: ${package} is not installed and FUSE_FETCH_BUNDLED=OFF forbids building the "
+      "pinned copy. Install ${package} and point CMAKE_PREFIX_PATH (or ${package}_DIR) at it, "
+      "or configure with -DFUSE_FETCH_BUNDLED=ON.")
+  endif()
+endfunction()
 
 # ---------------------------------------------------------------- LowFive +
 # fmt: `fuse_require(fmt ...)` (below, where fmt
@@ -419,6 +434,7 @@ macro(fuse_resolve_r3d)
     # polyhedron. Clipping one tetrahedron by another cannot approach it; the
     # value is pinned here so the limit is a recorded choice rather than
     # whatever a future upstream default becomes.
+    fuse_refuse_bundled_fetch(r3d)
     set(R3D_MAX_VERTS 512 CACHE STRING "" FORCE)
     set(ENABLE_UNIT_TESTS OFF CACHE BOOL "" FORCE)
     FetchContent_MakeAvailable(r3d)
@@ -433,6 +449,7 @@ macro(fuse_resolve_yaml)
     file(APPEND "${FUSE_RESOLUTION_FILE}" "yaml-cpp=found ${yaml-cpp_VERSION} ${yaml-cpp_DIR}\n")
     message(STATUS "fuse: yaml-cpp ${yaml-cpp_VERSION} found at ${yaml-cpp_DIR}")
   else()
+    fuse_refuse_bundled_fetch(yaml-cpp)
     set(YAML_CPP_BUILD_TESTS OFF CACHE BOOL "" FORCE)
     set(YAML_CPP_BUILD_TOOLS OFF CACHE BOOL "" FORCE)
     set(YAML_BUILD_SHARED_LIBS OFF CACHE BOOL "" FORCE)
@@ -496,6 +513,7 @@ macro(fuse_resolve_arborx)
     # left the fetched ArborX seeing ON: its CMakeLists then ran
     # `find_package(MPI REQUIRED)` and a Tier-0 configure died on a machine
     # with no discoverable MPI. Clear the normal variable, then set both.
+    fuse_refuse_bundled_fetch(ArborX)
     unset(ARBORX_ENABLE_MPI)
     set(ARBORX_ENABLE_MPI ${FUSE_ENABLE_MPI} CACHE BOOL "" FORCE)
     set(ARBORX_ENABLE_MPI ${FUSE_ENABLE_MPI})

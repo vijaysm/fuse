@@ -706,7 +706,11 @@ if(FUSE_ENABLE_HDF5)
   # see cmake/FuseDependencies.cmake's own comment on this exact point,
   # right next to FUSE_ENABLE_PETSC's identical <petsc.h>/<mpi.h> fix);
   # PRIVATE because <hdf5.h> appears only in this library's own .cpp.
-  target_link_libraries(fuse-coupler-restart-io PRIVATE ${FUSE_RESTART_HDF5_TARGET} MPI::MPI_C)
+  # $<BUILD_LOCAL_INTERFACE:...> keeps that include-path-only dependency out of
+  # the installed export, so a C++-only consumer of fuse::restart_io is not made
+  # to enable C for find_dependency(MPI COMPONENTS C).
+  target_link_libraries(fuse-coupler-restart-io PRIVATE ${FUSE_RESTART_HDF5_TARGET}
+                                                        $<BUILD_LOCAL_INTERFACE:MPI::MPI_C>)
   # The cross-rank half of the batched id check (a genuine MPI_Allgatherv
   # collective, not the INCIDENTAL <mpi.h> the comment above explains) -- a
   # SEPARATE translation unit, added only under FUSE_ENABLE_MPI, so the
@@ -825,15 +829,44 @@ add_library(fuse::abi ALIAS fuse-abi-shared)
 # each of them is the same answer a consumer's own CMAKE_PREFIX_PATH would
 # need to give find_package(fuse-coupler) in the first place -- fmt now
 # gets that answer unconditionally rather than by sharing yaml-cpp's.
-set(_fuse_abi_install_rpath "$<TARGET_FILE_DIR:yaml-cpp::yaml-cpp>"
-                            "$<TARGET_FILE_DIR:Kokkos::kokkoscore>"
-                            "$<TARGET_FILE_DIR:fmt::fmt>")
+#
+# A dependency this configure built from source (FetchContent) is installed
+# into the same prefix as libfuse-abi, so the installed library finds it
+# relative to itself ($ORIGIN, @loader_path on macOS) and the prefix can be
+# moved. Only a dependency that was FOUND (an IMPORTED target, living in some
+# other prefix) still needs its absolute directory.
+if(APPLE)
+  set(_fuse_abi_install_rpath "@loader_path")
+else()
+  set(_fuse_abi_install_rpath "$ORIGIN")
+endif()
+foreach(_fuse_rpath_dep IN ITEMS yaml-cpp::yaml-cpp Kokkos::kokkoscore fmt::fmt)
+  if(TARGET ${_fuse_rpath_dep})
+    get_target_property(_fuse_rpath_imported ${_fuse_rpath_dep} IMPORTED)
+    get_target_property(_fuse_rpath_type ${_fuse_rpath_dep} TYPE)
+    if(_fuse_rpath_imported AND NOT _fuse_rpath_type STREQUAL "INTERFACE_LIBRARY")
+      list(APPEND _fuse_abi_install_rpath "$<TARGET_FILE_DIR:${_fuse_rpath_dep}>")
+    endif()
+  endif()
+endforeach()
 if(FUSE_ENABLE_MOAB)
   list(APPEND _fuse_abi_install_rpath ${MOAB_LIBRARY_DIRS})
+endif()
+# libfuse-abi's SOVERSION is the C ABI's table version (FUSE_ABI_VERSION in
+# include/fuse/abi/types.h, generated from entries.def), so a loader never
+# pairs a consumer with an incompatible table.
+file(STRINGS "${PROJECT_SOURCE_DIR}/include/fuse/abi/types.h" _fuse_abi_version_line
+     REGEX "^[ \t]*FUSE_ABI_VERSION[ \t]*=[ \t]*[0-9]+")
+string(REGEX MATCH "= *([0-9]+)" _fuse_abi_version_match "${_fuse_abi_version_line}")
+set(FUSE_ABI_SOVERSION "${CMAKE_MATCH_1}")
+if(NOT FUSE_ABI_SOVERSION)
+  message(FATAL_ERROR "src/CMakeLists.txt: no FUSE_ABI_VERSION in include/fuse/abi/types.h")
 endif()
 set_target_properties(fuse-abi-shared PROPERTIES
   EXPORT_NAME abi
   OUTPUT_NAME fuse-abi
+  VERSION ${PROJECT_VERSION}
+  SOVERSION ${FUSE_ABI_SOVERSION}
   CXX_VISIBILITY_PRESET hidden
   VISIBILITY_INLINES_HIDDEN ON
   INSTALL_RPATH "${_fuse_abi_install_rpath}"
@@ -890,6 +923,9 @@ set(FUSE_INSTALL_TARGETS
 if(FUSE_ENABLE_PETSC)
   list(APPEND FUSE_INSTALL_TARGETS fuse-coupler-petsc)
 endif()
+if(FUSE_ENABLE_HDF5)
+  list(APPEND FUSE_INSTALL_TARGETS fuse-coupler-restart-io)
+endif()
 
 install(TARGETS ${FUSE_INSTALL_TARGETS}
   EXPORT fuse-coupler-targets
@@ -913,6 +949,16 @@ install(TARGETS fuse-abi-shared fuse-abi-static
   RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR}
   INCLUDES DESTINATION ${CMAKE_INSTALL_INCLUDEDIR}
 )
+
+# The LowFive VOL plugin is loaded by HDF5 from HDF5_PLUGIN_PATH, not linked,
+# so it is installed into a directory of its own and not exported
+# (docs/user/lowfive.md).
+if(TARGET fuse-lowfive-vol)
+  install(TARGETS fuse-lowfive-vol
+    LIBRARY DESTINATION ${CMAKE_INSTALL_LIBDIR}/fuse/hdf5-plugins
+    RUNTIME DESTINATION ${CMAKE_INSTALL_LIBDIR}/fuse/hdf5-plugins
+  )
+endif()
 
 install(DIRECTORY ${PROJECT_SOURCE_DIR}/include/fuse
   DESTINATION ${CMAKE_INSTALL_INCLUDEDIR}
@@ -939,7 +985,9 @@ configure_package_config_file(
 write_basic_package_version_file(
   ${PROJECT_BINARY_DIR}/fuse-couplerConfigVersion.cmake
   VERSION ${PROJECT_VERSION}
-  COMPATIBILITY SameMajorVersion
+  # Before 1.0 a minor release may break compatibility, so a consumer asking for
+  # 0.1 accepts 0.1.x only.
+  COMPATIBILITY SameMinorVersion
 )
 install(FILES
   ${PROJECT_BINARY_DIR}/fuse-couplerConfig.cmake

@@ -149,8 +149,9 @@ Features are added one dependency family at a time, so the minimal build stays s
 | `-DFUSE_LINALG_BACKEND=builtin` | Replace Eigen with the built-in dense kernels (some examples need Eigen and are skipped) |
 | `-DKokkos_ENABLE_OPENMP=ON` | Threaded kernels (when Kokkos is fetched) |
 
-`CMakePresets.json` defines the same ladder as presets (`tier0` through `tier3`, `all`). Its hidden
-`_machine` preset holds the install prefixes for one machine; edit that one entry for yours. The
+`CMakePresets.json` defines the same ladder as presets (`tier0` through `tier3`, `all`). It holds no
+machine paths: set `CMAKE_PREFIX_PATH` in the environment, or put your prefixes in an untracked
+`CMakeUserPresets.json` that inherits a tier preset. The
 [build guide](docs/user/build.md) covers every option, floating-point reproducibility, and how
 dependencies are resolved.
 

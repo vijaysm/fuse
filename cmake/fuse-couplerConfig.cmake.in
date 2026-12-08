@@ -99,6 +99,20 @@ if(FUSE_ENABLE_MOAB AND NOT TARGET fuse::moab)
   unset(_fuse_moab_defs)
 endif()
 
+# fuse::restart_io (FUSE_ENABLE_HDF5) is a static archive whose export names
+# HDF5 as a link-only dependency. FindHDF5 works in a C++-only project.
+set(FUSE_ENABLE_HDF5 @FUSE_ENABLE_HDF5@)
+if(FUSE_ENABLE_HDF5 AND NOT TARGET HDF5::HDF5 AND NOT TARGET fuse-hdf5-raw)
+  find_dependency(HDF5 COMPONENTS C)
+  if(NOT TARGET HDF5::HDF5)
+    # The same fallback cmake/FuseDependencies.cmake uses when FindHDF5 sets
+    # only its legacy variables.
+    add_library(fuse-hdf5-raw INTERFACE IMPORTED GLOBAL)
+    target_include_directories(fuse-hdf5-raw SYSTEM INTERFACE ${HDF5_INCLUDE_DIRS})
+    target_link_libraries(fuse-hdf5-raw INTERFACE ${HDF5_C_LIBRARIES} ${HDF5_LIBRARIES})
+  endif()
+endif()
+
 set(FUSE_ENABLE_LOWFIVE @FUSE_ENABLE_LOWFIVE@)
 if(FUSE_ENABLE_LOWFIVE AND NOT TARGET fuse-lowfive)
   # fuse::transport links $<LINK_ONLY:fuse-lowfive>; recreate that target from

@@ -28,8 +28,23 @@ the run.
 
 ## Build and install
 
-`pfuse` is built from the FUSE build tree behind the `FUSE_ENABLE_PYTHON` option (default `OFF`,
-see [](build.md)). It needs `pybind11` and `numpy` installed in the interpreter you will use, and
+The simplest route is pip, from a FUSE checkout:
+
+```bash
+python3 -m pip install .            # add ".[test]" for pytest
+python3 -c "import pfuse; print(pfuse.version())"
+```
+
+`pyproject.toml` builds the library and the extension with scikit-build-core and installs only the
+`pfuse` package. Dependencies follow the usual rules ([](build.md)): installed ones on
+`CMAKE_PREFIX_PATH` are used, missing ones are fetched at their pinned versions, and Kokkos is linked
+statically into the extension, so nothing else needs to be on the library path afterwards. The default
+wheel is tier 0 without HDF5; pass build options through `--config-settings`, for example
+`-Ccmake.define.FUSE_ENABLE_HDF5=ON -Ccmake.define.FUSE_ENABLE_MPI=ON` for restart to disk and
+collective writes (both need an MPI and an HDF5 installation).
+
+To work on pfuse itself, build it in an ordinary FUSE build tree instead, behind the
+`FUSE_ENABLE_PYTHON` option (default `OFF`, see [](build.md)). It needs `pybind11` and `numpy` installed in the interpreter you will use, and
 the same interpreter must be given to CMake:
 
 ```bash
@@ -42,7 +57,8 @@ cmake --build build --target _pfuse
 ```
 
 The `_pfuse` target builds the extension module and stages it, together with `pfuse/__init__.py`,
-under `<build>/python/pfuse/`. There is no install step: put `<build>/python` on `PYTHONPATH`.
+under `<build>/python/pfuse/`. A build tree has no install step for pfuse (`cmake --install` installs
+the C++ package only): put `<build>/python` on `PYTHONPATH`.
 
 ```bash
 export PYTHONPATH=/path/to/build/python

@@ -57,6 +57,16 @@ add_custom_command(TARGET _pfuse POST_BUILD
   COMMENT "pfuse: staging pfuse/ package next to the built extension"
 )
 
+# pip install (pyproject.toml, scikit-build-core): the package directory and the
+# extension inside it, in the `pfuse` component that the wheel installs alone.
+# SKBUILD is set only by scikit-build-core, so a plain `cmake --install` of FUSE
+# does not write a Python package into the C++ prefix.
+if(SKBUILD)
+  install(DIRECTORY pfuse/ DESTINATION pfuse COMPONENT pfuse
+          FILES_MATCHING PATTERN "*.py")
+  install(TARGETS _pfuse LIBRARY DESTINATION pfuse COMPONENT pfuse)
+endif()
+
 if(FUSE_ENABLE_TESTS)
   find_package(Python3 COMPONENTS Interpreter REQUIRED)
   # One ctest row per acceptance test file, so a failure names the file without the whole

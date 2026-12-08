@@ -1,0 +1,59 @@
+# SPDX-License-Identifier: BSD-3-Clause
+# pip packaging for pfuse, the Python module over FUSE (docs/user/python.md).
+#
+#   python3 -m pip install .
+#
+# builds the whole library from this checkout with scikit-build-core and installs
+# only the pfuse package. Dependencies follow the normal rules (docs/user/build.md):
+# installed copies on CMAKE_PREFIX_PATH are used, and missing ones are fetched at
+# their pinned versions. Kokkos is linked statically into the extension, so the
+# wheel needs no FUSE or Kokkos libraries at run time. Pass build options with
+# --config-settings, e.g. -Ccmake.define.FUSE_ENABLE_MPI=ON.
+[build-system]
+requires = ["scikit-build-core>=0.10", "pybind11>=2.12"]
+build-backend = "scikit_build_core.build"
+
+[project]
+name = "pfuse"
+dynamic = ["version"]
+description = "Python bindings for FUSE, a library for coupling multiphysics and multiscale simulations"
+readme = "README.md"
+license = { text = "BSD-3-Clause" }
+authors = [{ name = "Vijay S. Mahadevan" }]
+requires-python = ">=3.9"
+dependencies = ["numpy"]
+classifiers = [
+  "Programming Language :: C++",
+  "Programming Language :: Python :: 3",
+  "License :: OSI Approved :: BSD License",
+  "Topic :: Scientific/Engineering",
+]
+
+[project.optional-dependencies]
+test = ["pytest"]
+
+[project.urls]
+Homepage = "https://github.com/vijaysm/fuse"
+Documentation = "https://github.com/vijaysm/fuse/blob/main/docs/user/python.md"
+
+[tool.scikit-build]
+minimum-version = "0.10"
+cmake.version = ">=3.24"
+build.targets = ["_pfuse"]
+install.components = ["pfuse"]
+wheel.packages = []
+sdist.exclude = ["/upstream", "/build-evidence", "/docs/history", "/build/", "/build-*/"]
+
+[tool.scikit-build.metadata.version]
+provider = "scikit_build_core.metadata.regex"
+input = "CMakeLists.txt"
+regex = 'project\(fuse\b[^)]*\bVERSION\s+(?P<value>[0-9][0-9.]*)'
+
+[tool.scikit-build.cmake.define]
+FUSE_ENABLE_PYTHON = "ON"
+FUSE_ENABLE_TESTS = "OFF"
+FUSE_ENABLE_FORTRAN = "OFF"
+FUSE_ENABLE_PHYSICS_KIT = "OFF"
+FUSE_BUILD_UPSTREAM_KARMA = "OFF"
+FUSE_ALLOW_FETCH = "ON"
+FUSE_FETCHED_KOKKOS_SHARED = "OFF"
