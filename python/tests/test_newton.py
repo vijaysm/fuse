@@ -214,12 +214,13 @@ class TestDescriptorMatchesNativeReference:
     """Item 4: the Python-authored descriptor of a Newton-configured region compared byte for
     byte against a reference generated directly from the C++ API (not assumed equal).
 
-    Reference generation: a small C++ program linked against the model and base libraries
-    (built with `-ffp-contract=off`) constructs the identical graph this test builds from
-    Python (same mesh, region, component, field, channel, remap, spacetime and relax
-    configuration, same NewtonConfig(rtol=1e-9, max_nonlinear_iterations=30)) and writes
-    fuse::serialize(g) to golden/newton_descriptor_reference.bin. Regenerate the file whenever
-    the descriptor layout or the graph below changes.
+    Reference generation: tools/src/write_newton_descriptor_reference.cpp (the
+    fuse_write_newton_descriptor_reference target, built with `-ffp-contract=off`) constructs
+    the identical graph this test builds from Python (same mesh, region, component, field,
+    channel, remap, spacetime and relax configuration, same NewtonConfig(rtol=1e-9,
+    max_nonlinear_iterations=30)) from the C++ API and writes fuse::serialize(g) to
+    golden/newton_descriptor_reference.bin. Regenerate the file whenever kGraphVersion, the
+    descriptor layout or the graph below changes.
     """
 
     def test_python_authored_newton_descriptor_matches_the_cxx_reference(self):
