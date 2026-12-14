@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: BSD-3-Clause
 // fuse::device::pair_sums (include/fuse/backend/supermesh_pair_sums.hpp):
 // the supermesh's per-(target cell, source cell) summation, checked on Host
 // and Device spaces against the sequential std::map loop it replaces, bit

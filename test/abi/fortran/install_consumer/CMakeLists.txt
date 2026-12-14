@@ -81,8 +81,7 @@ add_custom_command(TARGET posit_consumer_fortran POST_BUILD
 # itself, reversed between begin_adjoint_step and end_adjoint_step, checked by the adjoint identity.
 add_executable(adjoint_consumer_fortran ../adjoint_consumer.f90)
 target_link_libraries(adjoint_consumer_fortran PRIVATE fuse::abi-fortran fuse::abi)
-add_custom_command(TARGET adjoint_consumer_fortran POST_BUILD
-  COMMAND ${CMAKE_COMMAND} -E copy
-          ${CMAKE_CURRENT_SOURCE_DIR}/two_component.yaml
-          $<TARGET_FILE_DIR:adjoint_consumer_fortran>/two_component.yaml
-)
+# It reads the two_component.yaml consumer_fortran's POST_BUILD step copies into the same directory.
+# A second copy of that file from this target raced the first under a parallel build ("Error copying
+# file"), so this target waits for consumer_fortran instead.
+add_dependencies(adjoint_consumer_fortran consumer_fortran)

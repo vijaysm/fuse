@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: BSD-3-Clause
 #pragma once
 
 /// Sums the supermesh's per-pair measures into one entry per (target cell,

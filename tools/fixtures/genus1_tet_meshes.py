@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: BSD-3-Clause
 """Unstructured tetrahedral meshes of a genus-1 solid, for supermesh tests.
 
 The domain is the unit cube with the square tunnel [3/8, 5/8]^2 x [0, 1]

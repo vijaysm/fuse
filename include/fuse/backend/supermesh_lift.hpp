@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: BSD-3-Clause
 #pragma once
 
 /// The supermesh's lift from mesh arrays to simplices, as Kokkos kernels:
