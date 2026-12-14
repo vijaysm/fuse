@@ -59,26 +59,136 @@
 #include <optional>
 #include <span>
 #include <string>
+#include <type_traits>
 #include <vector>
 
 #include "fuse/base/result.hpp"
 #include "fuse/linalg/dist_vector.hpp"
 #include "fuse/linalg/gmres.hpp"
+#include "fuse/linalg/krylov_defaults.hpp"
 #include "fuse/num/line_search.hpp"
 
 namespace fuse::num {
 
 using fuse::Result;
+using fuse::linalg::BasicDistVector;
 using fuse::linalg::DistVector;
+
+/// ELEMENT TYPE `T` (the X5 stage of the S8 linalg track, following X3's
+/// gmres/pcg and X4's BasicDistSparseMatrix<T>): every type below this
+/// comment that names a vector is templated on `T`, closed to the SAME
+/// `VectorAlgebraElement` set `BasicDistVector<T>` itself restricts its
+/// arithmetic to (`double` and `float` this pass, dist_vector.hpp).
+/// `fuse::num::solve<T>()` and everything it is built from (the MFFD
+/// Jacobian action, the block-Jacobi preconditioner) keep VECTORS AND
+/// OPERATOR/PRECONDITIONER APPLICATIONS IN `T` -- the differenced
+/// Jacobian action's own `axpy`, the preconditioner's own block solves --
+/// exactly the "basis in T, dense part in double" split gmres.hpp's own
+/// top comment states. REDUCTIONS, NORMS, FORCING TERMS AND TOLERANCE
+/// TESTS STAY IN `double`, unconditionally: `BasicDistVector<T>::norm2()`/
+/// `dot()` already return `double` for every `T` (dist_vector.hpp), and
+/// every quantity this driver branches on -- `norm_f`, `eta`, the
+/// Eisenstat-Walker history, `atol`/`rtol`/`stol`/`divergence_tolerance`
+/// -- is one of those `double` return values or a `double` comparison
+/// against one, never rounded to `T` and compared there. The one `T`-valued
+/// SCALAR step length this file computes (`MffdJacobianAction`'s own
+/// differencing parameter `h`) is cast to `T` only at the point it
+/// multiplies a `T` vector (`xhv.axpy(static_cast<T>(h), v)`), the
+/// identical "cast at the point of use, not before" rule gmres.hpp's own
+/// `axpy`/`scale` call sites already follow.
+///
+/// DEFAULT TOLERANCES, SCALED BY UNIT ROUNDOFF. `NewtonKrylovOptions`
+/// itself stays a plain, non-templated struct with its existing `double`
+/// member defaults UNCHANGED (`atol = 1e-50`, `rtol = 1e-8`,
+/// `stol = 1e-8`) -- `GmresOptions`'s own header comment states why a
+/// struct's default member initialiser cannot depend on a calling
+/// function's template parameter. `default_newton_atol<T>()`,
+/// `default_newton_rtol<T>()` and `default_newton_stol<T>()` below are
+/// read only by `solve<T>()`'s own default ARGUMENT expression when a
+/// caller omits `opt` entirely -- a caller who names `opt` explicitly
+/// always gets exactly the `double` values written on
+/// `NewtonKrylovOptions`, for every `T`, the same "default argument vs.
+/// member default" split `gmres`/`pcg`'s own `rel_tol` already draws.
+/// `default_newton_atol<T>()` follows `krylov_defaults.hpp`'s OWN
+/// `(anchor / u_double) * u_T` derivation exactly (its own double literal
+/// is already far below `u_double`, so the same linear rescaling stays
+/// sensible at any looser `T`); `default_newton_rtol<T>()`/
+/// `default_newton_stol<T>()` do NOT use that formula -- their own
+/// `double` literal (`1e-8`) is a "sqrt(eps)"-scale heuristic rather than
+/// an epsilon-anchored one, so the identical linear rescaling would put
+/// `T = float`'s default above 1 (a relative tolerance that can never be
+/// satisfied); see their own header comment for the `sqrt(u_T)`
+/// alternative used instead.
+///
+/// NON-DEDUCED CALLABLE PARAMETERS. `solve<T>()`'s `f`/`precond_apply`/
+/// `refresh_precond` parameters are `std::function`s wrapping a caller
+/// callable (a lambda, in every existing call site) rather than
+/// `BasicDistVector<T>&` itself, so `T` is deduced from the `x` parameter
+/// ALONE; the three callable parameters are wrapped in
+/// `std::type_identity_t` to make them NON-deduced contexts, exactly the
+/// standard use `std::type_identity_t`'s own documentation gives it for
+/// (verified: a raw lambda argument against a template parameter deduced
+/// from a DIFFERENT, `BasicDistVector<T>&`-typed argument fails to compile
+/// without this -- deduction attempts to match the lambda's own closure
+/// type structurally against `std::function<...>` and finds no match,
+/// which is a hard deduction failure for the whole call, not a silently
+/// skipped vote; `std::type_identity_t` removes the parameter from
+/// deduction entirely, so only the ordinary implicit "lambda converts to
+/// std::function" conversion is needed, exactly as every call site already
+/// relies on).
+template <class T>
+using NonDeduced = std::type_identity_t<T>;
 
 /// `sqrt(eps_mach)`, MATMFFD_WP's own default differencing parameter
 /// (PETSc's `-mat_mffd_err`, documented default). A plain function rather
 /// than a `constexpr` so `MffdOptions::error_rel`'s default member
 /// initialiser can call it without requiring `std::sqrt` to be usable in a
 /// constant expression, which the C++20 standard library does not
-/// guarantee.
+/// guarantee. ALWAYS `double`: `MffdOptions` stays a plain, non-templated
+/// struct (this file's own top comment -- the same "struct keeps its
+/// literal double defaults, a function template supplies a T-aware
+/// override only through the top-level call's own default argument"
+/// split `NewtonKrylovOptions`'s `atol`/`rtol`/`stol` already use), so a
+/// caller who builds a plain `MffdOptions{}` (or names `NewtonKrylovOptions::
+/// mffd` explicitly) always gets exactly this `double` value, for every `T`.
 [[nodiscard]] inline double default_mffd_error_rel() noexcept {
   return std::sqrt(std::numeric_limits<double>::epsilon());
+}
+
+/// The `T`-AWARE differencing parameter `solve<T>()`'s own default `opt`
+/// argument uses when a caller omits `opt` entirely (this file's own
+/// "DEFAULT TOLERANCES" comment): `double` reproduces
+/// `default_mffd_error_rel()` above exactly (same value, same reasoning);
+/// any other `T` uses `sqrt(u_T)` directly -- NOT a linear rescaling of the
+/// double value, for the SAME reason `default_newton_rtol<T>()`/
+/// `default_newton_stol<T>()` do not linearly rescale their own double
+/// literal (this file's own header comment on those two): `error_rel` is
+/// already a "sqrt(eps)"-style heuristic, not an epsilon-anchored
+/// tolerance, and every `F` evaluation at `T != double` carries `T`'s OWN
+/// rounding noise (`u_T`), not `double`'s -- using `double`'s much
+/// smaller `error_rel` at `T = float` makes the perturbation `h*v`
+/// comparable to or SMALLER than the noise already in each float
+/// evaluation of `F`, so the differenced Jacobian action is dominated by
+/// rounding rather than by `J(x)v` (caught by review: `solve<float>()`
+/// diverged on its very first Newton step with this left at the `double`
+/// value, `test/num/newton_krylov_float_test.cpp`'s own
+/// `ConvergesOnADiagonalQuadraticSystem`). Evaluating `sqrt(u_T)` directly
+/// scales the step to `T`'s OWN noise floor instead. NOT `constexpr`, the
+/// same reason `default_mffd_error_rel()` above is not.
+template <class T>
+inline double default_mffd_error_rel_for() {
+  if constexpr (std::is_same_v<T, double>) {
+    return default_mffd_error_rel();
+  } else {
+    // static_cast to double BEFORE std::sqrt, not after: an un-widened
+    // std::numeric_limits<T>::epsilon() argument (T = float) resolves
+    // std::sqrt's own overload to the float one, computing (and losing
+    // precision) in float before the implicit return-type conversion to
+    // double -- the same "widen before arithmetic" rule this track's
+    // other defaults already follow (krylov_defaults.hpp's own u_t
+    // division by the double literal 2.0 promotes for the same reason).
+    return std::sqrt(static_cast<double>(std::numeric_limits<T>::epsilon()));
+  }
 }
 
 // ===========================================================================
@@ -88,11 +198,13 @@ using fuse::linalg::DistVector;
 /// `F(x)`: the coupled residual a Newton step zeroes
 /// (`fuse::FixedPointResidual` adapts
 /// `fuse::Runner::region_fixed_point_residual()`'s span-based evaluate
-/// into exactly this `DistVector`-based shape). Non-const `x` because an
-/// implementation may need `x.update_ghosts()` first, the same reason
-/// `fuse::linalg::MatrixFreeOperator::ApplyFn` takes its input
-/// non-const.
-using ResidualFn = std::function<Result<void>(DistVector& x, DistVector& Fx)>;
+/// into exactly this `BasicDistVector<T>`-based shape). Non-const `x`
+/// because an implementation may need `x.update_ghosts()` first, the same
+/// reason `fuse::linalg::BasicMatrixFreeOperator<T>::ApplyFn` takes its
+/// input non-const.
+template <class T>
+using BasicResidualFn = std::function<Result<void>(BasicDistVector<T>& x, BasicDistVector<T>& Fx)>;
+using ResidualFn = BasicResidualFn<double>;
 
 struct MffdOptions {
   /// The relative differencing parameter, `sqrt(eps_mach)` by default --
@@ -135,28 +247,49 @@ struct MffdRecord {
   double v_norm = 0.0;
 };
 
-/// Wraps a `ResidualFn` into a matrix-free action `J(x) v ~= (F(x + h v) -
-/// F(x)) / h` about a fixed linearisation point `(x, Fx)`, set by
-/// `set_point()` once per Newton step (so `F(x)` is evaluated once, not
-/// once per Krylov iteration -- `apply()` costs exactly one new `F`
-/// evaluation each call). NOT thread-safe and not reentrant: `apply()`
-/// mutates its own scratch buffers and trace, the same single-threaded
-/// contract every `fuse::Component` method already carries.
-class MffdJacobianAction {
+/// Wraps a `BasicResidualFn<T>` into a matrix-free action `J(x) v ~=
+/// (F(x + h v) - F(x)) / h` about a fixed linearisation point `(x, Fx)`,
+/// set by `set_point()` once per Newton step (so `F(x)` is evaluated
+/// once, not once per Krylov iteration -- `apply()` costs exactly one new
+/// `F` evaluation each call). VECTORS IN `T`, THE DIFFERENCING PARAMETER
+/// `h` IN `double`: `x_norm`/`v_norm` come from `BasicDistVector<T>::
+/// norm2()`, already `double` for every `T` (dist_vector.hpp), so `h`
+/// itself needs no cast; it is cast to `T` only where it multiplies a `T`
+/// vector (`xhv.axpy(static_cast<T>(h), v)`), this file's own top comment --
+/// EXCEPT when `v` is exactly the zero vector (`MffdOptions::
+/// min_direction_norm`'s own comment: reached ROUTINELY, not just a corner
+/// case, since `gmres()` evaluates its first matrix-vector product at the
+/// zero initial guess). There `h` is derived from the zero-division floor
+/// alone and can be far larger than `T`'s own representable range (`T =
+/// float`'s max is ~3.4e38; the floor's own double-denominator scale
+/// easily produces `h` orders of magnitude past that) -- `static_cast<T>`
+/// of a value outside `T`'s range is undefined behaviour and, where it
+/// yields an infinity, turns the axpy into `inf * 0.0 = NaN`, exactly the
+/// opposite of the `x + h*0 == x` identity this class's own correctness
+/// at `v = 0` depends on. `apply()` therefore skips the axpy call entirely
+/// at `v = 0`: `h * v` is the zero vector ALGEBRAICALLY regardless of how
+/// large `h` is, so `xhv` (already a copy of `x`) needs no mutation, and
+/// `h` ITSELF is still computed and recorded in `double` exactly as
+/// before -- only casting it to `T` is avoided, never the value. NOT
+/// thread-safe and not reentrant: `apply()` mutates its own scratch
+/// buffers and trace, the same single-threaded contract every
+/// `fuse::Component` method already carries.
+template <class T>
+class BasicMffdJacobianAction {
  public:
-  explicit MffdJacobianAction(ResidualFn f, MffdOptions opt = {});
+  explicit BasicMffdJacobianAction(BasicResidualFn<T> f, MffdOptions opt = {});
 
   /// Sets the linearisation point. `fx` is `F(x)`, already known by the
   /// Newton loop (it is the current nonlinear residual) -- `set_point`
   /// never calls `f` itself.
-  void set_point(const DistVector& x, const DistVector& fx);
+  void set_point(const BasicDistVector<T>& x, const BasicDistVector<T>& fx);
 
   /// `y <- J(x) v`, one new evaluation of `f`. Returns whatever `Failure`
   /// `f` itself returns, unchanged (`NewtonStatus::DivergedFunctionError`,
   /// the caller's own translation). `x`/`fx` must have been set by
   /// `set_point()` first; calling before that is a programmer error
   /// refused with `E-NEWTON-MFFD-NO-POINT`.
-  Result<void> apply(DistVector& v, DistVector& jv);
+  Result<void> apply(BasicDistVector<T>& v, BasicDistVector<T>& jv);
 
   [[nodiscard]] const std::vector<MffdRecord>& trace() const noexcept { return trace_; }
   void clear_trace() { trace_.clear(); }
@@ -168,12 +301,20 @@ class MffdJacobianAction {
   [[nodiscard]] std::size_t evaluations() const noexcept { return evaluations_; }
 
  private:
-  ResidualFn f_;
+  BasicResidualFn<T> f_;
   MffdOptions opt_;
-  std::optional<DistVector> x_, fx_;
+  std::optional<BasicDistVector<T>> x_, fx_;
   std::vector<MffdRecord> trace_;
   std::size_t evaluations_ = 0;
 };
+
+extern template class BasicMffdJacobianAction<double>;
+extern template class BasicMffdJacobianAction<float>;
+
+/// The one MFFD action type every existing caller already names; see this
+/// file's own top comment for why `T` being open-ended (within the closed
+/// list above) does not change anything for it.
+using MffdJacobianAction = BasicMffdJacobianAction<double>;
 
 // ===========================================================================
 // 2. (the linear solve itself is exactly fuse::linalg::gmres; no wrapper
@@ -267,7 +408,12 @@ enum class NewtonStatus {
   DivergedLineSearch,
   /// ||F|| grew past divergence_tolerance * ||F_0||.
   DivergedResidualGrowth,
-  /// GMRES itself reported E-LINALG-NO-CONVERGENCE.
+  /// The linear solve could not supply a usable step: GMRES reported
+  /// E-LINALG-NO-CONVERGENCE; or it stopped at its attainable accuracy
+  /// without reducing the linear residual; or it stopped there and the step
+  /// it produced did not reduce ||F|| (`NewtonIterationRecord::
+  /// linear_solve_at_attainable_accuracy` tells the last two apart from
+  /// the first).
   DivergedLinearSolve,
   /// The Newton iteration budget was exhausted with no convergence test
   /// satisfied.
@@ -294,64 +440,140 @@ enum class NewtonStatus {
 /// The identity (copy `r` to `z`) is always a legal `apply`, the same
 /// "a component with no better choice may implement this as the
 /// identity" licence `LinearizationToken::apply_preconditioner`'s own
-/// comment grants.
-struct PreconditionerBlock {
+/// comment grants. ELEMENT TYPE `T`: the block's own solve runs in `T`,
+/// the same vectors-and-operator-applications-in-`T` rule this file's
+/// top comment states; `fuse::LinearizationToken::apply_preconditioner`
+/// (`fuse/runtime/component.hpp`) is `double`-only today, so a caller
+/// above `fuse::runtime` adapts it with a one-line lambda only at
+/// `T = double`, same as before this stage.
+template <class T>
+struct BasicPreconditionerBlock {
   std::size_t offset = 0;
   std::size_t length = 0;
-  std::function<Result<void>(std::span<const double> r, std::span<double> z)> apply;
+  std::function<Result<void>(std::span<const T> r, std::span<T> z)> apply;
 };
+using PreconditionerBlock = BasicPreconditionerBlock<double>;
 
 /// `M^-1 = blockdiag(M_1^-1, ..., M_m^-1)`, each `M_i^-1` exactly one
-/// `PreconditionerBlock::apply`. Built once per preconditioner refresh
-/// (NewtonKrylovOptions::preconditioner_lag decides how often that is);
-/// `apply()` itself issues no new evaluation of anything -- it is a pure
-/// local recombination of each block's own `apply`, over the OWNED
-/// portion of the vector (matching
+/// `BasicPreconditionerBlock<T>::apply`. Built once per preconditioner
+/// refresh (NewtonKrylovOptions::preconditioner_lag decides how often
+/// that is); `apply()` itself issues no new evaluation of anything -- it
+/// is a pure local recombination of each block's own `apply`, over the
+/// OWNED portion of the vector (matching
 /// `fuse::Runner::region_fixed_point_residual()`'s single-participant
 /// restriction; a cross-rank block-Jacobi preconditioner would need the
 /// fixed-point residual itself lifted to a window-scoped,
 /// multi-participant region).
-class BlockJacobiPreconditioner {
+template <class T>
+class BasicBlockJacobiPreconditioner {
  public:
   /// Refuses `E-NEWTON-PRECOND-COVERAGE` when the blocks do not exactly
   /// tile `[0, n)` with no gap and no overlap -- a Newton region whose
   /// block-Jacobi preconditioner silently leaves part of the vector
   /// un-preconditioned (identity there, with nobody having asked for
   /// that) is a worse failure than refusing to build it at all.
-  [[nodiscard]] static Result<BlockJacobiPreconditioner> from_blocks(
-      std::vector<PreconditionerBlock> blocks, std::size_t n);
+  [[nodiscard]] static Result<BasicBlockJacobiPreconditioner> from_blocks(
+      std::vector<BasicPreconditionerBlock<T>> blocks, std::size_t n);
 
   /// `y <- M^-1 x`, over `x.owned_size() == n`. Satisfies
-  /// `fuse::linalg::Preconditioner`.
-  [[nodiscard]] Result<void> apply(DistVector& x, DistVector& y) const;
+  /// `fuse::linalg::Preconditioner<BasicBlockJacobiPreconditioner<T>, T>`.
+  [[nodiscard]] Result<void> apply(BasicDistVector<T>& x, BasicDistVector<T>& y) const;
 
   [[nodiscard]] std::size_t n() const noexcept { return n_; }
-  [[nodiscard]] const std::vector<PreconditionerBlock>& blocks() const noexcept { return blocks_; }
+  [[nodiscard]] const std::vector<BasicPreconditionerBlock<T>>& blocks() const noexcept { return blocks_; }
 
  private:
-  BlockJacobiPreconditioner(std::vector<PreconditionerBlock> blocks, std::size_t n)
+  BasicBlockJacobiPreconditioner(std::vector<BasicPreconditionerBlock<T>> blocks, std::size_t n)
       : blocks_(std::move(blocks)), n_(n) {}
 
-  std::vector<PreconditionerBlock> blocks_;
+  std::vector<BasicPreconditionerBlock<T>> blocks_;
   std::size_t n_ = 0;
 };
 
+extern template class BasicBlockJacobiPreconditioner<double>;
+extern template class BasicBlockJacobiPreconditioner<float>;
+
+using BlockJacobiPreconditioner = BasicBlockJacobiPreconditioner<double>;
+
 /// Rebuilds `*target` from a caller-supplied factory at the current point
-/// `(x, fx)`. Not `BlockJacobiPreconditioner`-specific -- the Newton
-/// driver calls this at the lag boundary regardless of what it rebuilds,
-/// including "nothing" (a `nullptr` RefreshFn is a legal no-refresh, the
-/// identity preconditioner's own case).
-using RefreshPreconditionerFn =
-    std::function<Result<void>(const DistVector& x, const DistVector& fx)>;
+/// `(x, fx)`. Not `BasicBlockJacobiPreconditioner<T>`-specific -- the
+/// Newton driver calls this at the lag boundary regardless of what it
+/// rebuilds, including "nothing" (a `nullptr` RefreshFn is a legal
+/// no-refresh, the identity preconditioner's own case).
+template <class T>
+using BasicRefreshPreconditionerFn =
+    std::function<Result<void>(const BasicDistVector<T>& x, const BasicDistVector<T>& fx)>;
+using RefreshPreconditionerFn = BasicRefreshPreconditionerFn<double>;
 
 /// `z <- M^-1 r`, type-erased so `NewtonKrylovSolver::solve()` need not be
 /// templated on the preconditioner's concrete type. A `nullptr` means the
 /// identity.
-using PreconditionerApplyFn = std::function<Result<void>(DistVector& r, DistVector& z)>;
+template <class T>
+using BasicPreconditionerApplyFn = std::function<Result<void>(BasicDistVector<T>& r, BasicDistVector<T>& z)>;
+using PreconditionerApplyFn = BasicPreconditionerApplyFn<double>;
 
 // ===========================================================================
 // The driver.
 // ===========================================================================
+
+/// `solve<T>()`'s own default `NewtonKrylovOptions::atol`/`rtol`/`stol` for
+/// element type `T`, when a caller omits `opt` entirely -- the SAME
+/// `(anchor / u_double) * u_T` derivation `fuse::linalg::default_rel_tol<T>()`
+/// uses (`krylov_defaults.hpp`'s own header comment has the full
+/// argument), one function template per quantity so `NewtonKrylovOptions`
+/// itself stays a plain, non-templated struct with its EXISTING `double`
+/// member defaults unchanged (this file's own top comment). `double`:
+/// the historical literal, unchanged. Any other `T`: the historical
+/// literal rescaled by the ratio of unit roundoffs.
+template <class T>
+constexpr double default_newton_atol() {
+  if constexpr (std::is_same_v<T, double>) {
+    return 1e-50;
+  } else {
+    constexpr double u_double = std::numeric_limits<double>::epsilon() / 2.0;
+    constexpr double u_t = std::numeric_limits<T>::epsilon() / 2.0;
+    return (1e-50 / u_double) * u_t;
+  }
+}
+/// `default_newton_rtol<T>()`/`default_newton_stol<T>()`: double
+/// unchanged (the historical literal `1e-8`). For any other `T`, NOT the
+/// same linear `(anchor / u_double) * u_T` rescaling
+/// `default_newton_atol<T>()` above and `krylov_defaults.hpp`'s own
+/// `default_rel_tol<T>()` use -- that rescaling assumes the double
+/// literal is already epsilon-anchored (within a few orders of
+/// `u_double`), which `rtol`/`stol`'s own double default (`1e-8`, a
+/// "sqrt(eps)"-scale NONLINEAR convergence heuristic, not a tight
+/// linear-solve tolerance) is not: linearly rescaling `1e-8` by
+/// `u_float / u_double` (~2^29) gives ~5.4, a RELATIVE tolerance ABOVE 1,
+/// which can never be satisfied meaningfully and silently defeats
+/// `ConvergedRelative`/`ConvergedStep` for any `T` looser than `double`.
+/// Instead this follows the SAME "sqrt(unit roundoff)" heuristic the
+/// double literal itself approximates (`1e-8 ~= sqrt(u_double) =
+/// 1.0537e-8`) and `MffdOptions`'s own `default_mffd_error_rel()` (above)
+/// already uses, evaluated directly at `T`'s own unit roundoff:
+/// `std::sqrt(u_T)`. For `T = float`: `sqrt(2^-24) ~= 2.441e-4` -- looser
+/// than double's `1e-8`, as float's own resolution requires, and still
+/// comfortably below 1. NOT `constexpr`, the same reason
+/// `default_mffd_error_rel()` is not: the C++20 standard library does not
+/// guarantee `std::sqrt` usable in a constant expression.
+template <class T>
+inline double default_newton_rtol() {
+  if constexpr (std::is_same_v<T, double>) {
+    return 1e-8;
+  } else {
+    constexpr double u_t = std::numeric_limits<T>::epsilon() / 2.0;
+    return std::sqrt(u_t);
+  }
+}
+template <class T>
+inline double default_newton_stol() {
+  if constexpr (std::is_same_v<T, double>) {
+    return 1e-8;
+  } else {
+    constexpr double u_t = std::numeric_limits<T>::epsilon() / 2.0;
+    return std::sqrt(u_t);
+  }
+}
 
 struct NewtonKrylovOptions {
   /// SNES's own defaults (`-snes_atol`, `-snes_rtol`, `-snes_stol`).
@@ -368,8 +590,30 @@ struct NewtonKrylovOptions {
   MffdOptions mffd;
   EisenstatWalkerOptions forcing;
   /// `rel_tol` is overwritten every Newton step with that step's own
-  /// `eta_k` -- whatever is set here on entry is ignored; `restart` and
-  /// `max_iterations` are read as given.
+  /// `eta_k`, and `return_at_attainable_accuracy` is always set -- whatever
+  /// either holds on entry is ignored; `restart` and `max_iterations` are
+  /// read as given.
+  ///
+  /// ATTAINABLE ACCURACY OF THE LINEAR SOLVE. The Jacobian action is a
+  /// difference quotient of the residual, accurate to a relative level of
+  /// order sqrt(unit roundoff) at best, so a forcing term below that level
+  /// asks the linear solve for a residual it cannot verify (fuse/linalg/
+  /// gmres.hpp, "ATTAINABLE ACCURACY"). `gmres` then returns its best
+  /// verified iterate d, with the true linear residual ||F + J d||, and
+  /// this driver proceeds as follows, with no threshold of its own:
+  ///  - if ||F + J d|| is not below ||F||, the linear solve made no
+  ///    progress and the result is `DivergedLinearSolve`, with x unchanged;
+  ///  - otherwise d is an inexact Newton step with effective forcing term
+  ///    ||F + J d|| / ||F|| < 1; the line search and the convergence tests
+  ///    on ||F|| apply to it as to any other step;
+  ///  - if that step does not reduce ||F|| and neither residual test is
+  ///    met, the result is `DivergedLinearSolve`, with x at the step taken.
+  ///    This is decided before the step-length test (`stol`): a step that
+  ///    is short against ||x|| is not read as convergence when it came
+  ///    from a linear solve of limited accuracy and ||F|| did not decrease.
+  /// A forcing-term floor (`EisenstatWalkerOptions::eta_min`) is therefore
+  /// not needed to keep the forcing term above the accuracy of the
+  /// differenced action.
   fuse::linalg::GmresOptions gmres;
   LineSearchOptions line_search;
   /// Rebuild the preconditioner every `preconditioner_lag` Newton steps
@@ -388,6 +632,10 @@ struct NewtonIterationRecord {
   double eta = 0.0;
   std::size_t gmres_iterations = 0;
   double gmres_residual_norm = 0.0;
+  /// True when this step's linear solve stopped at its attainable accuracy
+  /// and not at the forcing term `eta` (NewtonKrylovOptions::gmres);
+  /// `gmres_residual_norm / norm_f` is then the effective forcing term.
+  bool linear_solve_at_attainable_accuracy = false;
   std::vector<MffdRecord> mffd_steps;
   LineSearchStatus line_search_status = LineSearchStatus::FullStep;
   double line_search_lambda = 1.0;
@@ -417,15 +665,46 @@ struct NewtonResult {
 /// entry and, whatever `NewtonResult::status` comes back, the last
 /// iterate the loop produced on exit (NEVER left at a mid-step partial
 /// value -- every exit path, converged or diverged, exits with `x` at a
-/// point `F` was actually evaluated at).
+/// point `F` was actually evaluated at). `T` is deduced from `x` ALONE
+/// (this file's own top comment: `f`/`precond_apply`/`refresh_precond`
+/// are `NonDeduced`, so a raw lambda or `nullptr` argument -- every
+/// existing call site -- still converts to the matching
+/// `std::function<...>` once `T` is fixed from `x`).
 ///
 /// `precond_apply`/`refresh_precond` may both be `nullptr`: no
 /// preconditioning, no refresh, the plain unpreconditioned matrix-free
 /// Newton-Krylov iteration.
-[[nodiscard]] Result<NewtonResult> solve(const ResidualFn& f, DistVector& x,
-                                         const PreconditionerApplyFn& precond_apply,
-                                         const RefreshPreconditionerFn& refresh_precond,
-                                         const NewtonKrylovOptions& opt = {});
+///
+/// DEFAULT `opt`. When a caller omits `opt` entirely, `atol`/`rtol`/`stol`,
+/// `mffd.error_rel` and `gmres.rel_tol` come from `default_newton_atol<T>()`/
+/// `default_newton_rtol<T>()`/`default_newton_stol<T>()`/
+/// `default_mffd_error_rel_for<T>()`/`fuse::linalg::default_rel_tol<T>()` --
+/// `double` unchanged from the historical literals, any other `T` either
+/// rescaled by its own unit roundoff or (`rtol`/`stol`/`mffd.error_rel`)
+/// evaluated at `sqrt(u_T)` directly (this file's own top comment and
+/// each function's own header comment state which). A caller that names
+/// `opt` explicitly always gets exactly the values written there, for
+/// every `T` -- including `opt.mffd`, left at `MffdOptions{}`'s own
+/// `double`-based default unless the caller sets `error_rel` itself.
+template <class T>
+[[nodiscard]] Result<NewtonResult> solve(
+    const NonDeduced<BasicResidualFn<T>>& f, BasicDistVector<T>& x,
+    const NonDeduced<BasicPreconditionerApplyFn<T>>& precond_apply,
+    const NonDeduced<BasicRefreshPreconditionerFn<T>>& refresh_precond,
+    const NewtonKrylovOptions& opt = NewtonKrylovOptions{
+        .atol = default_newton_atol<T>(),
+        .rtol = default_newton_rtol<T>(),
+        .stol = default_newton_stol<T>(),
+        .mffd = MffdOptions{.error_rel = default_mffd_error_rel_for<T>()},
+        .gmres = fuse::linalg::GmresOptions{.rel_tol = fuse::linalg::default_rel_tol<T>()}});
+
+extern template Result<NewtonResult> solve<double>(const ResidualFn&, DistVector&,
+                                                   const PreconditionerApplyFn&,
+                                                   const RefreshPreconditionerFn&,
+                                                   const NewtonKrylovOptions&);
+extern template Result<NewtonResult> solve<float>(
+    const BasicResidualFn<float>&, BasicDistVector<float>&, const BasicPreconditionerApplyFn<float>&,
+    const BasicRefreshPreconditionerFn<float>&, const NewtonKrylovOptions&);
 
 // ===========================================================================
 // The Newton substrate registry.

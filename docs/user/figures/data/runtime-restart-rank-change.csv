@@ -1,0 +1,40 @@
+# runtime_restart_rank_change_driver: write collectively at write_ranks real MPI
+# ranks (create_restart_point_collective), restore by global id simulated at
+# read_ranks independent partitions of the SAME file in one process.
+write_ranks,read_ranks,global_n,max_abs_diff
+1,1,240,0
+1,2,240,0
+1,3,240,0
+1,4,240,0
+1,6,240,0
+1,8,240,0
+1,12,240,0
+1,16,240,0
+1,24,240,0
+2,1,240,0
+2,2,240,0
+2,3,240,0
+2,4,240,0
+2,6,240,0
+2,8,240,0
+2,12,240,0
+2,16,240,0
+2,24,240,0
+3,1,240,0
+3,2,240,0
+3,3,240,0
+3,4,240,0
+3,6,240,0
+3,8,240,0
+3,12,240,0
+3,16,240,0
+3,24,240,0
+4,1,240,0
+4,2,240,0
+4,3,240,0
+4,4,240,0
+4,6,240,0
+4,8,240,0
+4,12,240,0
+4,16,240,0
+4,24,240,0

@@ -41,6 +41,7 @@ execute_process(
           "-DCMAKE_PREFIX_PATH=${_fuse_consumer_prefix_path}"
           "-DWITH_PHYSICS_KIT=${FUSE_WITH_PHYSICS_KIT}"
           "-DWITH_RESTART_IO=${FUSE_WITH_RESTART_IO}"
+          "-DWITH_PETSC=${FUSE_WITH_PETSC}"
           # <pkg>_DIR for every package this build's configure found, so the
           # consumer resolves the same ones (test/CMakeLists.txt, optional).
           ${FUSE_CONSUMER_DEP_ARGS}

@@ -206,6 +206,28 @@ it; `WindowCoupler` aborts. A run that ignores `windows_not_converged` reports a
 as a converged one.
 :::
 
+## Self-convergence
+
+![WindowCoupler error vs window length, four Fixed/Adjustable policy pairs of an incommensurate pair](figures/coupling-window-convergence.png)
+
+A closed-form linear two-way coupled ODE (`LinearOdeComponent`, the same construction
+`test/runtime/window_coupler_test.cpp`'s `ErrorConvergesAtOrderTwo*` family verifies) run through
+`WindowCoupler` at five refinements of an incommensurate 7:13 interval pair, for every combination
+of `DtPolicy::Fixed` and `DtPolicy::Adjustable` on the two members, and compared with the exact
+two-eigenvalue solution at `t = 2.6`. The fitted order is 2.0 at every refinement for every
+combination: the measured orders at the five refinements are 1.999-2.000 (both members
+Adjustable, or A Fixed with B Adjustable -- A is the window-definer here and therefore never
+straddles, so its own policy does not change the result) and 2.01-2.09 (B Fixed, straddling every
+window) -- both inside the `[1.9, 2.1]` bound the test suite asserts. Data and driver:
+`tools/figures/drivers/coupling_data.cpp`'s `window-convergence` mode; see that file for the exact
+refinement family (`d = 35*m`, `Tc = 13/d`, `hB = 7/d`, `m` in `{2,4,8,16,32}`).
+
+A window where **both** members are simultaneously Fixed and straddle continuously is a separate,
+harder case, measured over 9 refinement levels in [](../dev/coupling-windows.md): it converges at
+order 1, not order 2 (`TwoFixedMembersBothStraddlingConvergesAtOrderOne`), which "Straddling steps
+and limitations" above explains and the Runner's own refusal (`E-RT-WINDOW-STRADDLE`) still keeps
+off the Runner path.
+
 ## Two ways to run a window
 
 ### Through `schedule()` and the Runner

@@ -38,12 +38,12 @@
 /// on one edge, not currently built in).
 
 #include <array>
+#include "fuse_physics/refuse.hpp"
 #include <cstddef>
 #include <functional>
 #include <map>
 #include <memory>
 #include <span>
-#include <stdexcept>
 #include <string>
 #include <vector>
 
@@ -158,7 +158,7 @@ class Basis {
     dof_associations_ = self_->dof_associations();
     orientation_transforms_ = self_->orientation_transforms();
     if (interpolation_points_.size() != size_ || dof_associations_.size() != size_)
-      throw std::invalid_argument("basis size, interpolation points, and associations must agree");
+      refuse("basis size, interpolation points, and associations must agree");
   }
 
   [[nodiscard]] std::string name() const { return self_->name(); }

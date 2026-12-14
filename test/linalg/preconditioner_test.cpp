@@ -130,6 +130,39 @@ TEST(SsorRefusals, ZeroDiagonalEntryIsRefused) {
   EXPECT_EQ(prec.error().code, "E-LINALG-ZERO-DIAGONAL");
 }
 
+// The two rows above carry omega = 2.0 and the zero-diagonal case as
+// members of a sweep/fixture; these two isolate EACH boundary in its own
+// test, with no other row's outcome folded into the same EXPECT_FALSE --
+// a mutation that widens the omega upper bound (admitting 2.0, 2.5, ...)
+// or disables the zero-diagonal check (comparing against a value the
+// loop's own diag[i] can never equal) is caught here even if some other
+// row of a sweep happened not to isolate it this directly.
+TEST(SsorRefusals, OmegaAtTheConvergenceBoundIsRefusedInIsolation) {
+  constexpr std::int64_t n = 3;
+  DistSparseMatrix a = to_dist(one_d_poisson_3x3(), n);
+  const auto prec = SsorPreconditioner::from_matrix(a, 2.0);
+  ASSERT_FALSE(prec.ok()) << "omega = 2.0 is NOT in the open interval (0, 2) SOR convergence requires";
+  EXPECT_EQ(prec.error().code, "E-LINALG-SSOR-OMEGA-RANGE");
+}
+
+TEST(SsorRefusals, OmegaBeyondAWidenedBoundIsStillRefused) {
+  constexpr std::int64_t n = 3;
+  DistSparseMatrix a = to_dist(one_d_poisson_3x3(), n);
+  // 2.5 is inside a widened-to-3.0 upper bound but outside the true one;
+  // this row alone is sufficient to kill that exact widening.
+  const auto prec = SsorPreconditioner::from_matrix(a, 2.5);
+  ASSERT_FALSE(prec.ok()) << "omega = 2.5 is NOT in the open interval (0, 2)";
+  EXPECT_EQ(prec.error().code, "E-LINALG-SSOR-OMEGA-RANGE");
+}
+
+TEST(SsorRefusals, ZeroDiagonalEntryIsRefusedInIsolation) {
+  const std::vector<Triplet> t = {{0, 0, 2.0}, {0, 1, -1.0}, {1, 0, -1.0}, {1, 2, -1.0}, {2, 1, -1.0}, {2, 2, 2.0}};
+  DistSparseMatrix a = to_dist(t, 3);
+  const auto prec = SsorPreconditioner::from_matrix(a);
+  ASSERT_FALSE(prec.ok()) << "a structurally absent diagonal entry must be refused";
+  EXPECT_EQ(prec.error().code, "E-LINALG-ZERO-DIAGONAL");
+}
+
 // SsorOptimalOmega.ConvergesInFewerPcgIterationsThanJacobiOnAConsistently
 // OrderedSystem -- this file's own header comment above states the full
 // derivation. The matrix: the classical n x n 1-D discrete Poisson

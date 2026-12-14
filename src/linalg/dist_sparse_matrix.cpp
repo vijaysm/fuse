@@ -24,20 +24,24 @@ int owner_of(std::int64_t idx, const RowOwnership& owners) {
 
 /// One (local row, local column, value) entry before CSR assembly, local
 /// column meaning either a diagonal-block owned column or an off-process
-/// block's ghost index, depending on which vector this lands in.
+/// block's ghost index, depending on which vector this lands in. `value`
+/// stays `double`: assembly (summing duplicate entries) is unchanged for
+/// double regardless of the matrix's own element type `T`
+/// (dist_sparse_matrix.hpp's own top comment).
 struct LocalEntry {
   std::size_t row;
   std::size_t col;
   double value;
 };
 
-/// Sorts `entries` by (row, col), sums duplicates (I5: the usual
-/// COO-to-CSR convention), and writes the three CSR arrays. `entries` is
-/// consumed (sorted in place) since nothing else needs the COO order
-/// afterwards.
+/// Sorts `entries` by (row, col), sums duplicates in `double` (I5: the
+/// usual COO-to-CSR convention), and writes the three CSR arrays, the
+/// summed value rounded to `T` exactly once. `entries` is consumed
+/// (sorted in place) since nothing else needs the COO order afterwards.
+template <class T>
 void assemble_csr(std::vector<LocalEntry>& entries, std::size_t n_rows,
                   std::vector<std::size_t>& row_ptr, std::vector<std::size_t>& col_idx,
-                  std::vector<double>& val) {
+                  std::vector<T>& val) {
   std::sort(entries.begin(), entries.end(), [](const LocalEntry& a, const LocalEntry& b) {
     return std::tie(a.row, a.col) < std::tie(b.row, b.col);
   });
@@ -56,7 +60,7 @@ void assemble_csr(std::vector<LocalEntry>& entries, std::size_t n_rows,
       ++j;
     }
     col_idx.push_back(entries[i].col);
-    val.push_back(sum);
+    val.push_back(static_cast<T>(sum));  // rounded to T exactly once, here
     ++row_ptr[entries[i].row + 1];
     i = j;
   }
@@ -65,13 +69,12 @@ void assemble_csr(std::vector<LocalEntry>& entries, std::size_t n_rows,
 
 }  // namespace
 
-Result<DistSparseMatrix> DistSparseMatrix::from_triplets(std::int64_t row_lo,
-                                                          std::int64_t row_hi,
-                                                          std::int64_t global_n,
-                                                          const std::vector<Triplet>& t,
-                                                          std::shared_ptr<const Reducer> reducer,
-                                                          const RowOwnership& owners) {
-  FUSE_ASSERT(row_lo <= row_hi, "DistSparseMatrix::from_triplets: row_lo {} > row_hi {}", row_lo,
+template <class T>
+  requires VectorAlgebraElement<T>
+Result<BasicDistSparseMatrix<T>> BasicDistSparseMatrix<T>::from_triplets(
+    std::int64_t row_lo, std::int64_t row_hi, std::int64_t global_n, const std::vector<Triplet>& t,
+    std::shared_ptr<const Reducer> reducer, const RowOwnership& owners) {
+  FUSE_ASSERT(row_lo <= row_hi, "BasicDistSparseMatrix::from_triplets: row_lo {} > row_hi {}", row_lo,
              row_hi);
   FUSE_ASSERT(!owners.row_lo.empty() && owners.row_lo.front() == 0,
              "RowOwnership::row_lo must start at 0 and name every participant; got {} entries",
@@ -81,7 +84,7 @@ Result<DistSparseMatrix> DistSparseMatrix::from_triplets(std::int64_t row_lo,
                "RowOwnership::row_lo must be strictly ascending; row_lo[{}]={} >= row_lo[{}]={}",
                r, owners.row_lo[r], r + 1, owners.row_lo[r + 1]);
   }
-  FUSE_ASSERT(reducer != nullptr, "DistSparseMatrix::from_triplets built with a null Reducer");
+  FUSE_ASSERT(reducer != nullptr, "BasicDistSparseMatrix::from_triplets built with a null Reducer");
 
   const auto local_rows = static_cast<std::size_t>(row_hi - row_lo);
 
@@ -139,7 +142,7 @@ Result<DistSparseMatrix> DistSparseMatrix::from_triplets(std::int64_t row_lo,
   // off-process column has one.
   for (LocalEntry& e : off_entries) e.col = ghost_index_of.at(e.col);
 
-  DistSparseMatrix m;
+  BasicDistSparseMatrix<T> m;
   m.row_lo_ = row_lo;
   m.global_n_ = global_n;
   m.local_rows_ = local_rows;
@@ -150,15 +153,17 @@ Result<DistSparseMatrix> DistSparseMatrix::from_triplets(std::int64_t row_lo,
   return m;
 }
 
-Result<void> DistSparseMatrix::apply(DistVector& x, DistVector& y) const {
+template <class T>
+  requires VectorAlgebraElement<T>
+Result<void> BasicDistSparseMatrix<T>::apply(BasicDistVector<T>& x, BasicDistVector<T>& y) const {
   FUSE_ASSERT(x.owned_size() == local_rows_,
-             "DistSparseMatrix::apply: x owns {} entries, this matrix owns {} rows", x.owned_size(),
+             "BasicDistSparseMatrix::apply: x owns {} entries, this matrix owns {} rows", x.owned_size(),
              local_rows_);
   FUSE_ASSERT(y.owned_size() == local_rows_,
-             "DistSparseMatrix::apply: y owns {} entries, this matrix owns {} rows", y.owned_size(),
+             "BasicDistSparseMatrix::apply: y owns {} entries, this matrix owns {} rows", y.owned_size(),
              local_rows_);
   FUSE_ASSERT(x.ghost_size() == ghost_pattern_.owner_rank.size(),
-             "DistSparseMatrix::apply: x carries {} ghosts, this matrix's ghost_pattern() "
+             "BasicDistSparseMatrix::apply: x carries {} ghosts, this matrix's ghost_pattern() "
              "carries {}; x was not built from this matrix's own ghost_pattern()",
              x.ghost_size(), ghost_pattern_.owner_rank.size());
   // Row i's write to y overwrites x's owned
@@ -169,44 +174,53 @@ Result<void> DistSparseMatrix::apply(DistVector& x, DistVector& y) const {
   // total-order argument src/num/accel_relaxation.cpp's own overlap
   // check already relies on.
   {
-    const std::less<const double*> before;
-    const auto overlaps = [&before](const double* a, const double* b, std::size_t n) {
+    const std::less<const T*> before;
+    const auto overlaps = [&before](const T* a, const T* b, std::size_t n) {
       return before(a, b + n) && before(b, a + n);
     };
     FUSE_ASSERT(!overlaps(x.data(), y.data(), x.owned_size()),
-               "DistSparseMatrix::apply: x and y must not alias, not even partially");
+               "BasicDistSparseMatrix::apply: x and y must not alias, not even partially");
   }
 
   if (auto r = x.update_ghosts(); !r.ok()) return r.error();
 
-  const double* xd = x.data();
-  double* yd = y.data();
+  const T* xd = x.data();
+  T* yd = y.data();
   for (std::size_t i = 0; i < local_rows_; ++i) {
+    // Each product widened to double before accumulating, the row sum
+    // cast back to T once, at the end -- the SAME widen-before-arithmetic
+    // rule BasicDistVector<T>::dot/norm2 already apply (dist_vector.hpp's
+    // own VectorAlgebraElement comment); the identity for T = double.
     double acc = 0.0;
     for (std::size_t k = diag_row_ptr_[i]; k < diag_row_ptr_[i + 1]; ++k) {
-      acc += diag_val_[k] * xd[diag_col_idx_[k]];
+      acc += static_cast<double>(diag_val_[k]) * static_cast<double>(xd[diag_col_idx_[k]]);
     }
     for (std::size_t k = off_row_ptr_[i]; k < off_row_ptr_[i + 1]; ++k) {
-      acc += off_val_[k] * xd[local_rows_ + off_col_idx_[k]];
+      acc += static_cast<double>(off_val_[k]) * static_cast<double>(xd[local_rows_ + off_col_idx_[k]]);
     }
-    yd[i] = acc;
+    yd[i] = static_cast<T>(acc);
   }
   return Result<void>::success();
 }
 
-void DistSparseMatrix::diagonal(DistVector& d) const {
+template <class T>
+  requires VectorAlgebraElement<T>
+void BasicDistSparseMatrix<T>::diagonal(BasicDistVector<T>& d) const {
   FUSE_ASSERT(d.owned_size() == local_rows_,
-             "DistSparseMatrix::diagonal: d owns {} entries, this matrix owns {} rows",
+             "BasicDistSparseMatrix::diagonal: d owns {} entries, this matrix owns {} rows",
              d.owned_size(), local_rows_);
-  double* dd = d.data();
+  T* dd = d.data();
   for (std::size_t i = 0; i < local_rows_; ++i) {
     const auto begin = diag_col_idx_.begin() + static_cast<std::ptrdiff_t>(diag_row_ptr_[i]);
     const auto end = diag_col_idx_.begin() + static_cast<std::ptrdiff_t>(diag_row_ptr_[i + 1]);
     const auto it = std::lower_bound(begin, end, i);
     dd[i] = (it != end && *it == i)
                ? diag_val_[static_cast<std::size_t>(std::distance(diag_col_idx_.begin(), it))]
-               : 0.0;
+               : T{};
   }
 }
+
+template class BasicDistSparseMatrix<double>;
+template class BasicDistSparseMatrix<float>;
 
 }  // namespace fuse::linalg

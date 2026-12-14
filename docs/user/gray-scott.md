@@ -144,9 +144,22 @@ The automated test suite measures the following, with the numbers you can expect
 - **Pattern formation.** With Pearson's "lambda" parameters (`F=0.0392, k=0.0649, Du=2e-5, Dv=1e-5`,
   domain 2.5) on a 48x48 grid seeded with a small central patch (u=0.5, v=0.25 on a 4x4 block) in an
   otherwise uniform background (u=1, v=0), the variance of `v` rises above `1e-4` by `t = 82` and
-  settles at about `2.47e-04` from `t ~ 302` on: a single stable spot at this size and resolution,
-  with `u` and `v` staying in `[0, 1]`. Spot-sustaining behaviour is resolution-sensitive: on 16x16 and
-  24x24 grids the same seed decays back to the uniform state.
+  settles at about `2.47e-04` from `t ~ 302` on, at this size and resolution, with `u` and `v`
+  staying in `[0, 1]`. This behaviour is resolution-sensitive: on 16x16 and 24x24 grids the same
+  seed decays back to the uniform state. The field below, this same run's own `v` written by
+  `--output` at `t = 400` (`--n 48 --dt 1.0 --t-end 400`, every other flag at its default), has
+  `var(v) = 2.473e-04`, matching the settled value above; its own shape is four separate,
+  symmetric point maxima (`v = 0.377` at each) at the four corners of the original 4x4 seeded
+  patch, not one contiguous spot -- the seed's own exact four-fold symmetry about the grid's
+  centre persists rather than collapsing to a single maximum.
+
+![Gray-Scott V field at t=400](figures/solvers-gray-scott-pattern.png)
+
+*examples/gray_scott --n 48 --dt 1.0 --t-end 400 --output, the V-species field over the full domain
+(left) and the centre (right): four symmetric point maxima at the corners of the seeded patch, max
+v=0.377, min u=0.314, variance of v = 2.473e-04. Each maximum occupies a single grid cell, so on
+this 48x48 grid the structure is limited by the resolution; a finer grid (`--n`) is needed to
+resolve the spot shape.*
 
 Tolerances used: Newton `1e-11`; coupling iteration `1e-9` relative in the tests and `1e-8` in the
 example.

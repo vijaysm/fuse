@@ -127,6 +127,18 @@ mass ratio 1, `--dt 0.01`, `--t-end 0.1`:
 and, for `iqn-imvj`, the same history and filter as `iqn-ils`; none is tuned. For low mass ratios
 use a quasi-Newton accelerator, not Aitken.
 
+![fsi_channel sweeps per time step over a 180-step run, IQN-ILS against IQN-IMVJ](figures/coupling-fsi-sweeps.png)
+
+Sweeps to convergence at every one of the 180 steps of `--dt 0.01 --t-end 1.8`, for `--accel
+iqn-ils` and `--accel iqn-imvj` (`--nx-fluid 24 --ny-fluid 12 --nx-beam 16 --mass-ratio 1.0`,
+otherwise the defaults). IQN-ILS costs 4014 sweeps over the whole run, IQN-IMVJ 1709. At step 7
+(`t = 0.08`, the step closest to the beam's first natural period 0.0888 s) IQN-ILS takes 33 sweeps
+against IQN-IMVJ's 6 -- the near-resonance spike the "Limitations" section below describes. The
+single worst window anywhere in the run is a separate, larger spike: 38 sweeps for IQN-ILS at step
+44 (`t = 0.45`), against IQN-IMVJ's own worst of 18 at the cold-start step (step 0) -- the "worst
+window of 38 against 18 over 180 steps" the same section and `examples/fsi_channel/main.cpp`'s own
+`accel_config()` comment record.
+
 ## Expected output
 
 The `--check` command above, exact digits can vary by platform:

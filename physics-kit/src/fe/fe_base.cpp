@@ -4,17 +4,16 @@
 // scope.
 
 #include "fuse_physics/fe/fe_base.hpp"
+#include "fuse_physics/refuse.hpp"
 
 #include <algorithm>
 #include <cmath>
 #include <limits>
-#include <stdexcept>
 
 namespace fuse::physics::fe {
 
 namespace {
 
-[[noreturn]] void refuse(const char* message) { throw std::invalid_argument(message); }
 
 /// The shape `quadrature_` itself is built for. Prism and Pyramid have
 /// sides of TWO different shapes (fe_base.hpp's own note); this names

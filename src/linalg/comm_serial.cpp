@@ -85,6 +85,24 @@ class SerialExchanger : public GhostExchanger {
                ghost_n);
     return Result<void>::success();
   }
+
+  /// The byte-and-size analogue of `update()` above (comm.hpp's own
+  /// header comment on `GhostExchanger::update_bytes`): a one-rank build
+  /// has no peer either way, so this is the same `ghost_n == 0` invariant
+  /// check, independent of `element_size`.
+  [[nodiscard]] Result<void> update_bytes(const std::byte* owned, std::size_t owned_n,
+                                          std::size_t element_size, std::byte* ghosts,
+                                          std::size_t ghost_n) const override {
+    (void)owned;
+    (void)owned_n;
+    (void)element_size;
+    (void)ghosts;
+    FUSE_ASSERT(ghost_n == 0,
+               "SerialExchanger::update_bytes called with ghost_n={} > 0; the serial exchanger "
+               "carries no pattern and can only answer for zero ghosts",
+               ghost_n);
+    return Result<void>::success();
+  }
 };
 
 }  // namespace

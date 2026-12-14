@@ -206,6 +206,17 @@ sweep costs exactly one. The fitted order on the nonlinear variant (2.13 and 2.5
 the quadratic order Newton promises; it varies with the point in the trajectory because the state
 keeps evolving over the 20 periods.
 
+![dn_heat final-period residual history, Picard vs Aitken vs IQN-ILS vs Newton](figures/coupling-dn-heat-residuals.png)
+
+The shipped example's own `print_residuals()` prints only the first six values and the last of
+each history (the lines above); the figure plots the full final-period residual history instead,
+734 sweeps for Picard, 46 for Aitken, 10 for IQN-ILS and 4 Newton steps, all starting from the same
+`|r_0| = 56.8`. Picard's near-flat early slope is the slowest station's own per-sweep contraction
+`sqrt(r)` with `r` up to 0.96 ([How the graph is authored](#how-the-graph-is-authored) explains why
+the rate is `sqrt(r)`, not `r`, for this Jacobi-swept implicit group); IQN-ILS and Newton both drop
+to round-off within 10 iterations, the vector least-squares fit and the quadratic Newton step each
+annihilating what the one scalar Aitken relaxation needs many more sweeps to resolve mode by mode.
+
 ## The PETSc substrate
 
 `NewtonConfig::substrate = NewtonSubstrate::Petsc` solves the identical graphs through PETSc's

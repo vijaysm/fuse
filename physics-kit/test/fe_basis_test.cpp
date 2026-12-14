@@ -15,6 +15,8 @@
 
 #include <gtest/gtest.h>
 
+#include "fuse/base/error.hpp"
+
 namespace {
 
 using fuse::physics::fe::Basis;
@@ -72,7 +74,7 @@ TEST(BasisTest, UnknownKeyRefuses) {
   const BasisRegistry registry;
   const BasisKey key{CellFamily::Hexahedron, FieldBasisFamily::LagrangeNodal, 3, BasisContinuity::cG};
   EXPECT_FALSE(registry.supports(key));
-  EXPECT_THROW((void)registry.create(key), std::invalid_argument);
+  EXPECT_THROW((void)registry.create(key), fuse::InvalidArgument);
 }
 
 // physics.fe_basis.InvalidKeyIsRefusedBeforeTheLookup -- a non-Lagrange
@@ -89,7 +91,7 @@ TEST(BasisTest, InvalidKeyIsRefusedBeforeTheLookup) {
   try {
     (void)registry.create(key);
     FAIL() << "an invalid basis key was accepted";
-  } catch (const std::invalid_argument& e) {
+  } catch (const fuse::InvalidArgument& e) {
     EXPECT_NE(std::string(e.what()).find("invalid basis key"), std::string::npos) << e.what();
   }
 }
@@ -112,7 +114,7 @@ TEST(BasisTest, LagrangeKeyAboveMaximumOrderIsAlsoRefused) {
   try {
     (void)registry.create(key);
     FAIL() << "a Lagrange basis key above the maximum order was accepted";
-  } catch (const std::invalid_argument& e) {
+  } catch (const fuse::InvalidArgument& e) {
     EXPECT_NE(std::string(e.what()).find("invalid basis key"), std::string::npos) << e.what();
   }
 }
@@ -124,7 +126,7 @@ TEST(BasisTest, RegisterFactoryRejectsDuplicateByDefault) {
   BasisRegistry registry;
   const BasisKey key{CellFamily::Edge, FieldBasisFamily::LagrangeNodal, 1, BasisContinuity::cG};
   ASSERT_TRUE(registry.supports(key));
-  EXPECT_THROW(registry.register_factory(key, [&registry, key] { return registry.create(key); }), std::invalid_argument);
+  EXPECT_THROW(registry.register_factory(key, [&registry, key] { return registry.create(key); }), fuse::InvalidArgument);
   EXPECT_NO_THROW(registry.register_factory(key, [&registry, key] { return registry.create(key); }, DuplicatePolicy::Replace));
 }
 
@@ -212,8 +214,8 @@ TEST(BasisTest, ApplyOrientationRoundTripsExactlyAcrossOppositeLocalOrder) {
 // physics.fe_basis.ApplyOrientationRefusesAnUnknownSubEntityOrCode --
 // a refusal counts as verified only when a test fires it. Checks the
 // MESSAGE, not only the exception type: find_transform's own lookup
-// failure and apply_orientation's own storage-size mismatch both throw
-// std::invalid_argument, so a type-only check cannot tell "the lookup's
+// failure and apply_orientation's own storage-size mismatch both raise
+// fuse::InvalidArgument, so a type-only check cannot tell "the lookup's
 // own refusal fired" apart from "some other, unrelated check happened to
 // fire instead" (measured: this is NOT a hypothetical -- the mutation
 // row basis-apply-orientation-unknown-code-not-refused that drops the
@@ -227,13 +229,13 @@ TEST(BasisTest, ApplyOrientationRefusesAnUnknownSubEntityOrCode) {
   try {
     basis.apply_orientation(2, 0, 99, local, canonical);
     FAIL() << "an unknown orientation code was accepted by apply_orientation";
-  } catch (const std::invalid_argument& e) {
+  } catch (const fuse::InvalidArgument& e) {
     EXPECT_NE(std::string(e.what()).find("unknown orientation state"), std::string::npos) << e.what();
   }
   try {
     basis.apply_orientation_inverse(2, 0, 99, local, canonical);
     FAIL() << "an unknown orientation code was accepted by apply_orientation_inverse";
-  } catch (const std::invalid_argument& e) {
+  } catch (const fuse::InvalidArgument& e) {
     EXPECT_NE(std::string(e.what()).find("unknown orientation state"), std::string::npos) << e.what();
   }
 }

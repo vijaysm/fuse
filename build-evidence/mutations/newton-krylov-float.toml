@@ -1,0 +1,50 @@
+[[mutation]]
+id = "mffd-zero-direction-axpy-not-skipped"
+area = "num"
+describes = "BasicMffdJacobianAction<T>::apply() always calls xhv.axpy(static_cast<T>(h), v), reverting the X5 fix for a real bug found on the first perlmutter build of this stage: at v = 0 (gmres's own bootstrapping call, reached on every Newton step), h is derived from the zero-division floor alone and is far larger than float's own representable range; static_cast<T>(h) there overflows to an infinity, and inf * 0.0 = NaN in the axpy corrupts the solve from iteration 0. For T = double this mutation is a no-op (h stays finite in double's own much wider range, so x + h*0 == x exactly either way); killed only by a T = float case that actually reaches v = 0, which test/num/newton_krylov_float_test.cpp's own Mffd.ZeroDirectionIsSafeAndReturnsExactlyZeroAtFloat exercises directly and NewtonKrylovFloat.ConvergesOnADiagonalQuadraticSystem exercises indirectly (gmres's own first call inside solve<float>())."
+file = "src/num/newton_krylov.cpp"
+old = '''  BasicDistVector<T> xhv(*x_);
+  if (v_norm_raw != 0.0) {
+    xhv.axpy(static_cast<T>(h), v);
+  }'''
+new = '''  BasicDistVector<T> xhv(*x_);
+  xhv.axpy(static_cast<T>(h), v);'''
+target = "fuse_num_newton_krylov_float_test"
+test = "num.newton_krylov_float"
+
+[[mutation]]
+id = "newton-default-rtol-float-uses-linear-rescaling-not-sqrt"
+area = "num"
+describes = "default_newton_rtol<T>()'s non-double branch reverts to the SAME linear (anchor / u_double) * u_T rescaling default_newton_atol<T>()/krylov_defaults.hpp's default_rel_tol<T>() use, rather than sqrt(u_T) -- the formula caught by review before landing (this file's own top comment): rtol's double literal (1e-8) is a sqrt(eps)-scale heuristic, not epsilon-anchored, so linearly rescaling it by u_float / u_double (~2^29) gives ~5.4, a relative tolerance ABOVE 1. For T = double this mutation is a no-op (the branch is untouched); for T = float it is killed by the exact-value check in NewtonDefaults.RtolFloatMatchesSqrtUnitRoundoffNotALinearRescaling, computed independently in the test from the derivation, not by calling this function's own body."
+file = "include/fuse/num/newton_krylov.hpp"
+old = '''template <class T>
+inline double default_newton_rtol() {
+  if constexpr (std::is_same_v<T, double>) {
+    return 1e-8;
+  } else {
+    constexpr double u_t = std::numeric_limits<T>::epsilon() / 2.0;
+    return std::sqrt(u_t);
+  }
+}'''
+new = '''template <class T>
+inline double default_newton_rtol() {
+  if constexpr (std::is_same_v<T, double>) {
+    return 1e-8;
+  } else {
+    constexpr double u_double = std::numeric_limits<double>::epsilon() / 2.0;
+    constexpr double u_t = std::numeric_limits<T>::epsilon() / 2.0;
+    return (1e-8 / u_double) * u_t;
+  }
+}'''
+target = "fuse_num_newton_krylov_float_test"
+test = "num.newton_krylov_float"
+
+[[mutation]]
+id = "block-jacobi-preconditioner-coverage-gap-check-weakened"
+area = "num"
+describes = "BasicBlockJacobiPreconditioner<T>::from_blocks()'s gap/overlap check (if (lo != cursor)) is weakened to (lo < cursor), which only catches an OVERLAP (a block starting before the previous one ended), silently accepting a GAP (lo > cursor, a span of the vector left to the identity with nobody having asked for that -- the exact failure this check exists to refuse, preconditioner's own header comment). Killed by NewtonKrylovFloat.BlockJacobiPreconditionerRefusesAGapOrOverlap, which constructs exactly a gap (offset 3 after a block covering only [0, 2), for n = 4) and expects E-NEWTON-PRECOND-COVERAGE; the mutated check never fires for it, so from_blocks() wrongly succeeds and the test's ASSERT_FALSE(built.ok()) fails."
+file = "src/num/newton_krylov.cpp"
+old = '''    if (lo != cursor) {'''
+new = '''    if (lo < cursor) {'''
+target = "fuse_num_newton_krylov_float_test"
+test = "num.newton_krylov_float"

@@ -113,6 +113,35 @@ if(FUSE_ENABLE_HDF5 AND NOT TARGET HDF5::HDF5 AND NOT TARGET fuse-hdf5-raw)
   endif()
 endif()
 
+# fuse::petsc (present when the package was built with FUSE_ENABLE_PETSC)
+# links PETSc and the MPI C library privately. It is a static library, so its
+# exported link interface still names PkgConfig::PETSc and MPI::MPI_C, and
+# fuse-coupler-targets.cmake refuses to load unless both targets exist. They
+# are recreated here from the properties the two targets had when the
+# package was configured, as absolute paths: the consumer then needs neither
+# pkg-config, nor PETSc's .pc file on its search path, nor the C language
+# enabled (FindMPI defines MPI::MPI_C only for a project that enables C).
+# A consumer that has already found either target itself keeps its own.
+set(FUSE_ENABLE_PETSC @FUSE_ENABLE_PETSC@)
+if(FUSE_ENABLE_PETSC)
+  if(NOT TARGET PkgConfig::PETSc)
+    add_library(PkgConfig::PETSc INTERFACE IMPORTED)
+    set_target_properties(PkgConfig::PETSc PROPERTIES
+      INTERFACE_INCLUDE_DIRECTORIES "@FUSE_PETSC_INTERFACE_INCLUDE_DIRECTORIES@"
+      INTERFACE_LINK_LIBRARIES "@FUSE_PETSC_INTERFACE_LINK_LIBRARIES@"
+      INTERFACE_LINK_OPTIONS "@FUSE_PETSC_INTERFACE_LINK_OPTIONS@"
+      INTERFACE_COMPILE_OPTIONS "@FUSE_PETSC_INTERFACE_COMPILE_OPTIONS@")
+  endif()
+  if(NOT TARGET MPI::MPI_C)
+    add_library(MPI::MPI_C INTERFACE IMPORTED)
+    set_target_properties(MPI::MPI_C PROPERTIES
+      INTERFACE_INCLUDE_DIRECTORIES "@FUSE_PETSC_MPI_C_INTERFACE_INCLUDE_DIRECTORIES@"
+      INTERFACE_LINK_LIBRARIES "@FUSE_PETSC_MPI_C_INTERFACE_LINK_LIBRARIES@"
+      INTERFACE_LINK_OPTIONS "@FUSE_PETSC_MPI_C_INTERFACE_LINK_OPTIONS@"
+      INTERFACE_COMPILE_OPTIONS "@FUSE_PETSC_MPI_C_INTERFACE_COMPILE_OPTIONS@")
+  endif()
+endif()
+
 set(FUSE_ENABLE_LOWFIVE @FUSE_ENABLE_LOWFIVE@)
 if(FUSE_ENABLE_LOWFIVE AND NOT TARGET fuse-lowfive)
   # fuse::transport links $<LINK_ONLY:fuse-lowfive>; recreate that target from

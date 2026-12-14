@@ -29,16 +29,23 @@
 //
 // Steps 1-3 run once, in make_mpi_exchanger. `update()` repeats only the
 // data motion: pack `owned[ans_index[k]]` into a send buffer ordered by
-// `ans_counts`/`ans_displs`, one MPI_Alltoallv into a receive buffer
-// ordered by `req_counts`/`req_displs`, then unpack `ghosts[fill_index[k]]
-// = recv[k]`. A single MPI_Alltoallv per update() call is what the
-// contract names explicitly; persistent point-to-point communication
-// would save the (fixed, amortised-once) pattern's setup cost on every
-// call, which Alltoallv already does not pay again -- the only remaining
-// saving would be the Alltoallv call's own internal bookkeeping versus a
-// matched Isend/Irecv set, and nothing measured here shows that bookkeeping
-// is the bottleneck, so the simpler, already-proven-correct-elsewhere
-// collective is kept.
+// `ans_counts`/`ans_displs`, one MPI_Alltoallv of MPI_DOUBLE into a
+// receive buffer ordered by `req_counts`/`req_displs`, then unpack
+// `ghosts[fill_index[k]] = recv[k]`. `update_bytes()` is a SEPARATE path
+// for a BasicDistVector<T> whose T is not double (dist_vector.hpp): the
+// SAME pack/Alltoallv/unpack shape, but over a committed
+// MPI_Type_contiguous(element_size, MPI_BYTE) derived datatype instead of
+// MPI_DOUBLE, with `ans_counts`/`ans_displs`/`req_counts`/`req_displs`
+// UNCHANGED (counts of the derived type, never counts of bytes) --
+// `update()`'s own MPI_DOUBLE call is untouched by update_bytes()
+// existing, and neither calls the other. A single MPI_Alltoallv per call
+// is what the contract names explicitly; persistent point-to-point
+// communication would save the (fixed, amortised-once) pattern's setup
+// cost on every call, which Alltoallv already does not pay again -- the
+// only remaining saving would be the Alltoallv call's own internal
+// bookkeeping versus a matched Isend/Irecv set, and nothing measured here
+// shows that bookkeeping is the bottleneck, so the simpler,
+// already-proven-correct-elsewhere collective is kept.
 
 // Explicit, not transitive: the feature macro is read below (docs/dev/invariants.md).
 #include "fuse/base/config.hpp"
@@ -47,7 +54,9 @@
 
 #include "fuse/base/error.hpp"
 
+#include <cstring>
 #include <limits>
+#include <unordered_map>
 #include <vector>
 
 #if FUSE_HAVE_MPI
@@ -201,6 +210,18 @@ class MpiExchanger : public GhostExchanger, public PackedExchanger {
         ans_displs_(std::move(ans_displs)),
         ans_index_(std::move(ans_index)) {}
 
+  /// Frees every derived datatype `update_bytes()` committed and cached
+  /// (below) -- `MPI_Type_free` is not collective, so this needs no
+  /// coordination with any other rank, the same way freeing an ordinary
+  /// local buffer would not.
+  ~MpiExchanger() override {
+    // An exchanger can outlive MPI_Finalize (a vector held past the end of
+    // main); a datatype cannot be freed then, and need not be.
+    int finalized = 0;
+    if (MPI_Finalized(&finalized) != MPI_SUCCESS || finalized != 0) return;
+    for (auto& [size, type] : byte_types_) MPI_Type_free(&type);
+  }
+
   [[nodiscard]] std::size_t ghost_size() const override { return ghost_n_; }
 
   [[nodiscard]] Result<void> update(const double* owned, std::size_t owned_n, double* ghosts,
@@ -246,6 +267,98 @@ class MpiExchanger : public GhostExchanger, public PackedExchanger {
     return Result<void>::success();
   }
 
+  /// The byte-and-size ghost update (comm.hpp's own header comment on
+  /// `GhostExchanger::update_bytes`): a SEPARATE path from `update()`
+  /// above under MPI, never routed through it and never routing through
+  /// it -- `update()`'s own `MPI_DOUBLE`/`exchange_packed()` call is
+  /// UNCHANGED from before this method existed (the double path's own
+  /// tested behaviour, including its maximum message size, is untouched
+  /// by anything below). `update_bytes()` moves `element_size`-byte
+  /// elements over a CONTIGUOUS DERIVED DATATYPE of `element_size` bytes
+  /// (`MPI_Type_contiguous(element_size, MPI_BYTE, &type)`, committed,
+  /// cached per distinct `element_size` for this exchanger's lifetime and
+  /// freed in the destructor -- caching avoids a commit/free pair on
+  /// every call, which matters because `update_ghosts()` calls this once
+  /// per ghost refresh and a `BasicDistVector<T>`'s own `T` does not
+  /// change between refreshes, so the SAME `element_size` is looked up
+  /// every time after the first): `ans_counts_`/`ans_displs_`/
+  /// `req_counts_`/`req_displs_` are passed to `MPI_Alltoallv` UNCHANGED,
+  /// as counts of the DERIVED type (each one logically `element_size`
+  /// bytes), not counts of bytes -- no multiplication of a count or a
+  /// displacement by `element_size` anywhere, so no new int-overflow
+  /// condition exists beyond the ELEMENT-count check `update()` already
+  /// carries (immediately below): the largest exchangeable message, in
+  /// ELEMENTS, is identical to `update()`'s own limit regardless of
+  /// `element_size`.
+  ///
+  /// ELEMENT SIZE ACROSS RANKS: nothing here detects a rank that calls
+  /// this with a DIFFERENT `element_size` than its peers -- each
+  /// participant derives `element_size` from its own `sizeof(T)` and
+  /// builds its own derived datatype from it, with no exchange of that
+  /// value first. A mismatch (only possible if ranks disagree about
+  /// `T`'s own layout, e.g. a heterogeneous build) would make the
+  /// Alltoallv's two derived datatypes disagree about how many bytes one
+  /// logical count unit is, silently. Detecting it would cost one
+  /// additional collective per exchanger (an `MPI_Allreduce`/`MPI_Bcast`
+  /// of `element_size` over `comm_`, which this class already holds, so
+  /// no new communicator or injected `Reducer` would be needed) and is
+  /// not implemented; `fuse::test::EmulatedGhostExchanger::
+  /// update_bytes` (test/support/emulated_ranks.hpp) DOES detect it,
+  /// because its own rendezvous already delivers every rank's payload to
+  /// every rank before any byte is interpreted.
+  [[nodiscard]] Result<void> update_bytes(const std::byte* owned, std::size_t owned_n,
+                                          std::size_t element_size, std::byte* ghosts,
+                                          std::size_t ghost_n) const override {
+    FUSE_ASSERT(owned_n == owned_n_,
+               "MpiExchanger::update_bytes called with owned_n={}, but this exchanger's pattern "
+               "was built for owned_n={}; the vector and the exchanger disagree about how many "
+               "entries this participant owns",
+               owned_n, owned_n_);
+    FUSE_ASSERT(ghost_n == ghost_n_,
+               "MpiExchanger::update_bytes called with ghost_n={}, but this exchanger's pattern "
+               "carries {} ghosts",
+               ghost_n, ghost_n_);
+    FUSE_ASSERT(element_size <= static_cast<std::size_t>(std::numeric_limits<int>::max()),
+               "MpiExchanger::update_bytes: element_size={} exceeds MPI's int count limit ({})",
+               element_size, std::numeric_limits<int>::max());
+
+    // Element counts, UNCHANGED from update()'s own check above -- these
+    // bound the number of DERIVED-TYPE units Alltoallv moves, never the
+    // number of bytes, so element_size plays no part in this check.
+    const int send_total = ans_displs_.back();
+    FUSE_ASSERT(send_total >= 0,
+               "MpiExchanger::update_bytes: accumulated send total overflowed int (wrapped to {})",
+               send_total);
+    const int recv_total = req_displs_.back();
+    FUSE_ASSERT(recv_total >= 0,
+               "MpiExchanger::update_bytes: accumulated recv total overflowed int (wrapped to {})",
+               recv_total);
+
+    const auto byte_type_or_failure = byte_type_for(element_size);
+    if (!byte_type_or_failure.ok()) return byte_type_or_failure.error();
+    const MPI_Datatype byte_type = byte_type_or_failure.value();
+
+    std::vector<std::byte> send_buf(static_cast<std::size_t>(send_total) * element_size);
+    for (int k = 0; k < send_total; ++k) {
+      const std::int64_t idx = ans_index_[static_cast<std::size_t>(k)];
+      std::memcpy(send_buf.data() + static_cast<std::size_t>(k) * element_size,
+                 owned + static_cast<std::size_t>(idx) * element_size, element_size);
+    }
+
+    std::vector<std::byte> recv_buf(static_cast<std::size_t>(recv_total) * element_size);
+    const int rc = MPI_Alltoallv(send_buf.data(), ans_counts_.data(), ans_displs_.data(), byte_type,
+                                 recv_buf.data(), req_counts_.data(), req_displs_.data(), byte_type,
+                                 comm_);
+    if (rc != MPI_SUCCESS) {
+      return Failure{"E-LINALG-MPI-ALLTOALLV", "MPI_Alltoallv of ghost bytes failed"};
+    }
+    for (int k = 0; k < recv_total; ++k) {
+      std::memcpy(ghosts + fill_index_[static_cast<std::size_t>(k)] * element_size,
+                 recv_buf.data() + static_cast<std::size_t>(k) * element_size, element_size);
+    }
+    return Result<void>::success();
+  }
+
   // ---- PackedExchanger: the same Alltoallv, over buffers a caller packed
   // and will unpack itself (comm.hpp's own header comment on why this
   // exists alongside update()). ----
@@ -284,6 +397,26 @@ class MpiExchanger : public GhostExchanger, public PackedExchanger {
   }
 
  private:
+  /// Returns the cached derived datatype for `element_size`, committing
+  /// and caching a new one on the first request for that size. `mutable`
+  /// because `update_bytes()` is `const` (every other method here is) --
+  /// the cache is an IMPLEMENTATION detail of a logically read-only
+  /// operation, the same posture `DistVector`'s own lazily-built state
+  /// never needed because it has none; this is the one place that does.
+  Result<MPI_Datatype> byte_type_for(std::size_t element_size) const {
+    const auto it = byte_types_.find(element_size);
+    if (it != byte_types_.end()) return it->second;
+    MPI_Datatype type = MPI_DATATYPE_NULL;
+    if (MPI_Type_contiguous(static_cast<int>(element_size), MPI_BYTE, &type) != MPI_SUCCESS ||
+        MPI_Type_commit(&type) != MPI_SUCCESS) {
+      return Failure{"E-LINALG-MPI-DATATYPE",
+                     "MPI could not create the contiguous datatype of " + std::to_string(element_size) +
+                         " bytes for a ghost exchange"};
+    }
+    byte_types_.emplace(element_size, type);
+    return type;
+  }
+
   MPI_Comm comm_;
   std::size_t owned_n_;
   std::size_t ghost_n_;
@@ -293,6 +426,9 @@ class MpiExchanger : public GhostExchanger, public PackedExchanger {
   std::vector<int> ans_counts_;
   std::vector<int> ans_displs_;          // size + 1
   std::vector<std::int64_t> ans_index_;  // size == ans_displs_.back(); local owned indices to send
+  /// One committed MPI_Type_contiguous per distinct element_size
+  /// update_bytes() has been asked for, freed in the destructor above.
+  mutable std::unordered_map<std::size_t, MPI_Datatype> byte_types_;
 };
 
 /// `src/backend/moab_backend.cpp`'s own `OwnedComm` pattern (its header

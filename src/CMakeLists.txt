@@ -170,12 +170,12 @@ set_target_properties(fuse-coupler-schedule PROPERTIES
 add_library(fuse-coupler-linalg
   linalg/least_squares.cpp
   linalg/comm_serial.cpp
+  linalg/collective_agreement.cpp
   # The shared GPU-aware MPI probe
   # (fuse::linalg::mpi_is_gpu_aware(), comm.hpp) -- always built, like
   # comm_serial.cpp above, not only under FUSE_ENABLE_MPI, since a
   # no-MPI build still needs a definition that returns false.
   linalg/mpi_gpu_aware.cpp
-  linalg/dist_vector.cpp
   linalg/dist_sparse_matrix.cpp
 )
 if(FUSE_ENABLE_MPI)
@@ -526,6 +526,14 @@ add_library(fuse-coupler-backend
   backend/remap_halo_instructions.cpp
 )
 add_library(fuse::backend ALIAS fuse-coupler-backend)
+# The device half of FUSE_FP_REPRODUCIBLE (cmake/FuseFpPolicy.cmake) for the
+# device supermesh clip: nvcc contracts a*b+c into a fused multiply-add by
+# default, so without --fmad=false the clip kernel gives different roundings
+# on a GPU than the same kernel on a host execution space. With it the two are
+# bitwise equal. --fmad affects only the device code of this file.
+if(FUSE_FP_REPRODUCIBLE AND FUSE_CXX_COMPILES_AS_NVCC)
+  set_source_files_properties(backend/supermesh.cpp PROPERTIES COMPILE_OPTIONS "--fmad=false")
+endif()
 target_compile_features(fuse-coupler-backend PUBLIC cxx_std_20)
 target_link_libraries(fuse-coupler-backend PUBLIC fuse::schedule)
 # fuse::search sits BELOW fuse::backend (docs/dev/layering.md), added here by

@@ -209,9 +209,21 @@ binary64 scalars, bit for bit. See [](restart.md#typed-fields).
   (`E-RT-ARITHMETIC-OP`); mixed types across a channel or a merge of Arithmetic fields are refused
   (`E-RT-ARITHMETIC-MIX`).
 
+A separate, narrower kind of element-type choice lives one layer down, inside `fuse::linalg` and
+`fuse::num`: `BasicDistVector<T>`, `BasicDistSparseMatrix<T>`, `pcg`/`gmres` and
+`fuse::num::solve` are all templated on `T = double` or `T = float` for the vector and matrix a
+component's own solver works in, independent of this page's coupled-field types -- a `DistVector`
+inside a Newton-Krylov solve is not a "Storage" or "Arithmetic" field the coupler moves between
+components, and choosing `T = float` there does not make the coupled field `float` or change
+anything this page describes. [](linear-algebra.md) has that choice, its own defaults
+(`default_rel_tol<T>()` and siblings), and measured residual histories for both `T` on the same
+problem.
+
 ## See also
 
 - [](field-pipeline.md) for the reference of every type, the adjoint sweep and the portable kernels.
 - [](point-cloud-remap.md#gradients-with-respect-to-the-point-positions) for the derivative of
   remap weights with respect to the point positions.
+- [](linear-algebra.md) for the separate `T = double`/`T = float` choice inside the linear and
+  nonlinear solvers.
 - [](c-abi.md), [](fortran.md), [](providers.md) and [](restart.md).
