@@ -18,6 +18,7 @@
 #include "fuse/backend/cell_simplices.hpp"
 #include "fuse/backend/supermesh_clip.hpp"
 #include "fuse/backend/native_mesh.hpp"
+#include "fuse/backend/native/geometry.hpp"
 #include "fuse/backend/supermesh_lift.hpp"
 #include "fuse/backend/supermesh_pair_sums.hpp"
 #include "fuse/base/error.hpp"
@@ -339,6 +340,89 @@ template <class Space>
   }
 }
 
+/// Checks mesh arrays handed to the public `build_supermesh_weights` overload
+/// before the lift kernel reads them, which it does without bounds checks:
+/// every extent the kernel reads, the cell-to-vertex CSR (starts at 0, never
+/// decreases, ends at the index count), every vertex index in range, every
+/// cell a type and corner count the array lift has a table for, and every
+/// quadrilateral star-shaped about its lowest-id corner (the fan the kernel
+/// cuts it by; canonical_fan_triangulation, as NativeMeshView checks). A
+/// NativeMeshView's arrays passed these checks at construction.
+[[nodiscard]] std::optional<Failure> validate_arrays(
+    const native::MeshArrays<Kokkos::HostSpace>& a, int dim, const char* which) {
+  const std::string w = which;
+  if (a.dim != dim) {
+    return Failure{"E-MESH-DIM", w + " mesh arrays are of dimension " + std::to_string(a.dim) +
+                                     ", not " + std::to_string(dim)};
+  }
+  const std::size_t nv = a.vertex_coords.extent(0);
+  const std::size_t nc = a.cell_count();
+  if (a.vertex_gid.extent(0) != nv) {
+    return Failure{"E-MESH-CONNECTIVITY",
+                   w + " mesh arrays hold " + std::to_string(nv) + " vertex positions but " +
+                       std::to_string(a.vertex_gid.extent(0)) + " vertex global ids"};
+  }
+  if (a.cell_type.extent(0) != nc) {
+    return Failure{"E-MESH-CONNECTIVITY",
+                   w + " mesh arrays hold " + std::to_string(nc) + " cells in the offsets but " +
+                       std::to_string(a.cell_type.extent(0)) + " cell types"};
+  }
+  const auto& off = a.cell_vertex_offsets;
+  const std::size_t ni = a.cell_vertex_indices.extent(0);
+  if (nc > 0 && off(0) != 0) {
+    return Failure{"E-MESH-CONNECTIVITY", w + " mesh arrays' cell vertex offsets start at " +
+                                              std::to_string(off(0)) + ", not 0"};
+  }
+  for (std::size_t c = 0; c < nc; ++c) {
+    if (off(c + 1) < off(c)) {
+      return Failure{"E-MESH-CONNECTIVITY",
+                     w + " mesh arrays' cell vertex offsets decrease at cell " + std::to_string(c)};
+    }
+  }
+  if (nc > 0 && static_cast<std::size_t>(off(nc)) != ni) {
+    return Failure{"E-MESH-CONNECTIVITY",
+                   w + " mesh arrays' cell vertex offsets end at " + std::to_string(off(nc)) +
+                       " but there are " + std::to_string(ni) + " cell vertex indices"};
+  }
+  for (std::size_t k = 0; k < ni; ++k) {
+    const int v = a.cell_vertex_indices(k);
+    if (v < 0 || static_cast<std::size_t>(v) >= nv) {
+      return Failure{"E-MESH-CONNECTIVITY",
+                     w + " mesh arrays' cell vertex index " + std::to_string(k) + " is " +
+                         std::to_string(v) + ", outside the " + std::to_string(nv) + " vertices"};
+    }
+  }
+  for (std::size_t c = 0; c < nc; ++c) {
+    const auto shape = array_shape(static_cast<native::CellType>(a.cell_type(c)));
+    const auto corners = static_cast<std::size_t>(off(c + 1) - off(c));
+    if (!shape || shape_dimension(*shape) != dim || corners > 8 ||
+        cell_simplex_count(*shape, corners) == 0) {
+      return Failure{"E-REMAP-NOGEOMETRY",
+                     w + " mesh arrays' cell " + std::to_string(c) + " has type " +
+                         std::to_string(a.cell_type(c)) + " with " + std::to_string(corners) +
+                         " corners, which the array lift has no table for (it takes "
+                         "triangles and quadrilaterals in 2D, tetrahedra, pyramids, prisms "
+                         "and hexahedra in 3D)"};
+    }
+    if (*shape == CellShape::Quad) {
+      std::vector<std::int64_t> gids(4);
+      std::vector<native::Vec3> pts(4);
+      for (std::size_t k = 0; k < 4; ++k) {
+        const auto v = static_cast<std::size_t>(
+            a.cell_vertex_indices(static_cast<std::size_t>(off(c)) + k));
+        gids[k] = a.vertex_gid(v);
+        pts[k] = {a.vertex_coords(v, 0), a.vertex_coords(v, 1), a.vertex_coords(v, 2)};
+      }
+      auto fan = native::canonical_fan_triangulation(gids, pts);
+      if (!fan.ok()) {
+        return Failure{fan.error().code,
+                       w + " mesh arrays' cell " + std::to_string(c) + ": " + fan.error().message};
+      }
+    }
+  }
+  return std::nullopt;
+}
+
 /// The lift from mesh arrays (fuse::native::MeshArrays) as a kernel on
 /// `Space` (fuse::device::lift_cells): the same simplices, in the same order,
 /// and the same per-cell measures as the per-cell host lift above. Nothing
@@ -483,9 +567,18 @@ namespace {
 /// The weights from the per-(target cell, source cell) sums and the cells'
 /// measures: normalisation by the convention, the negligible-overlap floor,
 /// and the coverage audit. Shared by every lift and every pair search.
+/// `src_m`/`tgt_m` are the measures the supermesh itself used (the sums of
+/// each cell's simplex measures): the weights are divided by them and the
+/// coverage audit and `max_col_defect_native` are in them. `src_view`/
+/// `tgt_view` are the views' own `MeshView::measure`s, in which
+/// `src/tgt_measure_total` and `max_col_defect` are reported
+/// (remap_plan.hpp); they differ from the simplex sums for a cell the split
+/// does not reproduce exactly (a non-planar hexahedron face, say).
 [[nodiscard]] Result<RemapWeights> assemble_weights(const PairSumsHost& pairs,
                                                     const std::vector<double>& src_m,
                                                     const std::vector<double>& tgt_m,
+                                                    const std::vector<double>& src_view,
+                                                    const std::vector<double>& tgt_view,
                                                     std::size_t n_rows, std::size_t n_cols,
                                                     int dim, Conservation conservation) {
   const bool extensive = conservation == Conservation::Extensive;
@@ -571,10 +664,10 @@ namespace {
   w.min_weight = w.val.empty() ? 0.0 : min_w;
 
   for (std::size_t i = 0; i < w.n_cols; ++i) {
-    w.src_measure_total += src_m[i];
+    w.src_measure_total += src_view[i];
   }
   for (std::size_t j = 0; j < w.n_rows; ++j) {
-    w.tgt_measure_total += tgt_m[j];
+    w.tgt_measure_total += tgt_view[j];
   }
 
   // Coverage in the SUPERMESH's own measure, so it is a pure geometric
@@ -638,29 +731,32 @@ namespace {
   // sum that to 1). Intensive needs the ORIGINAL mass computation: sum_j
   // W_ji m_j is the mass a unit DENSITY on source cell i delivers, and it
   // must equal m_i, the amount that density represents.
-  if (extensive) {
-    for (std::size_t i = 0; i < w.n_cols; ++i) {
-      w.max_col_defect = std::max(w.max_col_defect, std::abs(col_sum[i] - 1.0));
+  const auto col_defect = [&](const std::vector<double>& sm, const std::vector<double>& tm) {
+    double defect = 0.0;
+    if (extensive) {
+      for (std::size_t i = 0; i < w.n_cols; ++i) defect = std::max(defect, std::abs(col_sum[i] - 1.0));
+      return defect;
     }
-  } else {
     std::vector<double> col_mass(w.n_cols, 0.0);
     for (std::size_t k = 0; k < w.val.size(); ++k) {
       col_mass[static_cast<std::size_t>(w.col[k])] +=
-          w.val[k] * tgt_m[static_cast<std::size_t>(w.row[k])];
+          w.val[k] * tm[static_cast<std::size_t>(w.row[k])];
     }
     for (std::size_t i = 0; i < w.n_cols; ++i) {
-      const double mi = src_m[i];
-      if (mi > 0.0) {
-        w.max_col_defect =
-            std::max(w.max_col_defect, std::abs(col_mass[i] - mi) / mi);
-      }
+      const double mi = sm[i];
+      if (mi > 0.0) defect = std::max(defect, std::abs(col_mass[i] - mi) / mi);
     }
-  }
-  // Identical for this builder: it assembles from MeshView::measure directly,
-  // so there is no second measure convention for the two numbers to differ in.
-  // They diverge only for the spherical path, which is conservative in its own
-  // great-circle areas.
-  w.max_col_defect_native = w.max_col_defect;
+    return defect;
+  };
+  // In the measure the weights were built from (the simplex sums) and in
+  // MeshView::measure. Equal when the two measures are; under Intensive a
+  // view whose measure is not the simplex sum (a non-planar hexahedron's
+  // trilinear volume) shows the mass the weights lose in the view's own measure here, rather
+  // than having the simplex-sum residual certify it.
+  w.max_col_defect_native = col_defect(src_m, tgt_m);
+  w.max_col_defect = (&src_view == &src_m && &tgt_view == &tgt_m)
+                         ? w.max_col_defect_native
+                         : col_defect(src_view, tgt_view);
   (void)dropped;  // counted for the comment above; not a field on RemapWeights
 
   // Bound preserving only if actually checked, never by assertion: every
@@ -732,7 +828,9 @@ template <class Space>
                                                      const LiftedMesh<Space>& t,
                                                      std::size_t n_rows, std::size_t n_cols,
                                                      int dim, Conservation conservation,
-                                                     bool brute_force) {
+                                                     bool brute_force,
+                                                     const std::vector<double>* s_view = nullptr,
+                                                     const std::vector<double>* t_view = nullptr) {
   if (dim == 2) {
     const double spread = std::max(fuse::device::z_spread<Space>(s.verts),
                                    fuse::device::z_spread<Space>(t.verts));
@@ -755,7 +853,15 @@ template <class Space>
     if (!r.ok()) return r.error();
     pairs = std::move(r).value();
   }
-  return assemble_weights(pairs, s.measure, t.measure, n_rows, n_cols, dim, conservation);
+  return assemble_weights(pairs, s.measure, t.measure, s_view ? *s_view : s.measure,
+                          t_view ? *t_view : t.measure, n_rows, n_cols, dim, conservation);
+}
+
+/// Every dimension-`dim` cell's `MeshView::measure`.
+[[nodiscard]] std::vector<double> view_measures(const MeshView& m, int dim) {
+  std::vector<double> out(m.entity_count(dim));
+  for (std::size_t c = 0; c < out.size(); ++c) out[c] = m.measure(dim, c);
+  return out;
 }
 
 template <class Space>
@@ -765,8 +871,11 @@ template <class Space>
   if (!s.ok()) return s.error();
   auto t = make_lifted<Space>(tgt, dim, "target");
   if (!t.ok()) return t.error();
+  const std::vector<double> s_view = view_measures(src, dim);
+  const std::vector<double> t_view = view_measures(tgt, dim);
   return build_from_lifted<Space>(s.value(), t.value(), tgt.entity_count(dim),
-                                  src.entity_count(dim), dim, conservation, brute_force);
+                                  src.entity_count(dim), dim, conservation, brute_force, &s_view,
+                                  &t_view);
 }
 
 [[nodiscard]] Result<RemapWeights> refuse_dim(int dim) {
@@ -861,7 +970,8 @@ Result<RemapWeights> build_supermesh_weights(const MeshView& src,
   std::vector<double> tgt_m(tgt.entity_count(dim));
   for (std::size_t i = 0; i < src_m.size(); ++i) src_m[i] = src.measure(dim, i);
   for (std::size_t j = 0; j < tgt_m.size(); ++j) tgt_m[j] = tgt.measure(dim, j);
-  return assemble_weights(pairs, src_m, tgt_m, tgt.entity_count(dim), src.entity_count(dim), dim,
+  return assemble_weights(pairs, src_m, tgt_m, src_m, tgt_m, tgt.entity_count(dim),
+                          src.entity_count(dim), dim,
                           conservation);
 }
 
@@ -876,6 +986,10 @@ Result<RemapWeights> build_supermesh_weights(const native::MeshArrays<Kokkos::Ho
   const auto run = [&](auto space_tag) -> Result<RemapWeights> {
     using Space = decltype(space_tag);
     std::optional<LiftedMesh<Space>> lifted[2];
+    for (int k = 0; k < 2; ++k) {
+      auto bad = validate_arrays(k == 0 ? src : tgt, dim, k == 0 ? "source" : "target");
+      if (bad) return *bad;
+    }
     {
       Kokkos::Profiling::ScopedRegion region("fuse::supermesh::lift");
       lifted[0] = lift_arrays<Space>(src, dim);

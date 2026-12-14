@@ -1,5 +1,18 @@
 #pragma once
 
+// Portions of this file are a C++ port of r3d/r2d
+// (https://github.com/devonmpowell/r3d), written by Devon Powell. Its notice,
+// reproduced as it requires:
+//
+// This program was prepared by Los Alamos National Security, LLC at Los
+// Alamos National Laboratory (LANL) under contract No. DE-AC52-06NA25396 with
+// the U.S. Department of Energy (DOE). All rights in the program are reserved
+// by the DOE and Los Alamos National Security, LLC. Permission is granted to
+// the public to copy and use this software without charge, provided that this
+// Notice and any statement of authorship are reproduced on all copies.
+// Neither the U.S. Government nor LANS makes any warranty, express or implied,
+// or assumes any liability or responsibility for the use of this software.
+
 /// The supermesh clip: the exact measure of the intersection of two
 /// simplices, used by `build_supermesh_weights` (src/backend/supermesh.cpp)
 /// on every execution space. One implementation serves the host path and the
@@ -13,7 +26,8 @@
 /// The algorithm is r3d/r2d's (D. Powell and T. Abel, "An exact general
 /// remeshing scheme applied to physically conservative voxelization",
 /// J. Comput. Phys. 297 (2015) 340-356; github.com/devonmpowell/r3d, commit
-/// 58dfbfb2, notice in THIRD-PARTY-NOTICES.md): the subset
+/// 58dfbfb2, author Devon Powell; its notice is reproduced below and in
+/// THIRD-PARTY-NOTICES.md): the subset
 /// `build_supermesh_weights` needs -- r3d_orient, r3d_init_tet, r3d_clip,
 /// r3d_reduce, r2d_init_poly, r2d_clip, r2d_reduce -- at polynomial order 0
 /// (volume or area only), ported to C++ functions annotated

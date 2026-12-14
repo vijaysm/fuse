@@ -2,7 +2,8 @@
 
 /// The supermesh's lift from mesh arrays to simplices, as Kokkos kernels:
 /// each cell's simplices (the conforming split of cell_simplices.hpp for
-/// hexahedra, prisms and pyramids, the fixed tables otherwise), each cell's
+/// hexahedra, prisms and pyramids, the fan from the lowest-id corner for
+/// quadrilaterals, the fixed tables otherwise), each cell's
 /// measure as the sum of its simplices' measures in simplex order, and each
 /// simplex's bounding box. One thread per cell, so a cell's measure is summed
 /// in the same order on every execution space, and the same order as the
@@ -51,11 +52,23 @@ void lift_cells(const Coords& coords, const Ids& ids, const Offsets& offsets,
             cs == CellShape::Hex || cs == CellShape::Prism || cs == CellShape::Pyramid;
         const auto base = static_cast<std::size_t>(simplex_first(c));
         const auto count = static_cast<std::size_t>(simplex_first(c + 1)) - base;
+        // A quadrilateral is fanned from its lowest-id corner, as
+        // NativeMeshView and canonical_fan_triangulation do: (a, a+1, a+2),
+        // (a, a+2, a+3). The fixed 0-2 diagonal would cover a concave quad
+        // reflex at corner 1 or 3 twice.
+        int apex = 0;
+        if (cs == CellShape::Quad) {
+          for (int k = 1; k < 4; ++k) apex = vid[k] < vid[apex] ? k : apex;
+        }
         double cell_measure = 0.0;
         for (std::size_t s = 0; s < count; ++s) {
           int idx[4] = {0, 0, 0, 0};
           if (conforming) {
             (void)conforming_simplex_corners(cs, nc, vid, s, idx);
+          } else if (cs == CellShape::Quad) {
+            idx[0] = apex;
+            idx[1] = (apex + static_cast<int>(s) + 1) % 4;
+            idx[2] = (apex + static_cast<int>(s) + 2) % 4;
           } else {
             (void)simplex_corners(cs, nc, s, idx);
           }

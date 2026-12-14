@@ -1983,7 +1983,9 @@ void expect_bitwise_equal(const fuse::RemapWeights& a, const fuse::RemapWeights&
     EXPECT_EQ(a.val[k], b.val[k]) << what << " entry " << k;
   }
   EXPECT_EQ(a.max_row_defect, b.max_row_defect) << what;
-  EXPECT_EQ(a.max_col_defect, b.max_col_defect) << what;
+  // max_col_defect is in each view's own MeshView::measure, which the
+  // compared views may define differently; the supermesh's own residual is not.
+  EXPECT_EQ(a.max_col_defect_native, b.max_col_defect_native) << what;
   EXPECT_EQ(a.min_src_coverage, b.min_src_coverage) << what;
   EXPECT_EQ(a.min_tgt_coverage, b.min_tgt_coverage) << what;
 }
@@ -2177,10 +2179,16 @@ TEST(Supermesh, NonPlanarHexMeshesAreExactlyConservativeUnderTheConformingSplit)
   ASSERT_TRUE(r.ok()) << r.error().code << ": " << r.error().message;
   const fuse::RemapWeights& w = r.value();
   EXPECT_LT(w.max_row_defect, 1e-13);
-  EXPECT_LT(w.max_col_defect, 1e-13);
-  EXPECT_NEAR(w.src_measure_total, 1.0, 1e-13);
-  EXPECT_NEAR(w.tgt_measure_total, 1.0, 1e-13);
+  EXPECT_LT(w.max_col_defect_native, 1e-13);
   EXPECT_NEAR(w.min_tgt_coverage, 1.0, 1e-13);
+  // This grid's MeshView::measure is the fixed table's volume, not the
+  // conforming split's. The weights are conservative in the split's volumes
+  // (above); in the view's they are not, and max_col_defect and the totals,
+  // which are in MeshView::measure (remap_plan.hpp), must say so rather than
+  // report the split's residual.
+  EXPECT_GT(w.max_col_defect, 1e-3);
+  EXPECT_GT(std::abs(w.src_measure_total - 1.0), 1e-3);
+  EXPECT_GT(std::abs(w.tgt_measure_total - 1.0), 1e-3);
 }
 
 TEST(Supermesh, NonPlanarHexMeshesOverlapUnderTheFixedTable) {

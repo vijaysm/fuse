@@ -709,6 +709,39 @@ class MoabMeshView final : public MeshView {
     a.cell_vertex_indices = Kokkos::View<int*, Host>(
         Kokkos::view_alloc("moab_cell_indices", Kokkos::WithoutInitializing), corners.size());
     std::copy(corners.begin(), corners.end(), a.cell_vertex_indices.data());
+    // Owner ranks from the attached ParallelComm, as `owner()` reads them.
+    // With none attached the arrays keep 0, a serial mesh's one rank, which
+    // is right only when this rank owns every entity; otherwise the owners
+    // are unknown and the export refuses rather than invent them.
+    if (pcomm_ == nullptr) {
+      const auto all_owned = [](const DimData& d) {
+        return std::all_of(d.owned.begin(), d.owned.end(), [](char o) { return o != 0; });
+      };
+      if (!all_owned(vd) || !all_owned(cd)) {
+        return Failure{"E-MESH-NO-OWNER",
+                       "moab_mesh_arrays: this view holds entities another rank owns but no "
+                       "moab::ParallelComm is attached (set_parallel_comm() has not been "
+                       "called), so their owner ranks are unknown"};
+      }
+    } else {
+      const auto fill = [&](const DimData& d, const Kokkos::View<int*, Host>& out,
+                            const char* what) -> std::optional<Failure> {
+        for (std::size_t i = 0; i < d.handles.size(); ++i) {
+          int rank = 0;
+          const moab::ErrorCode rval = pcomm_->get_owner(d.handles[i], rank);
+          if (rval != moab::MB_SUCCESS) {
+            return Failure{"E-MESH-NO-OWNER",
+                           std::string{"moab_mesh_arrays: MOAB ParallelComm::get_owner failed "
+                                       "for "} + what + " " + std::to_string(i) + ": " +
+                               moab_text(*mb_, rval)};
+          }
+          out(i) = rank;
+        }
+        return std::nullopt;
+      };
+      if (auto bad = fill(vd, a.vertex_owner, "vertex")) return *bad;
+      if (auto bad = fill(cd, a.cell_owner, "cell")) return *bad;
+    }
     a.cell_face_offsets = Kokkos::View<int*, Host>("moab_cell_face_offsets", nc + 1);
     a.cell_face_indices = Kokkos::View<int*, Host>("moab_cell_face_indices", 0);
     a.cell_face_flip = Kokkos::View<bool*, Host>("moab_cell_face_flip", 0);
