@@ -454,6 +454,16 @@ supermesh map is conservative by construction. The audit fields on the weights
 report how nearly it achieved both on the pair it was given, rather than
 asserting it.
 
+The clipping algorithm is r3d/r2d's, by Devon Powell (D. M. Powell and T. Abel,
+*An exact general remeshing scheme applied to physically conservative
+voxelization*, J. Comput. Phys. 297 (2015) 340-356;
+https://github.com/devonmpowell/r3d): each simplex is clipped by the half-spaces
+of the other's faces, and the measure is reduced from the clipped polytope.
+FUSE carries a C++ port of the routines it needs
+(`include/fuse/backend/supermesh_clip.hpp`; notice in THIRD-PARTY-NOTICES.md)
+so that the same code runs on the host and in a GPU kernel and gives the same
+bits on both.
+
 Measured on non-matching pairs over the unit domain, all residuals at rounding:
 
 | Pair | Row defect (constants) | Column defect (mass) |
@@ -670,27 +680,28 @@ be saved in this session (a tool-execution safety check that did not
 clear), so the measured numbers are reported directly instead of inventing
 a plot around them.
 
-### The device clip
+## Performance
 
-`fuse::device::clip_measures` (`include/fuse/backend/supermesh_clip_device.hpp`,
-docs/dev/device-resident-arcs.md's "Supermesh" item, GitHub issue #15) runs
-the r3d/r2d clip itself on the device execution space for 2D and 3D pairs;
-select it with `FUSE_EXECUTION_SPACE=device`. It is a port of the vendored
-r3d/r2d routines with the same operations in the same order, including the
-vertex-centroid shift r3d applies when it sums a polyhedron's volume, so it
-has the host path's accuracy. Measured on an NVIDIA A100 (CUDA build) with
-the tests on this page:
+The conservative map is built by one pipeline on the host or the GPU: a
+bounding-volume hierarchy over the source simplices (ArborX) finds the candidate
+pairs, each pair is clipped, and each (target cell, source cell) sum adds its
+pairs' measures in a fixed order. On the host the pipeline runs on Kokkos'
+host execution space (OpenMP threads when Kokkos is built with OpenMP);
+`FUSE_EXECUTION_SPACE=device` runs it on the GPU. The weights are bitwise the
+same either way, and on every machine measured, under `FUSE_FP_REPRODUCIBLE=ON`
+(see [](build.md)).
 
-| check | host | device |
-|---|---|---|
-| 5^3 -> 7^3 boxes, worst entry error against the closed form | 4.2e-15 | 3.3e-15 |
-| same pair under an affine map with translation, worst weight change | 8.0e-15 | 6.2e-15 |
-| device weights against host weights, worst relative difference (3D / 2D) | -- | 4.4e-16 / 2.0e-15 |
+Measured on a Perlmutter GPU node (64-core AMD EPYC 7763, NVIDIA A100), whole
+`build_supermesh_weights` call:
 
-The device and host weights are not bitwise equal: the vendored r3d.c/r2d.c
-are compiled with the C compiler's default contraction of `a*b + c` into a
-fused multiply-add, and FUSE's own code without it. The 1D case stays on the
-host path in every execution space. HIP and SYCL builds have not been run.
+| Pair (source x target simplices) | 1 thread | 64 threads | A100 |
+|---|---|---|---|
+| unstructured genus-1 tetrahedra (131,362 x 197,808) | 4.92 s | 0.29 s | 0.20 s |
+| hexahedra 80^3 -> 107^3 (3,072,000 x 7,350,258) | 46.2 s | 3.19 s | 2.16 s |
+| MOAB hexahedra with non-planar faces, 515,268 -> 3,943,955 cells (3,091,608 x 23,663,730), from `moab_mesh_arrays` | -- | 6.46 s | 3.03 s |
+
+The full table, the kernel breakdown and a comparison of the clip with r3d are
+in [](../dev/device-resident-arcs.md), "Measurements".
 
 ## How a cell becomes simplices
 
@@ -711,6 +722,39 @@ report a defect that is really a convention mismatch. One table removes that
 possibility, and
 `CellSimplices.ANonPlanarHexHasNoSingleVolumeAndThatIsWhyTheTableIsFixed`
 records the fact.
+
+The same holds between two cells of one mesh. The fixed table splits a
+hexahedron about its 0-6 diagonal, so each face is cut along whichever diagonal
+that cell's corner numbering gives, and two neighbours need not cut a shared
+face the same way. Where that face is non-planar their tetrahedra overlap
+slightly on one side and leave a gap on the other, and a supermesh built on
+them is not conservative.
+
+The supermesh therefore cuts hexahedra, prisms and pyramids by a **conforming
+split** (`conforming_simplex_corners`): every quadrilateral face is cut along
+the diagonal through its vertex of lowest global id (Dompierre, Labbe, Vallet
+and Camarero, *How to subdivide pyramids, prisms and hexahedra into
+tetrahedra*, 8th International Meshing Roundtable, 1999), and the cell is the
+pulling triangulation from its own lowest vertex, which keeps the counts at 6,
+3 and 2 simplices. Two cells that share a face now cut it the same way whatever
+their corner numbering. A cell's measure, for the weights and the coverage
+audit, is the sum of the same simplices' measures, so the audit checks the
+solid that was clipped (`Supermesh.NonPlanarHexMeshesAreExactlyConservativeUnderTheConformingSplit`;
+the fixed table on the same jittered pair is refused). The 515,268- and
+3,943,955-hexahedron MOAB meshes of the Performance table, refused under the
+fixed table with a coverage of 1.000192, are conservative under the conforming
+split to 1.8e-13.
+The split needs the cell's corners (`MeshView::cell_vertices`) and its
+vertices' global ids; a view without corners falls back to `simplex_points`.
+A native mesh, or a MOAB mesh exported with `fuse::moab_mesh_arrays`, is
+lifted to simplices in a Kokkos kernel on the same execution space as the rest
+of the build (`build_supermesh_weights` also takes `fuse::native::MeshArrays`
+directly), with the same result to the bit as the per-cell lift.
+
+Higher-order cells are refused, not linearised: a 20- or 27-node hexahedron's
+corners describe a different, straight-sided cell, so the MOAB backend reports
+no simplices and no corner list for it, and the supermesh rejects the mesh with
+`E-REMAP-NOGEOMETRY` naming the higher-order type.
 
 The tables are `constexpr` and device-callable, so a kernel can decompose a
 cell in place instead of asking the host for its corner list.

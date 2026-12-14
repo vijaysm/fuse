@@ -169,8 +169,12 @@ struct RemapWeights {
   /// USED, as opposed to `max_col_defect`, which is always in
   /// `MeshView::measure`.
   ///
-  /// These two are the same number for every first-order supermesh path: it
-  /// assembles the weights from `MeshView::measure` directly. They are NOT the
+  /// For the first-order supermesh path this is in the supermesh's own cell
+  /// measures (each cell's simplex measures summed), which the weights are
+  /// divided by. Those equal `MeshView::measure` to rounding for planar-faced
+  /// cells, so the two numbers agree there; for a hexahedron with non-planar
+  /// faces the conforming split's volume differs from the view's, and
+  /// `max_col_defect` shows the mass the weights lose in the view's measure. They are NOT the
   /// same for the TempestRemap path, which is conservative in TempestRemap's
   /// own exact spherical-polygon areas (great-circle edges). On a cubed sphere
   /// those differ from `MeshView::measure`'s bilinear-patch areas by O(h^2) --

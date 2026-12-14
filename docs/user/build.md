@@ -75,7 +75,7 @@ The options below are independent of the ladder:
 | `FUSE_FP_REPRODUCIBLE` | ON | `-ffp-contract=off` on every target ([below](#floating-point-reproducibility-vs-speed)) |
 | `FUSE_ALLOW_FETCH` | OFF | Build a pinned copy of any base dependency that is not installed |
 | `FUSE_FETCHED_KOKKOS_SHARED` | ON | Build a fetched Kokkos as shared libraries |
-| `FUSE_FETCH_BUNDLED` | ON | Build a pinned copy of r3d, yaml-cpp or ArborX when one is not installed; OFF makes a missing one a configure error ([below](#how-dependencies-are-resolved)) |
+| `FUSE_FETCH_BUNDLED` | ON | Build a pinned copy of yaml-cpp or ArborX when one is not installed; OFF makes a missing one a configure error ([below](#how-dependencies-are-resolved)) |
 | `FUSE_ENABLE_CONNECT_ACCEPT` | probed | Independently launched multi-executable mode ([below](#the-acceptconnect-launch-mode-is-probed)) |
 | `FUSE_MPI_DYNAMIC_PROBE_RUNS`, `FUSE_MPI_DYNAMIC_PROBE_TIMEOUT` | 6, 20 | How hard that probe tries |
 | `Kokkos_ENABLE_OPENMP`, `Kokkos_ENABLE_SERIAL`, ... | Kokkos' own | Execution spaces, when Kokkos is fetched; an installed Kokkos has already decided |
@@ -173,8 +173,9 @@ cmake --preset tier0-release        # FUSE_FP_REPRODUCIBLE=ON
 cmake --preset tier0-release-fast   # FUSE_FP_REPRODUCIBLE=OFF
 ```
 
-A CUDA device build has the equivalent choice in `nvcc`'s `-fmad=false`, which this option does not
-set. It governs the host compilers only.
+A CUDA device build has the equivalent choice in `nvcc`'s `--fmad=false`. With this option on, FUSE
+passes it for `src/backend/supermesh.cpp`, so the supermesh weights are bitwise the same on the
+host and the GPU; other device code keeps `nvcc`'s default contraction.
 
 ## How dependencies are resolved
 
@@ -201,7 +202,7 @@ Every configure writes `fuse-resolved-dependencies.txt` into the build directory
 dependency whether it was found (with version and location) or fetched. Keep it with any result you
 publish: a build that cannot say which versions it used cannot reproduce its own output.
 
-r3d, yaml-cpp and ArborX are fetched at pinned versions when they are not installed, whatever
+yaml-cpp and ArborX are fetched at pinned versions when they are not installed, whatever
 `FUSE_ALLOW_FETCH` says (an installed copy is still found first). None of them carries
 machine-specific tuning, and yaml-cpp is linked privately, so it never reaches your include path. A
 distribution or offline build that must not reach the network passes `-DFUSE_FETCH_BUNDLED=OFF`;

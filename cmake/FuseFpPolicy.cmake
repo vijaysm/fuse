@@ -57,8 +57,8 @@ bound instead."
 # Scope: FUSE's own targets only (src/, test/, examples/, tools/,
 # fortran/) -- NOT the upstream/soma and upstream/karma imported parent
 # trees (invariant I8: an import that had to be patched to build is not
-# an import) and NOT the FetchContent-vendored r3d/yaml-cpp sources this
-# machine builds from source (cmake/FuseDependencies.cmake): injecting a
+# an import) and NOT the FetchContent-vendored sources (yaml-cpp, ArborX)
+# this machine builds from source (cmake/FuseDependencies.cmake): injecting a
 # new compiler flag into a vendored build is the same kind of change I8
 # forbids even though no file of theirs is edited. Applying the C/CXX
 # half of the policy AFTER fuse_resolve_dependencies() (CMakeLists.txt),
@@ -80,8 +80,9 @@ bound instead."
 # Not covered here: a CUDA device build's own contraction (nvcc's -fmad,
 # default ON, equivalent to -ffp-contract). The matching flag is
 # --fmad=false. It is applied per source file where a device kernel must
-# reproduce a host result, currently only backend/supermesh.cpp
-# (src/CMakeLists.txt, measured on an A100), not build-wide.
+# reproduce a host result: backend/supermesh.cpp (src/CMakeLists.txt) and the
+# clip test that runs the same kernel (test/CMakeLists.txt), measured on an
+# A100; not build-wide.
 function(fuse_apply_fp_contract_policy_c_cxx)
   if(NOT FUSE_FP_REPRODUCIBLE)
     return()

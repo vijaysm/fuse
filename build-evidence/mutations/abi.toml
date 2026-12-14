@@ -89,11 +89,11 @@ result = "CONFIRMED: the fuse_abi_participant_test BINARY ABORTED with `libc++ab
 [[mutation]]
 id = "abi-second-symbol-exported"
 area = "abi"
-describes = "the link-time export allowlist gains a second name (a real, already-linked r3d symbol, standing in for \"a new public entry point someone remembered to allowlist but forgot to also add to the golden file\"), so the built shared library exports two symbols instead of the one test/abi/exported_symbols.golden names. Proves the allowlist, not source-level visibility, is what actually bounds the export set -- confirmed the hard way: the first attempt at this mutation added a second `__attribute__((visibility(\"default\")))` extern \"C\" function in participant.cpp WITHOUT touching the allowlist, and nm still reported exactly one exported symbol, because ld64's -exported_symbols_list silently drops anything not on it regardless of the symbol's own compiled visibility."
+describes = "the link-time export allowlist gains a second name (a real, already-linked yaml-cpp symbol, standing in for \"a new public entry point someone remembered to allowlist but forgot to also add to the golden file\"), so the built shared library exports two symbols instead of the one test/abi/exported_symbols.golden names. Proves the allowlist, not source-level visibility, is what actually bounds the export set -- confirmed the hard way: the first attempt at this mutation added a second `__attribute__((visibility(\"default\")))` extern \"C\" function in participant.cpp WITHOUT touching the allowlist, and nm still reported exactly one exported symbol, because ld64's -exported_symbols_list silently drops anything not on it regardless of the symbol's own compiled visibility."
 file = "src/abi/exported_symbols.sym"
 old = """_fuse_coupler_abi"""
 new = """_fuse_coupler_abi
-_r3d_orient"""
+__ZN4YAML4LoadEPKc"""
 target = "fuse-abi-shared"
 test = "abi.exported_symbols"
 # The stand-in symbol used to be
@@ -111,15 +111,15 @@ test = "abi.exported_symbols"
 # listing a symbol the library never defines cannot make ld64 export it;
 # the mutation changed the allowlist but the built library's actual
 # exported-symbol SET was identically {fuse_coupler_abi} with or without
-# it. `r3d_orient` (from the vendored r3d, PRIVATE-linked into
-# fuse-coupler-backend, `src/CMakeLists.txt`'s own comment: "r3d is the
-# supermesh kernel ... PRIVATE ... has no installable existence of its
-# own") is genuinely statically linked and compiled WITHOUT hidden
-# visibility (r3d's own CMakeLists.txt, vendored, sets no
-# CXX_VISIBILITY_PRESET) -- confirmed directly: `nm libfuse-abi.dylib`
-# (no `-gU`) shows `t _r3d_orient` (a local, hidden-by-the-allowlist, but
-# genuinely DEFINED text symbol) before this mutation is applied.
-result = "CONFIRMED (original Kokkos-symbol draft, no longer reproducible -- see note above): after rebuilding fuse-abi-shared with the mutated allowlist, `nm -gU` on libfuse-abi.dylib showed two text symbols (ZN6Kokkos11num_devicesEv, fuse_coupler_abi) against the golden file's one. RE-VERIFIED with the re-anchored `new` above (90d98ee export, tier-0, system /usr/bin/c++): after rebuilding fuse-abi-shared, `nm -gU` showed `fuse_coupler_abi;r3d_orient` against the golden file's `fuse_coupler_abi`; ctest -R ^abi.exported_symbols$ FAILED with check_exported_symbols.cmake reporting exactly that diff (\"expected: fuse_coupler_abi; actual: fuse_coupler_abi;r3d_orient\"). Restored; cmp reported no difference; rebuilt and reconfirmed passing."
+# it. The stand-in after that was `r3d_orient` from the vendored r3d, until the
+# supermesh clip became FUSE code and r3d left the build. It is now
+# `YAML::Load(const char*)` (`__ZN4YAML4LoadEPKc`): a non-inline function
+# defined in yaml-cpp's own source, which FUSE fetches and links statically
+# and which sets no hidden visibility, so it is a genuinely DEFINED symbol in
+# libfuse-abi.dylib (`nm` on the owner's build-all tree at 2026-11-28 shows
+# it as a local text symbol). Not yet re-run with this stand-in: needs a
+# macOS build (this row's file is the Mach-O export list).
+result = "NOT RE-RUN with the YAML::Load stand-in (needs a macOS build). Earlier runs: CONFIRMED (original Kokkos-symbol draft, no longer reproducible -- see note above): after rebuilding fuse-abi-shared with the mutated allowlist, `nm -gU` on libfuse-abi.dylib showed two text symbols (ZN6Kokkos11num_devicesEv, fuse_coupler_abi) against the golden file's one. RE-VERIFIED with the re-anchored `new` above (90d98ee export, tier-0, system /usr/bin/c++): after rebuilding fuse-abi-shared, `nm -gU` showed `fuse_coupler_abi;r3d_orient` against the golden file's `fuse_coupler_abi`; ctest -R ^abi.exported_symbols$ FAILED with check_exported_symbols.cmake reporting exactly that diff (\"expected: fuse_coupler_abi; actual: fuse_coupler_abi;r3d_orient\"). Restored; cmp reported no difference; rebuilt and reconfirmed passing."
 
 [[mutation]]
 id = "abi-step-order-refusal-removed"

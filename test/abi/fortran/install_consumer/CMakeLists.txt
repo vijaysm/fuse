@@ -35,9 +35,9 @@ find_package(fuse-coupler CONFIG REQUIRED)
 # fuse::abi (SHARED), not fuse::abi-static: tried static first (matching
 # "no extra .so to ship", src/CMakeLists.txt's own stated reason for
 # building fuse-abi-static alongside the shared fuse-abi) and it failed at
-# this consumer's own final link with undefined YAML::*/_r2d_*/_r3d_*
-# symbols -- yaml-cpp and r3d are linked PRIVATE several STATIC-library
-# layers down (fuse-coupler-model, fuse-coupler-backend), and that chain is
+# this consumer's own final link with undefined YAML::* symbols (and r3d's,
+# while the supermesh clip still linked it) -- yaml-cpp is linked PRIVATE
+# several STATIC-library layers down (fuse-coupler-model), and that chain is
 # not what `install(EXPORT)` forwards to an installed STATIC consumer. The
 # shared variant has no such gap because a .so bakes its own PRIVATE
 # dependencies into itself at ITS build time, nothing for an installed
@@ -81,8 +81,7 @@ add_custom_command(TARGET posit_consumer_fortran POST_BUILD
 # itself, reversed between begin_adjoint_step and end_adjoint_step, checked by the adjoint identity.
 add_executable(adjoint_consumer_fortran ../adjoint_consumer.f90)
 target_link_libraries(adjoint_consumer_fortran PRIVATE fuse::abi-fortran fuse::abi)
-add_custom_command(TARGET adjoint_consumer_fortran POST_BUILD
-  COMMAND ${CMAKE_COMMAND} -E copy
-          ${CMAKE_CURRENT_SOURCE_DIR}/two_component.yaml
-          $<TARGET_FILE_DIR:adjoint_consumer_fortran>/two_component.yaml
-)
+# It reads the two_component.yaml consumer_fortran's POST_BUILD step copies into the same directory.
+# A second copy of that file from this target raced the first under a parallel build ("Error copying
+# file"), so this target waits for consumer_fortran instead.
+add_dependencies(adjoint_consumer_fortran consumer_fortran)

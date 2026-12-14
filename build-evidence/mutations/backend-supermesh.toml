@@ -4,9 +4,9 @@
 id = "supermesh-no-over-coverage-audit"
 area = "backend"
 describes = "the supermesh path's per-cell coverage audit checks only the minimum, so a cell assigned more area than it has (or any other overlap-inflation bug) passes silently instead of rejecting E-REMAP-INTX"
-file = "src/backend/supermesh.cpp"
-old = "return moments[0] > 0.0 ? moments[0] : 0.0;\n  }"
-new = "return moments[0] > 0.0 ? moments[0] * 1.5 : 0.0;\n  }"
+file = "include/fuse/backend/supermesh_clip.hpp"
+old = "return m > 0.0 ? m : 0.0;\n  }"
+new = "return m > 0.0 ? m * 1.5 : 0.0;\n  }"
 target = "fuse_backend_supermesh_test"
 test = "backend.supermesh"
 
