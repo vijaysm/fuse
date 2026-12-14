@@ -192,6 +192,18 @@ fuse::Result<void> ProviderAdapter::register_fields(fuse::FieldRegistry& registr
   }
 
   try {
+    // ---- destroy() the instance an earlier register_fields() created ----
+    // register_fields() may run again on the same adapter (a second
+    // registration, or a re-initialize()); each run creates a fresh instance,
+    // so the previous one is released first rather than leaked (found by
+    // AddressSanitizer's leak check, issue #81).
+    if (self_ != nullptr) {
+      fuse_null din{sizeof(fuse_null)};
+      fuse_null dout{sizeof(fuse_null)};
+      (void)table_->destroy(self_, &din, &dout);
+      self_ = nullptr;
+    }
+
     // ---- create() ---------------------------------------------------
     fuse_null in0{sizeof(fuse_null)};
     fuse_provider_instance created{sizeof(fuse_provider_instance)};

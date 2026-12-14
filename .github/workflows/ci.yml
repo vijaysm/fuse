@@ -93,33 +93,39 @@ jobs:
       #   ubsan        -- UndefinedBehaviorSanitizer over the whole build,
       #                   fetched dependencies included, builtin, Debug (PR only);
       #                   -fno-sanitize-recover turns any report into a failure
+      #   asan         -- AddressSanitizer (with LeakSanitizer) over the whole
+      #                   build, fetched dependencies included, builtin, Debug
+      #                   (PR only); any report fails the test that made it
       #   noexceptions -- FUSE_ENABLE_EXCEPTIONS=OFF: every FUSE_THROW/ASSERT/
       #                   REFUSE aborts after its on-error policy instead of
       #                   unwinding, so the throw-asserting tests cannot run
       #                   (-LE throws); eigen, Release
       matrix:
-        family: [serial, mpi, ubsan, noexceptions]
+        family: [serial, mpi, ubsan, asan, noexceptions]
         linalg: [builtin, eigen]
         build: ${{ fromJSON(github.event_name == 'pull_request' && '["Debug", "Release"]' || '["Release"]') }}
         exclude:
           - { family: mpi, build: Debug }
           - { family: ubsan, linalg: eigen }
           - { family: ubsan, build: Release }
+          - { family: asan, linalg: eigen }
+          - { family: asan, build: Release }
           - { family: noexceptions, linalg: builtin }
           - { family: noexceptions, build: Debug }
     env:
       # 5-rank rows on a 4-core runner; most mpi rows already set this themselves.
       OMPI_MCA_rmaps_base_oversubscribe: "1"
       UBSAN_OPTIONS: print_stacktrace=1
-      # The ubsan leg's flags go in through the environment, not
+      ASAN_OPTIONS: detect_leaks=1
+      # The sanitizer legs' flags go in through the environment, not
       # -DCMAKE_<LANG>_FLAGS: CMake seeds each language's flags from these on
       # the first configure, and the install-consumer rows configure a SECOND,
       # standalone project from inside ctest, which only the environment
       # reaches -- without them it links the sanitized libraries without
       # libubsan ("DSO missing from command line"). Empty on every other leg.
-      CFLAGS: ${{ matrix.family == 'ubsan' && '-fsanitize=undefined -fno-sanitize-recover=undefined -fno-omit-frame-pointer' || '' }}
-      CXXFLAGS: ${{ matrix.family == 'ubsan' && '-fsanitize=undefined -fno-sanitize-recover=undefined -fno-omit-frame-pointer' || '' }}
-      FFLAGS: ${{ matrix.family == 'ubsan' && '-fsanitize=undefined -fno-sanitize-recover=undefined -fno-omit-frame-pointer' || '' }}
+      CFLAGS: ${{ matrix.family == 'ubsan' && '-fsanitize=undefined -fno-sanitize-recover=undefined -fno-omit-frame-pointer' || matrix.family == 'asan' && '-fsanitize=address -fno-omit-frame-pointer' || '' }}
+      CXXFLAGS: ${{ matrix.family == 'ubsan' && '-fsanitize=undefined -fno-sanitize-recover=undefined -fno-omit-frame-pointer' || matrix.family == 'asan' && '-fsanitize=address -fno-omit-frame-pointer' || '' }}
+      FFLAGS: ${{ matrix.family == 'ubsan' && '-fsanitize=undefined -fno-sanitize-recover=undefined -fno-omit-frame-pointer' || matrix.family == 'asan' && '-fsanitize=address -fno-omit-frame-pointer' || '' }}
       FUSE_CI_MPI: ${{ matrix.family == 'mpi' && 'ON' || 'OFF' }}
       FUSE_CI_EXCEPTIONS: ${{ matrix.family == 'noexceptions' && 'OFF' || 'ON' }}
       FUSE_CI_OPENMP: ${{ matrix.family == 'noexceptions' && 'OFF' || 'ON' }}
@@ -167,7 +173,15 @@ jobs:
           -DCMAKE_DISABLE_FIND_PACKAGE_fmt=ON
           -DCMAKE_DISABLE_FIND_PACKAGE_GTest=ON -DCMAKE_DISABLE_FIND_PACKAGE_Eigen3=ON
       - run: cmake --build build -j
-      - run: ctest --test-dir build --output-on-failure -LE "$FUSE_CI_CTEST_EXCLUDE"
+      # The asan leg gets a 64 MiB stack. The runtime's period and region
+      # loops are coroutines that hand control on by symmetric transfer, a
+      # tail call that GCC does not emit under -fsanitize=address, so a long
+      # run of sweeps nests one frame per co_await, each enlarged by ASan's
+      # redzones. example.dn_heat overflows the default 8 MiB that way;
+      # every other leg, Debug ubsan included, keeps the tail call.
+      - run: |
+          if [ "${{ matrix.family }}" = asan ]; then ulimit -s 65536; fi
+          ctest --test-dir build --output-on-failure -LE "$FUSE_CI_CTEST_EXCLUDE"
       - run: cat build/fuse-resolved-dependencies.txt
 
   # pfuse as a user installs it: `pip install .` builds the library and the
