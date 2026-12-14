@@ -1084,28 +1084,15 @@ why, when the variable is absent.
   write" branch is reachable through the Runner.
 - **Collective writer scope.** Only `ElementType::Binary64`/`Int64` are supported (anything else
   refuses `E-RESTART-TYPE-MISMATCH`), only `FileLayout::SeparateMeshAndPoints`
-  (`GrowingFile` refuses `E-RESTART-COLLECTIVE-LAYOUT-UNSUPPORTED`), and scalars, rationals and
-  blobs refuse with `E-RESTART-COLLECTIVE-SCALAR-UNSUPPORTED`, because HDF5 metadata operations
-  are collective even for a single-rank-hosted scalar.
-  - **Consequence for `fuse::write_restart_point()`: it cannot be called collectively AT ALL.**
-    Measured directly while wiring `pfuse`'s own collective binding (docs/dev/python-surface.md,
-    "Restart"): `write_restart_point()`'s own orchestration (`src/runtime/restart.cpp`)
-    unconditionally writes `@time_numerator`/`@time_denominator`/`@period_index` as scalars
-    BEFORE calling `Runner::write_restart_fields()`, so handing it a collective writer refuses
-    immediately with `E-RESTART-COLLECTIVE-SCALAR-UNSUPPORTED` on the very first call, for a
-    C++ caller exactly as much as a Python one. No existing C++ test calls
-    `write_restart_point()` with a collective writer end to end for this reason --
-    `test/parallel/restart_collective_mpi_test.cpp` exercises
-    `collective_duplicate_and_coverage_check()` directly, not through that entry point. A
-    caller that wants a collective restart point today must call `Runner::
-    write_restart_fields()`/`restore_restart_fields()` directly (skipping the scalar
-    read/write and `set_current_period_index()` call `write_restart_point()`/
-    `restore_restart_point()` otherwise provide) and track the period index itself -- which is
-    exactly what `pfuse.Session.write_restart_point(collective=True)` does, returning
-    `(None, None, any_accelerator_reset)` from the matching restore rather than a real
-    `(time, period_index, ...)`. A real fix (a replicated-scalar path for the collective
-    writer, written once by rank 0 under the SAME collective HDF5 calls everyone else makes,
-    or carrying time/period as a global-size-1 field) is future work, not attempted here.
+  (`GrowingFile` refuses `E-RESTART-COLLECTIVE-LAYOUT-UNSUPPORTED`), and blobs refuse with
+  `E-RESTART-COLLECTIVE-SCALAR-UNSUPPORTED`. Scalars and rationals are rank-replicated: the
+  tasks first agree that every one passed rank 0's name, type and value (a broadcast and an
+  `MPI_Allreduce`, so a difference refuses on every task with
+  `E-RESTART-COLLECTIVE-SCALAR-MISMATCH` before any HDF5 call), then create the dataset
+  together and rank 0 writes it, in the serial writer's layout (`scalars/<name>`,
+  `scalars_rational/<name>`). `fuse::write_restart_point()` therefore works with the collective
+  writer (issue #35); `test/parallel/restart_collective_mpi_test.cpp` covers the round trip
+  through the ordinary reader and both mismatch refusals at 2 and 3 ranks.
 - **Mesh and provenance replication.** The rank-0-writes, others-zero-size pattern of Section 4.3
   is not implemented; Brusselator restart uses the `mesh_checksum = 0` sentinel.
 - **Multi-rank execution.** The collective writer and the parallel tests have been compiled

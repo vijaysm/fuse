@@ -446,46 +446,21 @@ are both bound and both exercised (`test_restart.py`, parametrized over both).
 `fuse::restart_io::create_restart_point_collective()` over `RunnerConfig.base_communicator`
 (needs an MPI-enabled build; refused with `pfuse.NotImplementedFeature` otherwise) -- every
 rank must call it together, the SAME collective contract the C++ function itself documents.
-Reading a collective point's FIELDS needs no collective counterpart (every rank already calls
-the ordinary `open_restart_point()`/`get_field()` with its own local ids -- the C++ design's
-own point, restated here because it is just as true from Python); but
-`Session.restore_restart_point()` itself DOES need `collective=True` to match a collectively
-written point, because the point carries no scalars to read back -- see the next paragraph.
-Collective-writer scope is inherited unchanged: `float64`/`int64` fields only,
-`SeparateMeshAndPoints` only, no scalars/rationals/blobs (docs/dev/restart.md, "Collective
-writer scope").
+Reading a collective point needs no collective counterpart (every rank calls the ordinary
+`open_restart_point()` with its own local ids, the C++ design's own point), so
+`Session.restore_restart_point()` reads it like any other, and `collective` is accepted there
+only for symmetry. Collective-writer scope is inherited unchanged: `float64`/`int64` fields
+only, `SeparateMeshAndPoints` only, rank-replicated scalars and rationals, no blobs
+(docs/dev/restart.md, "Collective writer scope").
 
-**The collective path cannot carry time/period_index -- discovered wiring this, not a Python
-design choice.** `fuse::write_restart_point()`'s own orchestration writes
-`@time_numerator`/`@time_denominator`/`@period_index` as scalars before it ever calls
-`Runner::write_restart_fields()` (`src/runtime/restart.cpp`), and the collective writer
-refuses every scalar (`E-RESTART-COLLECTIVE-SCALAR-UNSUPPORTED`); calling
-`write_restart_point()` with a collective writer therefore refuses immediately, for a C++
-caller exactly as much as a Python one (docs/dev/restart.md, "Collective writer scope", the
-"Consequence for `fuse::write_restart_point()`" bullet -- an engine-level gap recorded there,
-not special-cased quietly here). `Session.write_restart_point(collective=True)` works around
-it the only way available without changing the engine: it calls
-`Runner::write_restart_fields()` directly, bypassing the scalar writes and the orchestration
-around them, and `Session.restore_restart_point(..., collective=True)` calls
-`Runner::restore_restart_fields()` to match. The returned tuple is
-`(None, None, any_accelerator_reset)` in that case -- there is no time or period_index to
-report, because none was ever written -- so a collective caller must track the period index
-itself (`test_restart_mpi.py` does, in its own Python state). `collective` must agree between
-the write and the matching restore; mismatching it is a caller error, not one pfuse detects,
-since a restore does not know how its point was written.
-
-A non-collective `restore_restart_point()` already resumes the Runner's own clock from the
-point's own recorded `period_index` (`fuse::restore_restart_point()`'s own job, exercised end
-to end by `test_restart.py`'s bit-identical round trip -- if this were not happening, running
-on from the restored session would compute the wrong step times and the comparison against a
-straight-through reference run would fail). A collective restore cannot do the same, for the
-same reason it returns `None`/`None`: nothing was recorded to resume from. `Session.
-current_period_index` (read-only property) and `Session.set_current_period_index(period_index)`
-expose `fuse::Runner::current_period_index()`/`set_current_period_index()` directly so a
-collective caller can save the value before writing and put it back after restoring
-(`test_restart_mpi.py` does both) -- otherwise the Runner's clock would silently stay at
-whatever it was before the restore, and the first post-restore `run()`/`run_period()` would
-compute the wrong `StepContext` times.
+**The collective path carries time and period_index.** `Session.write_restart_point(collective=True)`
+calls `fuse::write_restart_point()` with the collective writer, which stores the point's time
+and period index once as rank-replicated scalars after checking every rank passed the same
+values (issue #35; before that fix the collective writer refused every scalar and pfuse
+bypassed `write_restart_point()`, returning `None` for both on restore).
+`Session.restore_restart_point()` resumes the Runner's clock from the recorded period index for
+a collective point exactly as for a serial one; `test_restart_mpi.py` checks the returned time
+and period index and the resumed `current_period_index` at two ranks.
 
 **Provenance checks run inside `restore_restart_point()`, not left to the caller.**
 `fuse::check_restart_descriptor_hash()`/`check_restart_rank_count()` are "the caller's own job"
