@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: BSD-3-Clause
 // A tier-0 unit test of examples/dn_heat/
 // agreement_bound.hpp's own `agreement_bound()` (the SHARP per-period-sum
 // formula) and `legacy_agreement_bound()` (the earlier formula, kept only

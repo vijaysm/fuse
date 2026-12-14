@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: BSD-3-Clause
 #include "fuse/num/accelerator.hpp"
 #include "fuse/base/error.hpp"
 

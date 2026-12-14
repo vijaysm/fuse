@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: BSD-3-Clause
 // NOT the acceptance matrix: LCM coupling windows are rejected in favour of
 // the temporal interpolant, so `explicit_interval = lcm(m, n)` (below) is a
 // design this codebase does not offer as the real multirate case. For a

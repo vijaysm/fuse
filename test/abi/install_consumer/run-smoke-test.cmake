@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: BSD-3-Clause
 # Driver for the "abi.install_consumer_c" ctest entry (ABI-C-CONSUMER).
 # Modelled directly on test/install_consumer/run-smoke-test.cmake (the
 # fuse::base install check this one is the ABI's sibling of), with one

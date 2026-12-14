@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: BSD-3-Clause
 #include "fuse/partition/mesh_adapter.hpp"
 
 #include <fmt/format.h>

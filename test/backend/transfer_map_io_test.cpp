@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: BSD-3-Clause
 // Acceptance criterion: a map persisted at 2 ranks that reloads at 4 and
 // reproduces 1e-13, plus a distribution check that rejects a mismatched
 // partition. No MPI is needed: the rank-count change is modelled the way the format

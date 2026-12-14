@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: BSD-3-Clause
 // test/parallel/moab_placed_weights_mpi_test.cpp -- per-placement remap
 // WEIGHTS across two INDEPENDENTLY decomposed MOAB processor sets, by HALO
 // BRIDGING: `RemapPlan::placement` stays the TARGET's own placement; the

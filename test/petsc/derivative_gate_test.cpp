@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: BSD-3-Clause
 // The derivative gate (fuse/linalg/derivative_gate.hpp) run on the
 // PETSc-backed tokens (fuse/petsc/token.hpp). Tier-0 row
 // petsc.derivative_gate.

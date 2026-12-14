@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: BSD-3-Clause
 #pragma once
 
 // The PURE, MPI-free and HDF5-free half of the participants' programmatic VOL

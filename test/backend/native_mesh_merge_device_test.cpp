@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: BSD-3-Clause
 // fuse::native::device::dedup_by_gid: the receive-side
 // merge decision -- which incoming global ids are already held, and which
 // ONE incoming copy of a genuinely new one is canonical -- as a Kokkos

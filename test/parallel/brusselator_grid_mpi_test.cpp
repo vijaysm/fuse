@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: BSD-3-Clause
 // Tier 1: test/verification/brusselator_grid_decomposition_test.cpp's
 // requirements 2-4 (halo exchange, explicit-quantity agreement, placement
 // count) repeated on 2 REAL MPI ranks instead of an in-process two-

@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: BSD-3-Clause
 // The pure, MPI-free and HDF5-free half of the participants' programmatic VOL
 // attach -- examples/brusselator/participants/lowfive_attach_decision.hpp's
 // own header comment has the full account of what `decide_attach_mode()`

@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: BSD-3-Clause
 // The MPI transport, run under a real mpiexec with more than one
 // rank.
 //

@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: BSD-3-Clause
 // fuse::linalg::SchurSlabSolver -- docs/dev/schur-slab-solver.md has the full
 // derivation; this file's own comments point at the specific step each piece
 // of code performs, not the derivation itself.

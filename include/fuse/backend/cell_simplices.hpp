@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: BSD-3-Clause
 #pragma once
 
 /// How a cell of any supported shape is cut into simplices, as INDEX TABLES.

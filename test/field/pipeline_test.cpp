@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: BSD-3-Clause
 // The lazy field pipeline (usability rules U1, U3, U5, U6).
 //
 // Every rule here is INVISIBLE IN A PASSING EAGER IMPLEMENTATION: a version

@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: BSD-3-Clause
 #include "fuse/transport/transport.hpp"
 
 #include <unordered_set>

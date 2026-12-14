@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: BSD-3-Clause
 // The build's own consistency. Cheap, and it catches the failure mode a green
 // unit suite cannot: headers from one Kokkos install, a library from another.
 #include <fuse/base/config.hpp>

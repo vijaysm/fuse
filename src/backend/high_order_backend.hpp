@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: BSD-3-Clause
 #pragma once
 
 // PRIVATE header. Lives under src/, is not installed, and is included by

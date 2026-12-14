@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: BSD-3-Clause
 #include <gtest/gtest.h>
 #include <fuse/model/coupling_graph.hpp>
 #include <fuse/model/descriptor.hpp>

@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: BSD-3-Clause
 // fuse::linalg::SchurSlabSolver at tier 0. docs/dev/schur-slab-solver.md has
 // the derivation; this file measures it the same way test/linalg/
 // dist_vector_test.cpp and dist_sparse_matrix_test.cpp measure DistVector/

@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: BSD-3-Clause
 // Transient self-convergence of the strongly-coupled FSI channel in dt, in
 // the ASYMPTOTIC regime (docs/dev/testing.md: dt small enough, relative to the beam's own first
 // period, that the coupled system's memory between steps is genuinely

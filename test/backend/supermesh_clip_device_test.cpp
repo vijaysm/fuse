@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: BSD-3-Clause
 // fuse::supermesh_clip::pair_measure (include/fuse/backend/supermesh_clip.hpp),
 // the FUSE-owned r3d/r2d clip the host path and the device kernel share
 // (GitHub issue #15). Checked against CLOSED-FORM references: every expected

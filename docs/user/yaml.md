@@ -293,7 +293,7 @@ belong to the chosen mode are accepted and ignored.
 
 | `mode` | Meaning | Keys read | `validate()` requires |
 |---|---|---|---|
-| `mpmd` | one `mpiexec` with several `:`-separated programs | `appnum` (int) | `appnum` ≥ 0, else `E-LAUNCH-APPNUM` |
+| `mpmd` | one `mpiexec` with several `:`-separated programs | `appnum` (int) | `appnum` >= 0, else `E-LAUNCH-APPNUM` |
 | `connect` | independently launched executables joined over MPI | `is_acceptor` (bool, default `false`), `port_file` (string), `service_name` (string) | `port_file` or `service_name` set, else `E-LAUNCH-CONNECT-TARGET` |
 | `plugin` | a shared object FUSE loads into the host | `plugin_path` (string) | `plugin_path` set, else `E-LAUNCH-PLUGIN-PATH` |
 | `lowfive` | HDF5 interception between unmodified codes | none | the entry is a coupler with no fields, else `E-LOWFIVE-COMPONENT-KIND` |
@@ -377,7 +377,7 @@ incompatible ones are refused by `validate()` ([](cookbook.md#describe-a-couplin
 | `accumulate` | `{op, window}` | no | `{op: Instant, window: coupling_period}` | always emitted |
 | `remap` | `{flags, method, remap_on}` | no | none | |
 | `spacetime` | `{basis, degree, window}` | no | none | `basis` required when present |
-| `relax` | double ω | no | off | presence turns relaxation on |
+| `relax` | double omega | no | off | presence turns relaxation on |
 | `extrapolate` | int order | no | off | presence turns extrapolation on |
 | `lag` | int k | no | `0` | read the source k coupling steps back |
 | `allow_time_level_mismatch` | string | no | `""` | a non-empty reason suppresses the time-level check |
@@ -457,12 +457,14 @@ writes `merges` only when the graph has at least one.
 |---|---|---|---|
 | `name` | string | yes | |
 | `channels` | list of channel names | no | `[]`; unknown name is `E-YAML-REF` |
-| `max_iterations` | int ≥ 1 | no | `1`; smaller is `E-YAML-PARSE` |
+| `max_iterations` | int >= 1 | no | `1`; smaller is `E-YAML-PARSE` |
 | `convergence` | sequence of measures | no | empty, which the runtime refuses with `E-ITER-NOCONVERGE` |
 | `acceleration` | map | no | `kind: None` |
 | `requires_residual_capability` | bool | no | `false`; forced `true` for `Newton` |
 | `requires_linearization_capability` | bool | no | `false`; forced `true` for `Newton` with `use_block_jacobi_preconditioner` |
 | `newton_config` | map | no | the Newton defaults below |
+| `predictor` | enum | no | `AdvanceOnce`; see below |
+| `predictor_extrapolation_order` | int >= 1 | no | `1`; read only when `predictor: Extrapolate`; smaller is `E-YAML-PARSE` |
 | `window_scope` | map | no | absent: an ordinary single-clock region |
 
 **`convergence[]`** entries have exactly three keys, all required:
@@ -529,6 +531,19 @@ constructor, whose kind is `Constant`. The emitter always writes all seven keys.
 `acceleration: {kind: Newton}` alone is a complete declaration: the capability flag is set for you
 and every other value takes its default.
 
+**`predictor`** declares, independently of `newton_config.residual_path`, how the region's own
+`x_0` seed is obtained:
+
+| Value | Meaning |
+|---|---|
+| `AdvanceOnce` (default) | Advance every checkpointed member once before the solve begins, and seed from what that advance delivered. |
+| `PreviousWindowValue` | Seed from the interface value the previous period left behind; no member is advanced before the solve. |
+| `Extrapolate` | Seed by a degree-`predictor_extrapolation_order` polynomial fit through the region's own past converged period values. |
+
+An unknown name is `E-YAML-PARSE`. `PreviousWindowValue`/`Extrapolate` is implemented only for an
+ordinary (non-window) region with `acceleration: {kind: Newton}`; anything else is refused at run
+time with `E-ITER-PREDICTOR-UNSUPPORTED`. [](convergence.md) has the full account.
+
 (window-scope)=
 **`window_scope`: a coupling window.** Components whose steps do not divide one another are
 coupled over a window rather than a tick ([](coupling-windows.md)). In YAML a window is an
@@ -538,7 +553,7 @@ iteration region with a `window_scope` block.
 |---|---|---|---|---|
 | `window_component` | component name | one of these two | unset | the window is that component's own step |
 | `explicit_interval` | rational `"N/D"` | one of these two | unset | the window length, stated directly |
-| `order` | int ≥ 2 | no | `2` | interpolation and extrapolation order |
+| `order` | int >= 2 | no | `2` | interpolation and extrapolation order |
 | `policies` | sequence of `{component, policy}` | no at parse time; one per member at schedule time | `[]` | `policy` is `Fixed` or `Adjustable` |
 | `iteration` | enum | no | `Jacobi` | `Jacobi`, `GaussSeidel` |
 
@@ -799,7 +814,7 @@ that names the offending entry. Through the C ABI the status is `FUSE_ERR_INVALI
 | `E-YAML-REF` | a name that does not resolve: a region's `mesh`, a field's `region`, a channel's `source` or `target`, `remap_on`, a window's `component`, an iteration region's channel (`unknown mesh 'nope'`). From `to_yaml`, a graph holding a dangling id | Declare the referent earlier in the file, in the section the key expects; `source`/`target` are `component.field`. |
 | `E-YAML-DUP` | two meshes, regions or channels with one name (`duplicate mesh name 'm'`) | Rename one. Duplicate components, couplers and fields are reported by `validate()` instead. |
 | `E-YAML-UNITS` | a unit expression the parser cannot read (`unknown unit symbol 'km'`), or a structural exponent outside [-128, 127] | Use the symbol list above with `^`, `*`, `/`; express prefixes with `scale` in the map form. |
-| `E-YAML-UNITS-SCALE` | `scale` ≤ 0 in a unit map (`field 'f' has non-positive unit scale 0`) | Give a positive rational. |
+| `E-YAML-UNITS-SCALE` | `scale` <= 0 in a unit map (`field 'f' has non-positive unit scale 0`) | Give a positive rational. |
 | `E-YAML-MERGE` | a merge entry missing `field`, `component` or `rule`; naming an undeclared `component.field`; or a rule other than `Sum`, `Mean`, `First` | Declare the field on that component first; check the rule spelling. |
 | `E-YAML-EMIT` | the emitter failed while writing (`to_yaml` only) | Report it with the graph that produced it; a well-formed graph never triggers this. |
 | `E-YAML-IO` | the file cannot be opened or read (`cannot open '/nonexistent.yaml'`) | Check the path and permissions; `load_yaml_file` resolves it relative to the working directory. |

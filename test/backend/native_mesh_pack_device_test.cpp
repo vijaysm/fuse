@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: BSD-3-Clause
 // fuse::native::device::pack_to (include/fuse/backend/native/mesh_pack_device.hpp):
 // the Space-templated packing seam docs/dev/device-resident-arcs.md
 // names for native migration and halo. Cross-checked byte-for-byte

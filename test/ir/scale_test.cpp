@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: BSD-3-Clause
 // What the connection check decides must be what the plan contains.
 //
 // The checker (fuse/model/connect.hpp) looks at two field descriptions and

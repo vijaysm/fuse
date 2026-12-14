@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: BSD-3-Clause
 #pragma once
 
 /// Euler-Bernoulli beam, clamped at both ends, on its own structured FD grid:

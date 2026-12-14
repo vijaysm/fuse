@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: BSD-3-Clause
 // fuse::device::solve_mls_on_space (include/fuse/backend/mls_weights_device.hpp):
 // the Space-templated batched moment-matrix solve mls_weights.hpp's own
 // "WHY THIS FILE EXISTS" section describes, run on real fuse::search::

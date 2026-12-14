@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: BSD-3-Clause
 // Direct, component-level
 // tests of DirichletHalf/NeumannHalfNative's own
 // fuse::ImplicitComponent/LinearizationToken wiring (reaction_diffusion_

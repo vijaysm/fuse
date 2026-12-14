@@ -1,7 +1,8 @@
 # Contributing to FUSE
 
 Thank you for improving FUSE. This page covers how to build and test a change, the rules a change
-must satisfy, and how to submit it.
+must satisfy, and how to submit it. [AGENTS.md](AGENTS.md) condenses the same rules, with the build,
+test and CI details, into one page for contributors and coding agents.
 
 ## Learn by example
 
@@ -46,9 +47,11 @@ python3 tools/check-layering.py
 python3 tools/check-physics-kit-naming.py
 python3 tools/check-invariants.py
 python3 tools/check-ascii.py
+python3 tools/check-spdx.py
 python3 tools/check-throws-labels.py
 python3 tools/verify-import.py
 python3 tools/mutate.py --check-anchors
+python3 tools/gen-abi.py --check
 ```
 
 Then the tests, and the documentation build, in which a warning is an error:
@@ -85,8 +88,10 @@ both linear-algebra backends. A pull request needs a green run.
 - **Tests prove something.** A test should fail if the behaviour it names is broken. For a change
   to a checked operator, add evidence with `tools/mutate.py` as described in
   [docs/dev/testing.md](docs/dev/testing.md).
-- **Licence.** New files are BSD 3-Clause, like the rest of the repository. Do not add code under an
-  incompatible licence, and list any new third-party component in `THIRD-PARTY-NOTICES.md`.
+- **Licence.** New files are BSD 3-Clause, like the rest of the repository, and start with
+  `SPDX-License-Identifier: BSD-3-Clause` (`python3 tools/check-spdx.py --fix` adds it). Do not add
+  code under an incompatible licence, and list any new third-party component in
+  `THIRD-PARTY-NOTICES.md`.
 
 ## Adding an example
 

@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: BSD-3-Clause
 // DistSparseMatrix at tier 0. The periodic 5-point Laplacian and the
 // random nonsymmetric matrix both run under an in-process "fake"
 // two-partition split -- the same FakePeerExchanger device

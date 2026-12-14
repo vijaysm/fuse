@@ -1,3 +1,4 @@
+! SPDX-License-Identifier: BSD-3-Clause
 ! Pure-Fortran install-tree consumer for the participant ABI
 ! (build-evidence/abi-matrix.toml, ABI-FORTRAN-CONSUMER), modelled on
 ! test/abi/install_consumer/main.c (the C sibling). Links ONLY

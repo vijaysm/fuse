@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: BSD-3-Clause
 // ABI-EXACT-TIME, ABI-EXCEPTION-CONTAINMENT (build-evidence/abi-matrix.toml),
 // plus an end-to-end lifecycle smoke test that checks an actual transferred
 // VALUE, not just status codes -- the thing the status-code tests alone

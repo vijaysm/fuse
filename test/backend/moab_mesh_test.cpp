@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: BSD-3-Clause
 #include <gtest/gtest.h>
 
 // Before the #if: without this the macro is undefined, the preprocessor reads

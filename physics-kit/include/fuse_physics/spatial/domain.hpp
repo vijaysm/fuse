@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: BSD-3-Clause
 #pragma once
 
 /// A box-shaped computational domain descriptor, adapted from KARMA's
@@ -20,7 +21,6 @@
 /// (physics-kit/test/spatial_domain_test.cpp) actually triggering it --
 /// a refusal counts as verified only when a test makes it fire.
 
-#include <stdexcept>
 
 namespace fuse::physics::spatial {
 

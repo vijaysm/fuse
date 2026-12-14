@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: BSD-3-Clause
 # Standalone consumer project for ABI-C-CONSUMER's install/find_package()
 # smoke test -- NOT part of the main superbuild, the same way
 # test/install_consumer/CMakeLists.txt (fuse::base's own install check)

@@ -75,6 +75,7 @@ The options below are independent of the ladder:
 | `FUSE_FP_REPRODUCIBLE` | ON | `-ffp-contract=off` on every target ([below](#floating-point-reproducibility-vs-speed)) |
 | `FUSE_ALLOW_FETCH` | OFF | Build a pinned copy of any base dependency that is not installed |
 | `FUSE_FETCHED_KOKKOS_SHARED` | ON | Build a fetched Kokkos as shared libraries |
+| `FUSE_FETCH_BUNDLED` | ON | Build a pinned copy of yaml-cpp or ArborX when one is not installed; OFF makes a missing one a configure error ([below](#how-dependencies-are-resolved)) |
 | `FUSE_ENABLE_CONNECT_ACCEPT` | probed | Independently launched multi-executable mode ([below](#the-acceptconnect-launch-mode-is-probed)) |
 | `FUSE_MPI_DYNAMIC_PROBE_RUNS`, `FUSE_MPI_DYNAMIC_PROBE_TIMEOUT` | 6, 20 | How hard that probe tries |
 | `Kokkos_ENABLE_OPENMP`, `Kokkos_ENABLE_SERIAL`, ... | Kokkos' own | Execution spaces, when Kokkos is fetched; an installed Kokkos has already decided |
@@ -91,10 +92,35 @@ cmake --preset tier0-release && cmake --build --preset tier0-release && ctest --
 cmake --preset tier1         && cmake --build --preset tier1         && ctest --preset tier1
 ```
 
-All presets inherit one hidden preset, `_machine`, which holds the install prefixes
-(`CMAKE_PREFIX_PATH`, `MOAB_DIR`, and so on) for one machine. Edit that one entry for yours, or leave
-the presets alone and pass the same variables on the command line. Presets that need an installed
-Kokkos expect it under `CMAKE_PREFIX_PATH`; they do not fetch.
+The tracked presets hold no machine paths. Presets that need an installed Kokkos expect it under
+`CMAKE_PREFIX_PATH`; they do not fetch. Either export `CMAKE_PREFIX_PATH` before running
+`cmake --preset`, or keep your prefixes in a `CMakeUserPresets.json` next to `CMakePresets.json`.
+Git ignores that file, and CMake reads it alongside the tracked one:
+
+```json
+{
+  "version": 6,
+  "configurePresets": [
+    {
+      "name": "my-tier2",
+      "inherits": "tier2",
+      "binaryDir": "${sourceDir}/build-my-tier2",
+      "cacheVariables": {
+        "CMAKE_PREFIX_PATH": "/opt/kokkos;/opt/mpich;/opt/moab",
+        "MOAB_DIR": "/opt/moab/lib/cmake/MOAB",
+        "FUSE_MOAB_MESHFILES": "/path/to/moab/MeshFiles/unittest"
+      }
+    }
+  ],
+  "buildPresets": [ { "name": "my-tier2", "configurePreset": "my-tier2" } ],
+  "testPresets": [
+    { "name": "my-tier2", "configurePreset": "my-tier2", "output": { "outputOnFailure": true } }
+  ]
+}
+```
+
+A Kokkos built with CUDA also needs `"environment": { "OMPI_CXX": "/opt/kokkos/bin/nvcc_wrapper" }`
+(or `MPICH_CXX` for MPICH) in that preset, so that `mpicxx` compiles through `nvcc_wrapper`.
 
 Two test presets, `tier0-quick` and `all-quick`, skip the slowest tests (see
 [Running the tests](#running-the-tests)).
@@ -176,9 +202,13 @@ Every configure writes `fuse-resolved-dependencies.txt` into the build directory
 dependency whether it was found (with version and location) or fetched. Keep it with any result you
 publish: a build that cannot say which versions it used cannot reproduce its own output.
 
-yaml-cpp is fetched at a pinned version by default (an installed yaml-cpp is still found first). It
-carries no machine-specific tuning and is linked privately, so it never reaches your include path. MOAB and PETSc are found only, never fetched: they are large builds whose index
-size, debug or optimised mode and MPI must match the rest of your stack.
+yaml-cpp and ArborX are fetched at pinned versions when they are not installed, whatever
+`FUSE_ALLOW_FETCH` says (an installed copy is still found first). None of them carries
+machine-specific tuning, and yaml-cpp is linked privately, so it never reaches your include path. A
+distribution or offline build that must not reach the network passes `-DFUSE_FETCH_BUNDLED=OFF`;
+then a missing one is a configure error that names it. MOAB and PETSc are found only, never fetched:
+they are large builds whose index size, debug or optimised mode and MPI must match the rest of your
+stack.
 
 ### Two Kokkos installs on one machine
 
@@ -220,6 +250,10 @@ cmake -S . -B build -DFUSE_ENABLE_MPI=ON -DFUSE_MPI_DYNAMIC_PROBE_RUNS=3 -DFUSE_
 - If the probe cannot run at all (typically a login node where `mpiexec` needs an allocation), the
   mode stays enabled and every test reports for itself.
 
+See [](multiple-executables.md#which-mpi-this-depends-on) for the specific MPI builds measured so
+far, including one (Cray MPICH on a Slingshot interconnect) where `MPI_Comm_accept` segfaults
+outright rather than merely hanging -- the probe above catches that too, the same way.
+
 The launcher-style MPMD mode needs only `MPI_APPNUM`, which every MPI provides, and is never gated by
 this probe.
 
@@ -242,6 +276,7 @@ Tests carry labels, so you can select a group:
 | `mpi`, `parallel` | Multi-rank tests, run under `mpiexec` at several rank counts |
 | `moab`, `lowfive` | Tests that need that dependency |
 | `throws` | Tests that assert an exception is raised; excluded when `FUSE_ENABLE_EXCEPTIONS=OFF` |
+| `install` | `install.consumer_find_package`, below |
 | `bench` | Benchmarks |
 | `device` | The device-space twin of each runner test, present only with a device Kokkos backend |
 | `<layer>` | One layer's tests, for example `schedule` or `backend` |
@@ -263,13 +298,40 @@ target_link_libraries(my_coupling PRIVATE fuse::runtime fuse::backend)
 ```
 
 Link only the layers you use: `fuse::model` to describe a coupling, `fuse::runtime` to run one,
-`fuse::backend` for meshes and remap, `fuse::abi` for the C interface. The optional physics-kit
+`fuse::backend` for meshes and remap, `fuse::abi` for the C interface.
+
+:::{note}
+`fuse::restart_io` ([](restart.md)) is not currently among the targets `install(EXPORT)`s
+(`src/CMakeLists.txt`'s `FUSE_INSTALL_TARGETS` list): restart-to-disk is reachable from the build
+tree, but `find_package(fuse-coupler CONFIG REQUIRED)` against an installed prefix does not expose
+it. A consumer that needs restart-to-disk currently has to build against FUSE's own build tree
+rather than an install.
+:::
+
+The optional physics-kit
 component ([](physics-kit.md)) is requested by name, `find_package(fuse-coupler CONFIG REQUIRED COMPONENTS physics_kit)`,
 and linked as `fuse::physics_kit`; the request fails at configure time against an install built with
 `FUSE_ENABLE_PHYSICS_KIT=OFF`. Your project must find the same
 Kokkos and fmt that FUSE was built against; the package configuration does this for you when both
 ship a CMake config. MPI and MOAB are required by a consumer only when FUSE was built with them, and a
 consumer of a MOAB build needs MOAB at the same path.
+
+### The install smoke test forwards this build's own compilers
+
+`ctest --test-dir build -L install` (one row, `install.consumer_find_package`,
+`test/install_consumer/run-smoke-test.cmake`) installs the build into a scratch prefix, then
+configures and builds a second, independent CMake project against it with `find_package(fuse-coupler
+CONFIG REQUIRED)`, the same way your own project would. This is the check that the installed package
+is actually consumable, not just that the library itself compiled.
+
+That nested configure must use the identical C, C++ and (when enabled) Fortran compiler this build
+used, not whatever `cmake` would pick by default for the invoking shell: on a machine where the
+default `c++` predates C++20 (for example a Cray system's `/usr/bin/c++`, GCC 7.5, when the real
+build used the vendor `CC` wrapper), an unforwarded nested configure fails the consumer's
+`cxx_std_20` requirement even though the installed package it is linking against is fine. The test
+forwards `CMAKE_C_COMPILER`/`CMAKE_CXX_COMPILER` (and `CMAKE_Fortran_COMPILER`, only when this
+configure actually enabled Fortran) to the nested configure the same way it already forwards
+`CMAKE_PREFIX_PATH`, so the smoke test always exercises this build's own toolchain.
 
 ## See also
 

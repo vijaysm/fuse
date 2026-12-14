@@ -184,6 +184,22 @@ GMRES solvers). Building against an installed FUSE looks like any other consumer
 ([](quickstart.md#includes-linking-and-kokkos)); Kokkos must be initialised, as in every FUSE
 program.
 
+**Measured temporal order.** The figure below runs a fixed-step `DirkIntegrator<double>` on
+`esdirk324l2sa_tableau()` and a fixed-step `RosenbrockIntegrator<double>` on `ros3p_tableau()`
+(both nominal order 3) against the nonlinear scalar ODE `y' = -y^2`, `y(0) = 1`, exact
+`y(t) = 1/(1 + t)`, with the error measured directly against that exact solution at `t = 1`. The
+third curve is physics-kit's own Crank-Nicolson transient (one `crank_nicolson_step()` per step,
+[](physics-kit.md)), order 2, measured by self-convergence on one mesh rather than against an
+exact solution (its own figure caption below has the reason). Both DIRK and Rosenbrock approach
+their nominal slope of 3 as `dt` shrinks; the measured rate goes from 2.86 to 2.99 over the six
+step sizes plotted.
+
+![Measured temporal order: DIRK, Rosenbrock, physics-kit Crank-Nicolson](figures/solvers-temporal-order.png)
+
+*esdirk324l2sa_tableau() and ros3p_tableau(), y' = -y^2 with error measured directly against the
+exact solution; physics_kit_crank_nicolson measured by self-convergence, same data as
+[](physics-kit.md)'s own figure.*
+
 ## Adaptive step control
 
 An integrator built with an `EmbeddedController` computes the embedded error estimate of its

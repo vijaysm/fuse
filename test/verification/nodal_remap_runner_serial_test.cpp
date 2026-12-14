@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: BSD-3-Clause
 // The one-rank case of test/parallel/nodal_remap_runner_test.cpp, without MPI.
 //
 // That file is registered only under FUSE_ENABLE_MPI, and its `.1` case failed

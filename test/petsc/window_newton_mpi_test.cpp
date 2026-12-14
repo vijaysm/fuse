@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: BSD-3-Clause
 // Window Newton over the region's REAL
 // participant ranks, PETSc substrate. Its OWN dedicated binary, not
 // appended to test/parallel/window_newton_mpi_test.cpp, for the SAME

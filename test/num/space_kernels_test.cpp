@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: BSD-3-Clause
 // The per-step kernels on EVERY execution space the build enabled, each
 // checked against the plain-loop form in fuse/num/kernels.hpp as the oracle.
 //

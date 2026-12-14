@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: BSD-3-Clause
 # Driver for the "abi.fortran_exports" ctest entry. ctest's add_test COMMAND
 # runs one program; a `cmake -P` script is that program here, the same
 # pattern test/install_consumer/run-smoke-test.cmake uses for a check that is

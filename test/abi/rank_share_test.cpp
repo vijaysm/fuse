@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: BSD-3-Clause
 // Tier-0, MPI-free tests of the pure
 // arithmetic src/abi/provider_adapter.cpp's register_fields() uses to
 // size a multi-rank component's own registration per-position -- see

@@ -94,7 +94,7 @@ periods run: 2
 
 Expected output (exact digits can vary by platform). Step 0 reads zeros because an explicit channel
 delivers the previous period's value; step 1 reads the mean of `source`'s two sub-steps at
-t = 1/2 and t = 1, which is 0.75 · (1 + 2 + 3 + 4).
+t = 1/2 and t = 1, which is 0.75 * (1 + 2 + 3 + 4).
 
 ## `StepContext`
 
@@ -236,7 +236,7 @@ How many entities a field has is decided from the field's discretisation and ord
 |---|---|---|
 | `Discretization::FV` (default), or `DiscontinuousGLL` with `order = 0` | cell | the region's entity count |
 | `ContinuousGLL` with `order = 1` | vertex | the whole mesh's vertex count |
-| anything else | — | refused, `E-EXTENT-DISC` |
+| anything else | -- | refused, `E-EXTENT-DISC` |
 
 A nodal field on a named entity subset is refused with `E-EXTENT-REGION`, and one region carrying
 both a cell field and a nodal field is refused with `E-EXTENT-MIXED`. On a distributed mesh the
@@ -357,7 +357,7 @@ class Relax final : public fuse::Component {
 ```
 
 Two instances, `A` providing `a` and requiring `b_in`, `B` providing `b` and requiring `a_in`,
-form the fixed-point problem a = ½b + 1, b = ½a + 1 whose solution is a = b = 2. Both channels go
+form the fixed-point problem a = (1/2)b + 1, b = (1/2)a + 1 whose solution is a = b = 2. Both channels go
 into one iteration region (one of them lagged, as every cycle must be), measured with
 `Converged::Relative(1e-10, "a")` and `"b"`, Picard iteration (`AccelKind::None`), 100 sweeps at
 most. One period prints:
@@ -386,13 +386,13 @@ in-memory and lives within one process; restart to disk is a separate mechanism 
 | Bit | Constant | Claim |
 |---|---|---|
 | 0 | `kCapabilityRollback` | `save_state()` / `restore_state()` are a real pair |
-| 1–2 | determinism field (`kCapabilityDeterminismMask`) | 0 undeclared, 1 `Bitwise`, 2 `RunToRun`, 3 `Nondeterministic` |
+| 1--2 | determinism field (`kCapabilityDeterminismMask`) | 0 undeclared, 1 `Bitwise`, 2 `RunToRun`, 3 `Nondeterministic` |
 | 3 | `kCapabilityHiddenState` | `advance()` mutates state that was never registered |
 | 4 | `kCapabilityResidual` | `implicit()` returns an `ImplicitComponent` whose `evaluate_residual()` works |
 | 5 | `kCapabilityLinearization` | the `LinearizationToken` from `linearization()` is usable |
 | 6 | `kCapabilityRestartFormA` | `write_restart()` / `read_restart()` are implemented |
 | 7 | `kCapabilityRestartFormB` | the restart blob methods are implemented |
-| 8–63 | `kCapabilityReservedMask` | reserved, must be zero |
+| 8--63 | `kCapabilityReservedMask` | reserved, must be zero |
 
 `fuse::make_capabilities(bool rollback, DeterminismLevel, bool hidden_state)` builds the first three
 fields; OR the remaining constants onto it:
@@ -449,7 +449,7 @@ class ImplicitComponent {
 
 `evaluate_residual()` writes G_i(x): the values this component would `Provide` at `ctx.t_end` given
 the `Requires` values in `interface_in`. It returns G_i alone; the Runner forms the residual
-F(x) = x − G(x) itself. `interface_in` is this component's own slice of the region's stacked
+F(x) = x - G(x) itself. `interface_in` is this component's own slice of the region's stacked
 interface vector (the lengths of its `Requires` fields in the region, concatenated) and
 `residual_out` the lengths of its `Provides` fields; the two need not be equal. The call must not
 mutate any state `save_state()` would capture, and must return bit-identical output for identical
@@ -465,8 +465,8 @@ A token implements, on this component's own block only:
 | Method | Contract |
 |---|---|
 | `apply_jacobian(x, y)` | y = J x, `x.size() == cols()`, `y.size() == rows()` |
-| `apply_jacobian_transpose(x, y)` | y = Jᵀ x; may return an error if the block has no meaningful transpose |
-| `apply_preconditioner(r, z)` | z ≈ M⁻¹ r for the diagonal block; the identity is always legal |
+| `apply_jacobian_transpose(x, y)` | y = J^T x; may return an error if the block has no meaningful transpose |
+| `apply_preconditioner(r, z)` | z ~= M^-1 r for the diagonal block; the identity is always legal |
 | `rows()`, `cols()` | checked against the region's block sizes, `E-NEWTON-SHAPE` on disagreement |
 | `signature()` | changes whenever the linearisation point moves |
 

@@ -59,12 +59,10 @@ set(KARMA_SOURCES
   numerics/fe/karma_fe_base.C
   numerics/fe/karma_geometry_map.C
   numerics/fe/karma_reference_topology.C
-	numerics/algebra/linear_algebra_factory.C
   numerics/algebra/petsc_native_scatter.C
 	numerics/algebra/petsc_block_matrix.C
 	numerics/algebra/petsc_block_vector.C
 	numerics/linear/preconditioner/petsc_block_preconditioner.C
-	numerics/spatial/karma_domain.C
 	numerics/spatial/karma_mesh.C
 
 	numerics/temporal/backward_euler.C

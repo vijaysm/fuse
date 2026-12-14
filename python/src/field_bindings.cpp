@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: BSD-3-Clause
 // fuse.FieldRegistry binding. The implementation (ArrayView/inspect_array/numpy_view/
 // KeepAlive/PyFieldRegistry) lives in field_registry.hpp, shared with
 // component_bindings.cpp's ForwardingComponent.

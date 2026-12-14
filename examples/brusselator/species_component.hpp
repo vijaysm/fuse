@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: BSD-3-Clause
 #pragma once
 
 /// U and V as `fuse::Component`s, driven by `fuse::WindowCoupler`

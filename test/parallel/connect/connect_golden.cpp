@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: BSD-3-Clause
 // Tier-0, MPI-free golden generator for test/parallel/connect's
 // identity field transfer. Run BY A HUMAN (same convention as
 // tools/src/write_golden_descriptor.cpp), not by a test:

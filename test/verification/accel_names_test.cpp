@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: BSD-3-Clause
 // The examples' shared `--accel` name table (examples/common/accel_names.hpp).
 //
 // Three properties, each with a mutation row in

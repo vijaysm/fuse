@@ -9,19 +9,13 @@
     {
       "name": "_machine",
       "hidden": true,
-      "displayName": "Prefixes for this machine",
-      "description": "Where the installed dependencies live. Edit this ONE preset on another machine; the tiers below inherit it. Kokkos is required at every tier and is machine-optimised, which is why nothing is fetched by default.",
+      "displayName": "Common settings",
+      "description": "Holds nothing machine-specific. Point CMake at installed dependencies with the CMAKE_PREFIX_PATH environment variable, or with a CMakeUserPresets.json that inherits a tier preset (docs/user/build.md). Kokkos is required at every tier and is machine-optimised, which is why nothing is fetched by default.",
       "generator": "Unix Makefiles",
       "binaryDir": "${sourceDir}/build-${presetName}",
-      "environment": {
-        "OMPI_CXX": "/opt/kokkos/bin/nvcc_wrapper"
-      },
       "cacheVariables": {
         "CMAKE_EXPORT_COMPILE_COMMANDS": "ON",
-        "CMAKE_PREFIX_PATH": "/opt/kokkos;/opt/kokkos-kernels;/opt/homebrew;/opt/mpich;/opt/petsc/download-moab;/opt/hdf5",
-        "FUSE_BUILD_UPSTREAM_KARMA": "OFF",
-        "MOAB_DIR": "/opt/petsc/download-moab/lib/cmake/MOAB",
-        "FUSE_MOAB_MESHFILES": "/Users/mahadevan/Code/sigma/moab/MeshFiles/unittest"
+        "FUSE_BUILD_UPSTREAM_KARMA": "OFF"
       }
     },
     {
@@ -73,7 +67,7 @@
       "name": "tier2",
       "inherits": "tier1",
       "displayName": "Tier 2 - + MOAB",
-      "description": "Adds the MOAB mesh backend and its 38-case suite. Requires tier 1: the ladder refuses MOAB without MPI. TempestRemap is picked up automatically when the MOAB found was built with it.",
+      "description": "Adds the MOAB mesh backend and its test suite. Requires tier 1: the ladder refuses MOAB without MPI. TempestRemap is picked up automatically when the MOAB found was built with it.",
       "cacheVariables": {
         "FUSE_ENABLE_MOAB": "ON"
       }
@@ -82,7 +76,7 @@
       "name": "tier3",
       "inherits": "tier2",
       "displayName": "Tier 3 - + PETSc",
-      "description": "Adds the implicit/monolithic solver path. Configures today; the solver plugin is not yet written.",
+      "description": "Adds the PETSc solver plugin for the implicit and monolithic paths.",
       "cacheVariables": {
         "FUSE_ENABLE_PETSC": "ON"
       }
@@ -91,10 +85,7 @@
       "name": "all",
       "inherits": "tier3",
       "displayName": "All features - MPI, MOAB with TempestRemap, PETSc",
-      "description": "Every tier in one build dir (build-all). PETSc AND MOAB come from /opt/petsc/download-moab (PETSc 3.25 with MOAB 5.6.0, HDF5; gcc 16.2.0) -- the designated prefix; the other PETSc and MOAB installs on this machine are older. That MOAB has no TempestRemap, so the high-order spherical remap method refuses at run time; the registered row set is identical (299) to the /opt/moab-tempest configuration. Its config does not export its dependencies' headers, so FuseDependencies.cmake recovers <PKG>_DIR/include per MOAB_USE_<PKG>.",
-      "environment": {
-        "PKG_CONFIG_PATH": "/opt/petsc/download-moab/lib/pkgconfig"
-      }
+      "description": "Every tier in one build dir (build-all). PETSc and MOAB may come from one prefix (PETSc's --download-moab); TempestRemap is used when the MOAB found was built with it, otherwise the high-order spherical remap refuses at run time."
     }
   ],
   "buildPresets": [

@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: BSD-3-Clause
 // src/search/mesh_adapter_device.cpp -- element_boxes_device_resident
 // (include/fuse/search/mesh_adapter.hpp): the device-resident counterpart
 // of element_boxes, over a simplex CSR already resident in

@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: BSD-3-Clause
 // physics.linear_layer -- the consistent mass
 // matrix's own projection solve, through fuse::linalg::pcg +
 // fuse::linalg::JacobiPreconditioner, over AlgebraicSystem's own

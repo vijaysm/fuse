@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: BSD-3-Clause
 #pragma once
 
 /// The elementwise kernels the reverse sweep (src/runtime/runner_adjoint.cpp,

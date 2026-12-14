@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: BSD-3-Clause
 #include "fuse/restart_io/hdf5_restart_io.hpp"
 
 #include <hdf5.h>

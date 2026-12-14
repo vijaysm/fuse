@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: BSD-3-Clause
 # fuse_probe_mpi_gpu_aware(<out-var>) -- sets <out-var> to 1 if the MPI
 # library this build links reports CUDA- or HIP-aware buffers (the
 # OpenMPI/MPICH `MPIX_CUDA_AWARE_SUPPORT` / `MPIX_ROCM_AWARE_SUPPORT`

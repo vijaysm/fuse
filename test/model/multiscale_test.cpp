@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: BSD-3-Clause
 // A deliberate refusal counts as verified only when a test makes the refusal
 // fire (docs/dev/testing.md, the five states). These are those tests: every
 // declared-but-unimplemented entry point is called and asserted to refuse with

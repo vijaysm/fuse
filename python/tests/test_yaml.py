@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: BSD-3-Clause
 """YAML round trips, split out from test_graph.py as its own file.
 
 New relative to upstream: a Newton-configured implicit coupling group must round-trip through

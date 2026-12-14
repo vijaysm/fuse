@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: BSD-3-Clause
 #pragma once
 
 // FUSE_COLLECTIVE_TRACE=1 is an off-by-default, per-rank diagnostic for the

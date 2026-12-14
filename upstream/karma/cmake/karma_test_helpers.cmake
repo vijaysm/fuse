@@ -134,12 +134,10 @@ set(KARMA_REFUSAL_ASSERTING_TARGETS
     karma_advection_flux_test
     karma_algebraic_system_test
     karma_assembly_test
-    karma_basis_test
     karma_boundary_condition_test
     karma_diffusion_assembly_test
     karma_fe_face_test
     karma_fe_test
-    karma_geometry_test
     karma_gray_scott_model_test
     karma_mass_assembly_test
     karma_mesh_test

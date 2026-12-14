@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: BSD-3-Clause
 // physics.spatial_domain -- ported from KARMA's karma_domain.h/.C, proving
 // the fix (domain.hpp's own header comment: the upstream assert was
 // vacuous and never fired) as a real, firing refusal.
@@ -5,6 +6,8 @@
 #include "fuse_physics/spatial/domain.hpp"
 
 #include <gtest/gtest.h>
+
+#include "fuse/base/error.hpp"
 #include <stdexcept>
 
 namespace {
@@ -39,9 +42,9 @@ TEST(SpatialDomainTest, PerAxisSymmetryFlagsAreIndependent) {
 // Hexagon and Unstructured must refuse construction (the upstream
 // assert's INTENDED condition, not the vacuous OR it actually wrote).
 TEST(SpatialDomainTest, RefusesUnsupportedShapes) {
-  EXPECT_THROW(Domain(2, Shape::Hexagon, 1.0, 1.0, 0.0, true), std::invalid_argument);
-  EXPECT_THROW(Domain(3, Shape::Unstructured, 1.0, 1.0, 1.0, true), std::invalid_argument);
-  EXPECT_THROW(Domain(2, Shape::Hexagon, 1.0, 1.0, 0.0, true, true, true), std::invalid_argument);
+  EXPECT_THROW(Domain(2, Shape::Hexagon, 1.0, 1.0, 0.0, true), fuse::InvalidArgument);
+  EXPECT_THROW(Domain(3, Shape::Unstructured, 1.0, 1.0, 1.0, true), fuse::InvalidArgument);
+  EXPECT_THROW(Domain(2, Shape::Hexagon, 1.0, 1.0, 0.0, true, true, true), fuse::InvalidArgument);
 }
 
 }  // namespace

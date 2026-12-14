@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: BSD-3-Clause
 // Regenerates a frozen descriptor golden file. Run BY A HUMAN, deliberately,
 // when kGraphVersion is bumped -- never by a test, and never in CI: a golden
 // file a test can rewrite is not a golden file.

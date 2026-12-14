@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: BSD-3-Clause
 // The configured least-squares backend against the built-in factorisation.
 //
 // WHAT IS AND IS NOT CHECKED. These are floating-point factorisations of

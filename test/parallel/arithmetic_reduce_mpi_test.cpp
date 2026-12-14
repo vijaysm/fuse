@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: BSD-3-Clause
 // The ordered cross-rank sum of double-double and quad-double integrals
 // (src/runtime/arithmetic_reduce.hpp), at 1 to 5 ranks. Each rank contributes integrals built to defeat a
 // binary64 sum (terms of 1e6 that cancel across ranks and leave values of 1e-3

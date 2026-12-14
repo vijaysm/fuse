@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: BSD-3-Clause
 /// See include/fuse/restart_io/hdf5_restart_io_mpi.hpp's own header comment
 /// for the design and declared scope. This translation unit is compiled only
 /// under FUSE_ENABLE_MPI, for the SAME reason collective_check_mpi.cpp

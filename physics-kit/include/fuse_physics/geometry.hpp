@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: BSD-3-Clause
 #pragma once
 
 /// Small, fixed-size spatial vectors and 3x3 matrices for finite-element

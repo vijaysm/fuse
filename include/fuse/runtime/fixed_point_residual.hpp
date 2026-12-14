@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: BSD-3-Clause
 #pragma once
 
 /// The Newton-Krylov seam: the coupled fixed-point residual over one

@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: BSD-3-Clause
 // test/linalg/schur_slab_unavailable_test.cpp 
 //
 // src/linalg/schur_slab_unavailable.cpp is the TU this library compiles

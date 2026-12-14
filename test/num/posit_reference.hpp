@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: BSD-3-Clause
 // The definition of the posit format, read one bit at a time, for the tests of
 // fuse::num::posit (posit_test.cpp, posit_universal_test.cpp). Nothing here uses the
 // type's own decoding.

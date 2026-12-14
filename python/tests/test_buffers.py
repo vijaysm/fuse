@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: BSD-3-Clause
 """The NumPy buffer contract, transplanted from upstream soma's test_buffers.py.
 
 fuse::FieldRegistry never owns field storage (fuse/field/field_ref.hpp's own LIFETIME

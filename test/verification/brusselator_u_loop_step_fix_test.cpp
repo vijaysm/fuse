@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: BSD-3-Clause
 // Companion to
 // brusselator_period_rollover_test.cpp's own TEST, which mirrors
 // `u_loop_step()`'s/`v_loop_step()`'s zeroing logic VERBATIM in a

@@ -1,0 +1,42 @@
+# Mutations for the new straddle-handling logic (issue #10):
+# WindowCoupler::create()'s removed refusals, pad_provider_trajectories()'s
+# generalization to the earliest pending straddle_window_start, its real
+# anchor-sample push, and resolve_pending_straddles()'s SEGFAULT guard
+# (src/runtime/window_coupler.cpp). Area follows the existing convention
+# for this file (see build-evidence/mutations/window-runner.toml and
+# build-evidence/mutations/transport-runtime.toml, both "runtime/window_coupler").
+
+[[mutation]]
+id = "window-coupler-pad-trajectories-skips-the-real-anchor-sample"
+area = "runtime/window_coupler"
+describes = "pad_provider_trajectories()'s push of a real extrapolated anchor sample at `lo` (the earliest pending member's straddle_window_start) is disabled whenever padding is actually needed -- reproducing the exact defect this fix closes: Waveform::integrate's own notion of \"inside the support\" is the range the PUSHED samples cover, not the bound reset() declares, so a query starting at `lo` with no anchor pushed there throws E-WF-SUPPORT. Killed by TwoFixedMembersBothStraddlingRunsWithoutThrowing (asserts finite results, no throw) and TwoFixedMembersBothStraddlingConvergesAtOrderOne (the same configuration, run across 9 refinement levels)."
+file = "src/runtime/window_coupler.cpp"
+old = "      if (needs_pad && !pst.history[e].empty()) {"
+new = "      if (false && needs_pad && !pst.history[e].empty()) {"
+target = "fuse_runtime_window_coupler_test"
+test = "runtime.window_coupler"
+
+[[mutation]]
+id = "window-coupler-pad-trajectories-reverts-to-flat-t0-padding"
+area = "runtime/window_coupler"
+describes = "pad_provider_trajectories()'s generalization to the EARLIEST pending member's own straddle_window_start (not just t0) is reverted: the loop that lowers `earliest` below `t0` when some member has itself been straddling for 2+ consecutive windows is deleted, so `earliest` stays `t0` unconditionally -- reproducing the single-level padding bug c3639882 fixed (insufficient for a multi-window gap). Killed by TwoFixedMembersBothStraddlingConvergesAtOrderOne, which exercises exactly the doubly-compounded (both members continuously straddling the SAME window) scenario this generalization targets."
+file = "src/runtime/window_coupler.cpp"
+old = """  Rational earliest = t0;
+  for (const MemberState& s : state_) {
+    if (s.straddle_pending && s.straddle_window_start < earliest) {
+      earliest = s.straddle_window_start;
+    }
+  }"""
+new = """  Rational earliest = t0;"""
+target = "fuse_runtime_window_coupler_test"
+test = "runtime.window_coupler"
+
+[[mutation]]
+id = "window-coupler-resolve-straddles-rebuilds-snapshot-unconditionally"
+area = "runtime/window_coupler"
+describes = "resolve_pending_straddles()'s any_pending guard is disabled, so pad_provider_trajectories() runs even when NOTHING straddled this window -- reproducing the exact SEGFAULT ee65fe58 fixed: on window 0 (and any other window where every member's straddle_pending is false), last_window_waveform has not been populated yet, and pad_provider_trajectories() unconditionally dereferences it. Killed broadly: every test in this binary exercises at least one window where nothing straddles (most exercise window 0 specifically), so this crashes the whole process rather than failing one assertion."
+file = "src/runtime/window_coupler.cpp"
+old = "  if (!any_pending) return Result<void>::success();"
+new = "  if (false) return Result<void>::success();"
+target = "fuse_runtime_window_coupler_test"
+test = "runtime.window_coupler"

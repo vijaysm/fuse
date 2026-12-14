@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: BSD-3-Clause
 // The native simplicial mesh: the two dimensions, the codimension rules, and
 // the measures. Every expected value here is a closed-form area or volume, so
 // a failure points at the geometry code rather than at a tolerance.

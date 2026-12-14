@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: BSD-3-Clause
 # tools/check-mpi-dynamic-cache.cmake -- run as `cmake -P`: every branch of the
 # decisions in cmake/FuseMpiDynamic.cmake, on plain values, with no MPI and no
 # probe run. Exit status 0 when every row of every table agrees.

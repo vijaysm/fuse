@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: BSD-3-Clause
 // Single-rank/null-communicator proof, primitive level (the Runner-level half
 // is a base-build-configuration Runner test): this file exercises
 // `fuse::build_distributed_interp_rows`/`apply_distributed_H`/

@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: BSD-3-Clause
 // physics.steady_reaction_diffusion_mms --
 // the AlgebraicSystem's own residual, assembled from element_transient_
 // reaction_diffusion in STEADY FORM, exposed as the fuse::num::solve

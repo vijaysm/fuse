@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: BSD-3-Clause
 // DistVector at tier 0: a one-rank build (no MPI at all) against a plain
 // vector, and a "fake" two-partition split of a single GLOBAL vector held
 // entirely inside this one process -- two DistVectors, each the size of

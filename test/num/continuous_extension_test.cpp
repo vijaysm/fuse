@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: BSD-3-Clause
 // Dense output: the cubic Hermite interpolant (a deviation from DOPRI5's own
 // method-specific quartic; see continuous_extension.hpp's own top comment),
 // DOPRI5's own quartic (Dopri5QuarticExtension, Hairer's own dopri5.f) and

@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: BSD-3-Clause
 // src/linalg/mpi_gpu_aware.cpp -- the shared GPU-aware MPI probe.
 //
 // `fuse::native::mpi_is_gpu_aware()` (src/backend/native_migration.cpp) and

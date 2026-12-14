@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: BSD-3-Clause
 #pragma once
 
 // The dataset-name <-> field mapping Demo B (examples/demo_b) needs,

@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: BSD-3-Clause
 #pragma once
 
 /// One Gray-Scott species (U or V) as a `fuse::Component`, driven by

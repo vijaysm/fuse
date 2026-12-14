@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: BSD-3-Clause
 // fuse::petsc::ensure_initialized()/finalize_if_owned() -- the ONE PETSc
 // ownership branch this environment can reach (fuse/petsc/token.hpp's own
 // header comment on why only one): nothing in this tier-0 process (no

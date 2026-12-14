@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: BSD-3-Clause
 // SubStepClock (integrator.hpp): "a Rational time accumulator with a recorded
 // per-window quantum, last step clipped exactly" -- tested for the three properties
 // that names: the accumulator stays EXACT (Rational equality, never a tolerance), the

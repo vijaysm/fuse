@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: BSD-3-Clause
 // The error machinery, tested for the properties that make it an invariant
 // mechanism rather than a logging convenience.
 #include "fuse/base/error.hpp"

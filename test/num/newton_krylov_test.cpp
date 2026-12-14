@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: BSD-3-Clause
 // fuse::num::solve(), the native Jacobian-free Newton-Krylov coupler.
 //
 // WHAT EACH SECTION CHECKS, one per mechanism.
@@ -496,6 +497,16 @@ TEST(NewtonKrylovDivergence, FunctionErrorFiresWhenFReturnsAFailure) {
   Result<NewtonResult> r = solve(flaky, x, nullptr, nullptr, opt);
   ASSERT_TRUE(r.ok());
   EXPECT_EQ(r.value().status, NewtonStatus::DivergedFunctionError);
+  // `flaky`'s own second call (the one that actually fails) happens from
+  // inside the nonlinear loop -- the MFFD-perturbed evaluation `gmres()`
+  // triggers while building the matrix-free Jacobian action, surfaced
+  // through `gmres_result.error()` (src/num/newton_krylov.cpp) -- not the
+  // initial F(x0) evaluation, so this is a DIFFERENT propagation path
+  // than NewtonDirect.EvaluateResidualMutatingItsOwnProvidesStorageIs
+  // Refused (test/runtime/newton_direct_test.cpp) exercises, which fails
+  // on the very first call.
+  ASSERT_TRUE(r.value().function_error.has_value());
+  EXPECT_EQ(r.value().function_error->code, "E-TEST-FLAKY");
 }
 
 TEST(NewtonKrylovDivergence, ResidualGrowthFiresWhenBasicDampingOvershootsPastTheSaturatingTail) {

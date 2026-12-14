@@ -1,3 +1,4 @@
+! SPDX-License-Identifier: BSD-3-Clause
 ! The Fortran participant for
 ! component "V". PURE FORTRAN -- no C, no C++, anywhere in this file
 ! (a foreign code never touches C++). Uses ffuse

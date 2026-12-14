@@ -1,3 +1,4 @@
+! SPDX-License-Identifier: BSD-3-Clause
 ! abi.fortran_sizes (build-evidence/abi-matrix.toml, ABI-FORTRAN-SIZES): prints
 ! "name C_SIZEOF" for every ffuse derived type, in the order of
 ! test/abi/struct_sizes.golden, so cmake/.../compare_sizes.cmake can diff this

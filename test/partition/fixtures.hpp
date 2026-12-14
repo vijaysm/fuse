@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: BSD-3-Clause
 // test/partition/fixtures.hpp -- synthetic centroid/weight/gid generators
 // shared by the oracle-parity and mesh-adapter tests.
 //

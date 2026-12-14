@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: BSD-3-Clause
 # Driver for the "abi.install_consumer_fortran" ctest entry
 # (ABI-FORTRAN-CONSUMER, build-evidence/abi-matrix.toml). Modelled on
 # test/install_consumer/run-smoke-test.cmake: ctest's add_test COMMAND runs

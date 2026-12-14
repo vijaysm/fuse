@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: BSD-3-Clause
 // test/partition/rcb_mpi_test.cpp -- fuse::partition under a REAL mpiexec.
 //
 // NOT YET RUN: this environment cannot initialize MPI (mpiexec cannot bind a

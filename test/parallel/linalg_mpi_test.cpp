@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: BSD-3-Clause
 // Tier 1: fuse::linalg::make_mpi_reducer/
 // make_mpi_exchanger (src/linalg/comm_mpi.cpp) and the DistVector/
 // DistSparseMatrix operations built on them, over a REAL MPI_COMM_WORLD.

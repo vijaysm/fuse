@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: BSD-3-Clause */
 /* The C participant for
  * component "U". PURE C -- no C++ header, no C++ call, anywhere in this
  * file (a foreign code never touches C++).

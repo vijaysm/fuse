@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: BSD-3-Clause
 // n->m redistribution between two disjoint rank sets (spec Section 4.1).
 //
 // THE SHAPE OF THIS FILE IS DICTATED BY TWO CONSTRAINTS THAT PULL APART.

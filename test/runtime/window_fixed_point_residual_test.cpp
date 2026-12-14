@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: BSD-3-Clause
 /// Window Newton (newton-krylov.md Sec. 9.7's own test plan):
 /// `Runner::window_region_fixed_point_residual()` and
 /// `Runner::debug_window_member_snapshots()` -- the window-scoped seam's

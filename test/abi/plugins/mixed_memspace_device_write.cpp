@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: BSD-3-Clause
 /* The one piece of
  * test/abi/plugins/mixed_memspace_provider.c's own p_advance() that
  * needs C++ instead of C -- Kokkos has no C binding (test/abi/plugins/

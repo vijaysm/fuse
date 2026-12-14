@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: BSD-3-Clause */
 /* Minimal reproducer for the accept/connect/merge intermittency
  * (measured on a development machine, MPICH
  * 5.0.0a1, FI_PROVIDER="tcp;ofi_rxm" FI_TCP_IFACE=en0). No FUSE code: one

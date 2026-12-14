@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: BSD-3-Clause
 // build_lowfive_bindings() needs no HDF5, no LowFive and no MPI -- it is pure
 // CouplingGraph traversal, same
 // tier as everything in test/transport/lowfive_test.cpp, just split into

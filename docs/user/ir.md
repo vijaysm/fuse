@@ -61,8 +61,8 @@ in static single-assignment form: every arc has exactly one producer, `add_node(
 | `WindowAdvance` | One window member's advance across the window; no inputs, `attrs.window_import` names the arc it reads as metadata | each member of a window-scoped region | no |
 | `ExternalDelivery` | A transfer the application performs itself (LowFive); its input is an ordering edge only | a channel whose source field has `hdf5_path` | no |
 | `BuildRemapHalo` | Setup-time exchange of mesh geometry for a distributed remap; no inputs, no output, stamped `t=0` | each channel that may remap across ranks | no |
-| `Accelerate` | Declared, never emitted: acceleration is a property of the region, not a node | — | no |
-| `Map`, `Reduce`, `Closure` | Reserved for multiscale coupling; `schedule()` refuses them with `E-SCHED-MULTISCALE` ([](multiscale.md)) | — | yes |
+| `Accelerate` | Declared, never emitted: acceleration is a property of the region, not a node | -- | no |
+| `Map`, `Reduce`, `Closure` | Reserved for multiscale coupling; `schedule()` refuses them with `E-SCHED-MULTISCALE` ([](multiscale.md)) | -- | yes |
 
 `fuse::is_collective(OpKind)` returns the last column; `fuse::to_cstring(OpKind)` the name.
 
@@ -391,7 +391,7 @@ order check, window causality, region marking, and the `Epoch` guard.
 |---|---|---|
 | `E-SCHED-PERIOD` | A step does not divide the common period, or a tick is not representable as an exact 64-bit `Rational` | Use steps with a small common multiple; check for a denominator typo |
 | `E-SCHED-INTERVAL` | A step is not positive | Fix the component's `interval` |
-| `E-SCHED-EXPLODE` | More than `kMaxTimedNodes` (10⁶) node instances in one period | Steps are too far apart (1 against 1/1000000); use a window region or coarser ratios |
+| `E-SCHED-EXPLODE` | More than `kMaxTimedNodes` (10^6) node instances in one period | Steps are too far apart (1 against 1/1000000); use a window region or coarser ratios |
 | `E-SCHED-EXPAND` | The `ClockSet` was built from a different graph, a channel endpoint has no owner, or a node without a channel has no placement | Build `ClockSet{g}` from the same graph; `validate()` first |
 | `E-SCHED-SPACETIME` | `accumulate` (non-`Instant`) and `spacetime` on one channel | Drop one of the two |
 | `E-SCHED-CYCLE` | The expanded period has a dependence cycle no lag breaks (an algebraic loop); the message lists the cycle | `lag(1)` + `allow_time_level_mismatch()` on one channel, or an iteration region with a `relax()` or lag inside it |

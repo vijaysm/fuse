@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: BSD-3-Clause
 // fuse/base/{ids,rational,units,result}.hpp -- the Id<Tag> family, Rational, Units,
 // Severity/Diagnostic/Diagnostics. See docs/dev/python-surface.md's evidence table: every one
 // of these carries over from upstream soma almost verbatim.

@@ -59,3 +59,31 @@ old = "const bool extensive = conservation == Conservation::Extensive;"
 new = "const bool extensive = conservation != Conservation::Extensive;"
 target = "fuse_backend_supermesh_test"
 test = "backend.supermesh"
+
+[[mutation]]
+id = "supermesh-unknown-method-built-as-the-default"
+area = "backend"
+describes = "An unknown remap method is not refused before the supermesh builder runs, so a misspelt method is computed as the default conservative remap."
+file = "src/backend/intx_weights.cpp"
+old = '''  if (!is_known_remap_method(plan.method)) {'''
+new = '''  if (false) {'''
+target = "fuse_backend_supermesh_test"
+test = "backend.supermesh"
+# Supermesh.BuildWeightsRefusesAnUnknownMethodOnTheSerialBackend fails on the first misspelt name.
+
+[[mutation]]
+id = "supermesh-tempest-built-at-first-order"
+area = "backend"
+describes = "The method 'tempest' is not refused before the supermesh builder runs, so a plan that names the high-order backend is built at first order."
+file = "src/backend/intx_weights.cpp"
+old = '''  if (plan.method == "tempest") {
+    return Failure{
+        "E-REMAP-NOHIGHORDER",
+        "method 'tempest' names the MOAB/TempestRemap high-order backend, which " +'''
+new = '''  if (false) {
+    return Failure{
+        "E-REMAP-NOHIGHORDER",
+        "method 'tempest' names the MOAB/TempestRemap high-order backend, which " +'''
+target = "fuse_backend_supermesh_test"
+test = "backend.supermesh"
+# Supermesh.BuildWeightsRefusesAnUnknownMethodOnTheSerialBackend fails at its last assertion: 'tempest' is built on the serial backend.

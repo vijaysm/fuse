@@ -1,0 +1,86 @@
+[[mutation]]
+id = "linalg-basic-dist-vector-ghost-stride-dropped"
+area = "linalg"
+describes = "EmulatedGhostExchanger::update_bytes's unpack loop drops the element_size stride on the DESTINATION offset (writing to ghosts + g instead of ghosts + g * element_size), which packs every ghost's bytes contiguously starting at byte g instead of byte g*element_size -- wrong for any element wider than one byte, overlapping ghost slots and corrupting every ghost after the first. Killed by Int64OnTwoEmulatedRanks/Int64OnThreeEmulatedRanksTwoOwnersAndSharedGhost (basic_dist_vector_test.cpp), which pin the exact int64 value of more than one ghost."
+file = "test/support/emulated_ranks.hpp"
+old = "std::memcpy(ghosts + g * element_size,"
+new = "std::memcpy(ghosts + g,"
+target = "fuse_linalg_basic_dist_vector_test"
+test = "linalg.basic_dist_vector"
+
+[[mutation]]
+id = "linalg-basic-dist-vector-wrong-element-size-passed-to-exchange"
+area = "linalg"
+describes = "BasicDistVector<T>::update_ghosts() passes sizeof(T) - 1 to GhostExchanger::update_bytes instead of sizeof(T) -- the 'wrong element size passed to the exchange' mutation. For std::int64_t (sizeof 8) this moves 7-byte, byte-shifted elements, corrupting every ghost's value. Killed by Int64OnTwoEmulatedRanks/Int64OnThreeEmulatedRanksTwoOwnersAndSharedGhost (basic_dist_vector_test.cpp), which EXPECT_EQ the exact int64 ghost value."
+file = "include/fuse/linalg/dist_vector.hpp"
+old = '''      return exchanger_->update_bytes(reinterpret_cast<const std::byte*>(storage_.data()), owned_n_,
+                                      sizeof(T), reinterpret_cast<std::byte*>(storage_.data() + owned_n_),
+                                      ghost_size());'''
+new = '''      return exchanger_->update_bytes(reinterpret_cast<const std::byte*>(storage_.data()), owned_n_,
+                                      sizeof(T) - 1, reinterpret_cast<std::byte*>(storage_.data() + owned_n_),
+                                      ghost_size());'''
+target = "fuse_linalg_basic_dist_vector_test"
+test = "linalg.basic_dist_vector"
+
+[[mutation]]
+id = "linalg-basic-dist-vector-set-zero-disabled"
+area = "linalg"
+describes = "BasicDistVector<T>::set_zero() is a no-op instead of value-initialising every entry (owned and ghost) to T{} -- the 'value-initialisation disabled' mutation. Killed by SetZeroZeroesOwnedAndGhostForANonDoubleElement (basic_dist_vector_test.cpp), which first confirms the ghost is genuinely nonzero (from a real ghost exchange) before calling set_zero() and checking both the owned and ghost slots read back as 0."
+file = "include/fuse/linalg/dist_vector.hpp"
+old = '''  void set_zero() { std::fill(storage_.begin(), storage_.end(), T{}); }'''
+new = '''  void set_zero() { (void)storage_; }'''
+target = "fuse_linalg_basic_dist_vector_test"
+test = "linalg.basic_dist_vector"
+
+[[mutation]]
+id = "linalg-basic-dist-vector-copy-from-skips-ghost-region"
+area = "linalg"
+describes = "BasicDistVector<T>::copy_from copies only the OWNED block, leaving the ghost region as whatever this vector already held -- the 'copy_from copying the ghost region or not' mutation, on the side the present contract (dist_vector.hpp's own comment: storage_ = other.storage_ always copied the whole buffer) says is wrong. Killed by CopyFromCopiesTheGhostRegionTooForANonDoubleElement (basic_dist_vector_test.cpp), which builds a NONZERO ghost via a real exchange on the source vector before copy_from and checks the destination's ghost slot matches it."
+file = "include/fuse/linalg/dist_vector.hpp"
+old = '''    storage_ = other.storage_;
+  }'''
+new = '''    std::copy(other.storage_.begin(), other.storage_.begin() + static_cast<std::ptrdiff_t>(owned_n_),
+             storage_.begin());
+  }'''
+target = "fuse_linalg_basic_dist_vector_test"
+test = "linalg.basic_dist_vector"
+
+[[mutation]]
+id = "linalg-ghost-exchanger-byte-path-default-silently-succeeds"
+area = "linalg"
+describes = "GhostExchanger::update_bytes's default (comm.hpp) returns success instead of refusing by name when an exchanger has not implemented the byte path -- the 'default byte-path refusal' mutation, turning a loud, named refusal into a silent no-op that would leave a BasicDistVector<T>'s ghost region untouched with no error reported. Killed by AnExchangerWithNoBytePathRefusesByCode (basic_dist_vector_test.cpp), which fires the default on a minimal GhostExchanger subclass that overrides only update() and checks the returned Failure::code by name."
+file = "include/fuse/linalg/comm.hpp"
+old = '''    return Failure{"E-LINALG-GHOST-EXCHANGER-NO-BYTE-PATH",
+                   "this GhostExchanger implementation does not override update_bytes(); it can "
+                   "exchange a BasicDistVector<double> (update()) but not a BasicDistVector<T> of "
+                   "any other element type"};'''
+new = '''    return Result<void>::success();'''
+target = "fuse_linalg_basic_dist_vector_test"
+test = "linalg.basic_dist_vector"
+[[mutation]]
+id = "linalg-basic-dist-vector-float-dot-accumulates-in-float"
+area = "linalg"
+describes = "BasicDistVector<T>::dot()'s running sum is declared float instead of double -- the 'accumulate in float' mutation dist_vector.hpp's own VectorAlgebraElement comment names explicitly: each product is still widened to double before adding (unchanged), but the SUM itself is narrowed back to float on every addition, losing the double accumulation the comment derives as necessary. Killed by DotNorm2NormInfOnOneEmulatedRank/PartitionIndependentOnTwoEmulatedRanks/PartitionIndependentOnThreeEmulatedRanks (basic_dist_vector_algebra_test.cpp), whose derived forward-error bound (u = 2^-53) is missed by four to five orders of magnitude once the running sum rounds at float's own u = 2^-24 instead."
+file = "include/fuse/linalg/dist_vector.hpp"
+old = '''    check_same_distribution(*this, other, "dot");
+    double local = 0.0;
+    for (std::size_t i = 0; i < owned_n_; ++i)
+      local += static_cast<double>(storage_[i]) * static_cast<double>(other.storage_[i]);'''
+new = '''    check_same_distribution(*this, other, "dot");
+    float local = 0.0f;
+    for (std::size_t i = 0; i < owned_n_; ++i)
+      local += static_cast<double>(storage_[i]) * static_cast<double>(other.storage_[i]);'''
+target = "fuse_linalg_basic_dist_vector_algebra_test"
+test = "linalg.basic_dist_vector_algebra"
+
+[[mutation]]
+id = "linalg-basic-dist-vector-float-dot-product-formed-in-float"
+area = "linalg"
+describes = "BasicDistVector<T>::dot() multiplies the two elements in T and widens the product, so for float each product is rounded to 24 bits before it enters the double sum."
+file = "include/fuse/linalg/dist_vector.hpp"
+old = '''      local += static_cast<double>(storage_[i]) * static_cast<double>(other.storage_[i]);'''
+new = '''      local += static_cast<double>(storage_[i] * other.storage_[i]);'''
+target = "fuse_linalg_basic_dist_vector_algebra_test"
+test = "linalg.basic_dist_vector_algebra"
+# The float dot products on 1, 2 and 3 emulated ranks exceed the derived bound.
+

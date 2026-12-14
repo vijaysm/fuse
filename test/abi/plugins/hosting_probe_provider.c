@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: BSD-3-Clause */
 /* A non-hosting rank must never dlopen() a LaunchMode::Plugin
  * component's shared object at all. This plugin's ONLY purpose
  * is to let a tier-0 test tell, from OUTSIDE the plugin, that NONE of

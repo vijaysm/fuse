@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: BSD-3-Clause
 /// ABI-PROVIDER-CONFORMANCE and its negative rows (build-evidence/abi-matrix.toml,
 /// the adapter host): ONE graph -- the two-component lag-1
 /// fixture, then the subcycled-mean fixture, both from graph_fixture.hpp --

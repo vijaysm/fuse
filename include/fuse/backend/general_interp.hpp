@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: BSD-3-Clause
 #pragma once
 
 /// General consistent (nodal) interpolation on ANY supported cell shape --

@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: BSD-3-Clause
 // Plan step 1 ("Structured-grid P0 finite-volume species solver"): each
 // species alone, by method of manufactured solutions. The partner species is
 // a FROZEN (in time) input field -- exactly the plan's own framing -- so

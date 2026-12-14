@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: BSD-3-Clause
 // fuse_physics::fe::element_mass_matrix / element_stiffness_matrix /
 // element_transient_reaction_diffusion -- adapted from KARMA's
 // include/physics/common/generic_mass_operator.h and
@@ -6,16 +7,15 @@
 // port here.
 
 #include "fuse_physics/fe/generic_operators.hpp"
+#include "fuse_physics/refuse.hpp"
 
 #include <algorithm>
 #include <cmath>
 #include <limits>
-#include <stdexcept>
 
 namespace fuse::physics::fe {
 
 namespace {
-[[noreturn]] void refuse(const char* message) { throw std::invalid_argument(message); }
 }  // namespace
 
 std::vector<double> element_mass_matrix(FEBase& fe, spatial::EntityHandle element) {

@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: BSD-3-Clause
 // physics.fe_reference_topology -- ported from KARMA's basis_test.C and
 // geometry_test.C (the reference-cell shape-function properties both
 // files check against KARMAReferenceTopology/KARMABasis directly, before
@@ -23,6 +24,8 @@
 #include <vector>
 
 #include <gtest/gtest.h>
+
+#include "fuse/base/error.hpp"
 
 namespace {
 
@@ -201,7 +204,7 @@ TEST(ReferenceTopologyTest, ApexValuesAreWellDefinedButDerivativesRefuse) {
     const ReferenceTopology pyramid(variant);
     const auto values = pyramid.evaluate_values(Point(0, 0, 1));
     for (std::size_t i = 0; i < values.size(); ++i) EXPECT_NEAR(values[i], i == 4 ? 1.0 : 0.0, 1.0e-14) << i;
-    EXPECT_THROW((void)pyramid.evaluate(Point(0, 0, 1)), std::invalid_argument);
+    EXPECT_THROW((void)pyramid.evaluate(Point(0, 0, 1)), fuse::InvalidArgument);
   }
 }
 
@@ -211,7 +214,7 @@ TEST(ReferenceTopologyTest, ApexValuesAreWellDefinedButDerivativesRefuse) {
 // as verified only when a test makes it fire.)
 TEST(ReferenceTopologyTest, EdgeSideTopologyRefuses) {
   const ReferenceTopology edge(GeometryVariant::Edge2);
-  EXPECT_THROW((void)edge.side_topology(0), std::invalid_argument);
+  EXPECT_THROW((void)edge.side_topology(0), fuse::InvalidArgument);
 }
 
 // physics.fe_reference_topology.SideIndexAtExactUpperBoundRefuses -- the
@@ -222,9 +225,9 @@ TEST(ReferenceTopologyTest, EdgeSideTopologyRefuses) {
 TEST(ReferenceTopologyTest, SideIndexAtExactUpperBoundRefuses) {
   const ReferenceTopology tri(GeometryVariant::Tri3);
   const unsigned at_bound = tri.side_count();
-  EXPECT_THROW((void)tri.side_nodes(at_bound), std::invalid_argument);
-  EXPECT_THROW((void)tri.side_topology(at_bound), std::invalid_argument);
-  EXPECT_THROW((void)tri.side_reference_map(at_bound, Point(0.5)), std::invalid_argument);
+  EXPECT_THROW((void)tri.side_nodes(at_bound), fuse::InvalidArgument);
+  EXPECT_THROW((void)tri.side_topology(at_bound), fuse::InvalidArgument);
+  EXPECT_THROW((void)tri.side_reference_map(at_bound, Point(0.5)), fuse::InvalidArgument);
 }
 
 
@@ -274,7 +277,7 @@ TEST(ReferenceTopologyTest, EdgeVerticesMatchNodesForMidpointsPyramid) {
 // the same named-refusal contract side_topology's own range check
 // states (SideIndexAtExactUpperBoundRefuses above), for edge_vertices.
 TEST(ReferenceTopologyTest, EdgeVertexIndexAtExactUpperBoundRefuses) {
-  EXPECT_THROW((void)fuse::physics::fe::edge_vertices(CellFamily::Tetrahedron, 6), std::invalid_argument);
+  EXPECT_THROW((void)fuse::physics::fe::edge_vertices(CellFamily::Tetrahedron, 6), fuse::InvalidArgument);
 }
 
 }  // namespace

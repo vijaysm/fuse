@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: BSD-3-Clause
 // Scaled device benchmark (docs/dev/device-resident-arcs.md). Every row the
 // rollout gate measured is a few hundred to a few
 // thousand cells, so kernel-launch latency and the remaining host stops

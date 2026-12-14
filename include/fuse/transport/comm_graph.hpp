@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: BSD-3-Clause
 #pragma once
 
 /// CommGraph -- the rendezvous primitive that answers "which physical rank

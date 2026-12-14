@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: BSD-3-Clause
 #pragma once
 
 /// `fuse::num::posit<N, ES>`: the posit format of the 2022 Posit Standard

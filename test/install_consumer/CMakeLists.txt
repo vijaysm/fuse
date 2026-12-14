@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: BSD-3-Clause
 # Standalone consumer project for the install/find_package() smoke test:
 # NOT part of the main superbuild -- test/CMakeLists.txt's
 # "# ---- install" section configures this as its own independent project,
@@ -21,9 +22,34 @@ else()
   endif()
 endif()
 
+option(WITH_RESTART_IO "consume fuse::restart_io (an install built with FUSE_ENABLE_HDF5)" OFF)
+
 add_executable(consumer main.cpp)
 target_link_libraries(consumer PRIVATE fuse::base)
+if(WITH_RESTART_IO)
+  if(NOT TARGET fuse::restart_io)
+    message(FATAL_ERROR "an install built with FUSE_ENABLE_HDF5 does not export fuse::restart_io")
+  endif()
+  add_executable(consumer_restart main_restart.cpp)
+  target_link_libraries(consumer_restart PRIVATE fuse::restart_io)
+endif()
 if(WITH_PHYSICS_KIT)
   add_executable(consumer_physics main_physics.cpp)
   target_link_libraries(consumer_physics PRIVATE fuse::physics_kit)
+endif()
+
+# WITH_PETSC is passed by run-smoke-test.cmake from the installing build's
+# FUSE_ENABLE_PETSC. A second consumer links fuse::petsc, which proves that
+# the installed package defines every target that library's link interface
+# names and that the recorded link line resolves. It is built and not run:
+# running it would initialise MPI.
+option(WITH_PETSC "link the installed fuse::petsc" OFF)
+if(WITH_PETSC)
+  if(NOT TARGET fuse::petsc)
+    message(FATAL_ERROR "the package was built with PETSc but does not export fuse::petsc")
+  endif()
+  add_executable(consumer_petsc main_petsc.cpp)
+  target_link_libraries(consumer_petsc PRIVATE fuse::petsc)
+elseif(TARGET fuse::petsc)
+  message(FATAL_ERROR "an install without PETSc still exports fuse::petsc")
 endif()

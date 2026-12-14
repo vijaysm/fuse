@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: BSD-3-Clause
 // physics.transient_reaction_diffusion_assembly -- adapted from KARMA's
 // test/transient_reaction_diffusion_assembly_test.C. See generic_
 // operators.hpp's own header comment for why this port's reaction

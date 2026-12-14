@@ -1,3 +1,4 @@
+! SPDX-License-Identifier: BSD-3-Clause
 ! A provider plugin for test/abi/conformance_test.cpp, written in Fortran
 ! through the generated ffuse_provider module (fortran/ffuse_provider.f90):
 ! the SAME physics as test/abi/plugins/linear_provider.c and the native C++

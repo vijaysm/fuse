@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: BSD-3-Clause
 # libfuse-abi-fortran: the Fortran participant binding (docs/dev/abi-design.md,
 # "Fortran: ffuse"). ffuse.f90 (the module a Fortran program `use`s) and
 # fuse_fortran_shim.c (the ffuse_<entry> C functions ffuse.f90's bind(C)

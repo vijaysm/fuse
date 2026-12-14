@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: BSD-3-Clause
 /// NewtonNorm::MeasureWeighted. Proves scale
 /// invariance and unit independence over the diagonal `D` `run_region_
 /// newton()`/`run_region_newton_window()` build from each block's own

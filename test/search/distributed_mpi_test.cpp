@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: BSD-3-Clause
 // test/search/distributed_mpi_test.cpp -- fuse::search's distributed point
 // query under a REAL mpiexec.
 //

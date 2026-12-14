@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: BSD-3-Clause
 // End-to-end proof that a window-scoped
 // iteration region actually EXECUTES through the compiled dataflow graph +
 // schedule() + Runner -- not just compiles (test/schedule/

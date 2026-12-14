@@ -1,0 +1,70 @@
+# BoundaryConditionManager on more than one rank.
+
+[[mutation]]
+id = "boundary-condition-dirichlet-marker-ghost-update-skipped"
+area = "physics-kit"
+describes = "BoundaryConditionManager::resolve skips update_ghosts() on the Dirichlet marker vector, which would leave a ghost dof's own marker at the zero DistVector built it with, regardless of what the owning rank assembled -- a dof whose boundary sides all belong to elements of OTHER ranks would never be resolved as Dirichlet here. GlobalDirichletDofCountAgreesAcross1And2And3RanksIn2DAnd3D measures the global count directly."
+file = "physics-kit/src/fe/boundary_condition.cpp"
+old = "    const auto updated = marker.update_ghosts();"
+new = "    const auto updated = fuse::Result<void>::success();"
+target = "fuse_physics_boundary_condition_emulated_ranks_test"
+test = "physics.boundary_condition_emulated_ranks"
+
+[[mutation]]
+id = "boundary-condition-tie-rule-takes-the-last-match-not-the-lowest"
+area = "physics-kit"
+describes = "The Dirichlet tie-break loop's own early 'break' on the first (lowest-id) positive marker is removed, which would let a LATER (higher BoundaryId) marker overwrite the resolved condition instead -- a dof on two Dirichlet boundaries would take the higher id, not the lower. TheTieRuleIsIndependentOfRankCount registers different data on XMin and YMin and checks the shared corner resolves to XMin's own value."
+file = "physics-kit/src/fe/boundary_condition.cpp"
+old = '''      dirichlet_.push_back(ResolvedDirichlet{local_to_global[local], static_cast<std::int64_t>(local),
+                                             dof_position.at(local), &condition});
+      break;'''
+new = '''      dirichlet_.push_back(ResolvedDirichlet{local_to_global[local], static_cast<std::int64_t>(local),
+                                             dof_position.at(local), &condition});'''
+target = "fuse_physics_boundary_condition_emulated_ranks_test"
+test = "physics.boundary_condition_emulated_ranks"
+
+[[mutation]]
+id = "boundary-condition-unmatched-count-reduction-skipped"
+area = "physics-kit"
+describes = "The global reduction of matched_count (Reducer::sum) is skipped, so the UNMATCHED check reads each rank's own LOCAL match count only -- on a partitioned box where a given boundary's own sides belong entirely to a DIFFERENT rank (e.g. YMax, owned only by the last rank of a z/y-slab), every OTHER rank would wrongly refuse E-PHYSICS-BC-UNMATCHED. GlobalDirichletDofCountAgreesAcross1And2And3RanksIn2DAnd3D and GlobalFaceCountsAgreeAcross1And2And3RanksWithMixedBoundaryKinds both register YMax/YMin-family boundaries across ranks and would throw instead of returning counts."
+file = "physics-kit/src/fe/boundary_condition.cpp"
+old = "  if (!matched_count.empty()) reducer->sum(matched_count.data(), matched_count.size());"
+new = "  if (false && !matched_count.empty()) reducer->sum(matched_count.data(), matched_count.size());"
+target = "fuse_physics_boundary_condition_emulated_ranks_test"
+test = "physics.boundary_condition_emulated_ranks"
+
+[[mutation]]
+id = "boundary-condition-no-conditions-agreement-skipped"
+area = "physics-kit"
+describes = "The agree_outcome check over E-PHYSICS-BC-NO-CONDITIONS is replaced with always-success, which would let a rank that registered no boundary condition at all proceed silently (every registered_ids/matched_count/marker step below operates on an EMPTY set, so dirichlet_/neumann_/robin_ all stay empty with no diagnostic) instead of refusing, with the refusal's own provenance (which rank, agreed on every rank) never computed. ARefusalOnlyOneRankCanSeeIsAgreedWithThatRankNamedAsOrigin registers conditions on every rank but one and expects every rank to refuse identically, naming that one rank."
+file = "physics-kit/src/fe/boundary_condition.cpp"
+old = '''  const auto agreed_conditions =
+      linalg::agree_outcome(reducer, no_conditions_local, "E-PHYSICS-BC-NO-CONDITIONS", "BoundaryConditionManager::resolve");
+  if (!agreed_conditions.ok()) refuse(agreed_conditions.error().message.c_str());'''
+new = "  (void)no_conditions_local;"
+target = "fuse_physics_boundary_condition_emulated_ranks_test"
+test = "physics.boundary_condition_emulated_ranks"
+
+[[mutation]]
+id = "boundary-condition-marker-ghost-update-failure-refused-without-agreement"
+area = "physics-kit"
+describes = "A rank whose marker ghost update fails refuses on its own outcome; the other ranks continue into the next collective call."
+file = "physics-kit/src/fe/boundary_condition.cpp"
+old = '''if (const auto agreed = linalg::agree_outcome(reducer, updated, "E-PHYSICS-BC-MARKER", where + ", ghost update");'''
+new = '''if (const auto agreed = updated;'''
+target = "fuse_physics_boundary_condition_emulated_ranks_test"
+test = "physics.boundary_condition_emulated_ranks"
+# AMarkerGhostUpdateThatFailsOnOneRankIsRefusedOnEveryRankNamingIt fails: the other ranks do not refuse with the origin's error.
+
+[[mutation]]
+id = "boundary-condition-only-assembled-elements-disabled"
+area = "physics-kit"
+describes = "The owns_element_for_assembly filter in resolve()'s own side-resolution loop is removed, so a GHOST element (box_partition.hpp's spec.include_ghost_elements: one layer from each neighbouring rank, since this round) is also visited -- every rank owns the FULL lateral extent, so a ghost element's own lateral sides ARE genuine global boundary faces, already resolved once by the neighbour that actually owns them. GlobalFaceCountsAgreeAcross1And2And3RanksWithGhostElementsPresent registers mixed boundary kinds on a ghost-element partition and sums matched Dirichlet/Neumann/Robin counts against the single-rank truth; this mutation measurably inflates them (16 -> 24 on the 3-D, size-3 case measured while verifying this row)."
+file = "physics-kit/src/fe/boundary_condition.cpp"
+old = '''  for (spatial::EntityHandle e = 1; e <= mesh_->n_elements(); ++e) {
+    if (!dof_map.owns_element_for_assembly(e)) continue;
+    const unsigned n_sides = mesh_->n_sides(e);'''
+new = '''  for (spatial::EntityHandle e = 1; e <= mesh_->n_elements(); ++e) {
+    const unsigned n_sides = mesh_->n_sides(e);'''
+target = "fuse_physics_boundary_condition_emulated_ranks_test"
+test = "physics.boundary_condition_emulated_ranks"

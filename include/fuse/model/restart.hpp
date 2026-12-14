@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: BSD-3-Clause
 #pragma once
 
 /// Restart-to-disk writer/reader interfaces (docs/dev/restart.md). Abstract and backend-agnostic: no HDF5 type appears here.

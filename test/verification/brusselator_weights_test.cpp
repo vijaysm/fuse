@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: BSD-3-Clause
 // Brusselator weights: the one place this port CAN
 // be exact against the Toy (/Users/mahadevan/Code/AI/Toy). Both codes
 // remap between two axis-aligned uniform rectangular grids over the same

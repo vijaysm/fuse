@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: BSD-3-Clause
 #pragma once
 
 /// One file format for the native mesh: a subset of the legacy VTK ASCII

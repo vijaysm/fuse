@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: BSD-3-Clause
 // The authoring-chain rules the charter makes binding ),
 // tested here because they are invisible in an implementation that gets them
 // wrong: a builder that threw mid-chain, or returned a status nobody could

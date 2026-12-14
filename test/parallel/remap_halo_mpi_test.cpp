@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: BSD-3-Clause
 // test/parallel/remap_halo_mpi_test.cpp -- the PARALLEL half of the
 // `A-PARTITIONED` gap (build-evidence/parallel-matrix.toml), under a
 // REAL mpiexec. test/backend/remap_halo_test.cpp covers the one-rank

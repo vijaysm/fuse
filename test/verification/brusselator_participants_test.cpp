@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: BSD-3-Clause
 // The tier-0 harness: drives the SAME two step functions
 // `examples/brusselator/participants/u_main.c` and `v_main.f90` call (the
 // extern "C" shim, shim.h/shim.cpp) through the participant ABI

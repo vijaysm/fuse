@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: BSD-3-Clause
 // test/partition/mesh_adapter_test.cpp -- centroids_of against
 // SerialMeshBackend's generated line and box meshes (a fixture source
 // independent of the native mesh). The

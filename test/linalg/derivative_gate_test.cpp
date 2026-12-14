@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: BSD-3-Clause
 // The derivative gate -- include/fuse/linalg/derivative_gate.hpp's own
 // file header has the full account of what each of the three checks below
 // verifies and why its bound is derived rather than chosen. This file is the

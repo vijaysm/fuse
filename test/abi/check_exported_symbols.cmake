@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: BSD-3-Clause
 # ABI-GOLDEN-SYMBOLS (build-evidence/abi-matrix.toml): asserts libfuse-abi's
 # built shared library exports exactly the one symbol
 # test/abi/exported_symbols.golden names. An accidentally exported symbol

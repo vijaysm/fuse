@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: BSD-3-Clause
 // fuse::num::posit<16, 2> and posit<32, 2> against stillwater-sc/universal's
 // posit<16, 2> and posit<32, 2>.
 // Universal is a second implementation of the same format, measured against, host only

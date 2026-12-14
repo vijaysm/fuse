@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: BSD-3-Clause
 # The decisions behind the accept/connect capability probe. They are functions of plain values, with no probe run and no MPI, so
 # tools/check-mpi-dynamic-cache.cmake can test every branch on any machine.
 #

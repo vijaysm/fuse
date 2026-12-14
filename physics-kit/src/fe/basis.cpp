@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: BSD-3-Clause
 // fuse_physics::fe::Basis / BasisRegistry -- adapted from KARMA's
 // karma_basis.h/.C. See basis.hpp's header comment for the scope.
 //
@@ -25,16 +26,15 @@
 // fe_basis_test.cpp rather than assumed.
 
 #include "fuse_physics/fe/basis.hpp"
+#include "fuse_physics/refuse.hpp"
 
 #include <algorithm>
 #include <array>
-#include <stdexcept>
 
 namespace fuse::physics::fe {
 
 namespace {
 
-[[noreturn]] void refuse(const char* message) { throw std::invalid_argument(message); }
 
 bool valid_key(const BasisKey& key) noexcept {
   // The order bound applies uniformly to every family. An earlier

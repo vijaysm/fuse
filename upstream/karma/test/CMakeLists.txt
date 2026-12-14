@@ -10,11 +10,6 @@ target_link_libraries(karma_smoke_test PRIVATE KARMA::karma)
 
 add_test(NAME karma_smoke COMMAND karma_smoke_test)
 
-add_executable(karma_semantic_version_test semantic_version_test.C)
-target_link_libraries(karma_semantic_version_test PRIVATE KARMA::karma)
-add_test(NAME karma_semantic_version COMMAND karma_semantic_version_test)
-set_tests_properties(karma_semantic_version PROPERTIES TIMEOUT 20)
-
 add_executable(karma_field_entry_encoding_test field_entry_encoding_test.C)
 target_link_libraries(karma_field_entry_encoding_test PRIVATE KARMA::karma)
 add_test(NAME karma_field_entry_encoding COMMAND karma_field_entry_encoding_test)
@@ -30,11 +25,6 @@ if(MPIEXEC_EXECUTABLE)
     set_tests_properties(karma_field_entry_encoding_reassociation_${ranks}_mpi PROPERTIES TIMEOUT 20)
   endforeach()
 endif()
-
-add_executable(karma_coupling_semantics_test coupling_semantics_test.C)
-target_link_libraries(karma_coupling_semantics_test PRIVATE KARMA::karma)
-add_test(NAME karma_coupling_semantics COMMAND karma_coupling_semantics_test)
-set_tests_properties(karma_coupling_semantics PROPERTIES TIMEOUT 20)
 
 # The stable C ABI. `karma_abi_layout_c_test` is compiled as C11 against the
 # ABI headers alone: it would fail to build if a header leaked a C++ construct,
@@ -84,25 +74,10 @@ target_link_libraries(karma_component_compliance_test PRIVATE KARMA::karma KARMA
 add_test(NAME karma_component_compliance COMMAND karma_component_compliance_test)
 set_tests_properties(karma_component_compliance PROPERTIES TIMEOUT 20)
 
-add_executable(karma_byte_writer_test byte_writer_test.C)
-target_link_libraries(karma_byte_writer_test PRIVATE KARMA::karma)
-add_test(NAME karma_byte_writer COMMAND karma_byte_writer_test)
-set_tests_properties(karma_byte_writer PROPERTIES TIMEOUT 20)
-
 add_executable(karma_static_registry_test static_registry_test.C)
 target_link_libraries(karma_static_registry_test PRIVATE KARMA::karma KARMA::karma_abi)
 add_test(NAME karma_static_registry COMMAND karma_static_registry_test)
 set_tests_properties(karma_static_registry PROPERTIES TIMEOUT 20)
-
-add_executable(karma_coupling_compatibility_test coupling_compatibility_test.C)
-target_link_libraries(karma_coupling_compatibility_test PRIVATE KARMA::karma)
-add_test(NAME karma_coupling_compatibility COMMAND karma_coupling_compatibility_test)
-set_tests_properties(karma_coupling_compatibility PROPERTIES TIMEOUT 20)
-
-add_executable(karma_transform_inference_test transform_inference_test.C)
-target_link_libraries(karma_transform_inference_test PRIVATE KARMA::karma)
-add_test(NAME karma_transform_inference COMMAND karma_transform_inference_test)
-set_tests_properties(karma_transform_inference PROPERTIES TIMEOUT 20)
 
 add_executable(karma_collective_outcome_mpi_test collective_outcome_mpi_test.C)
 target_link_libraries(karma_collective_outcome_mpi_test PRIVATE KARMA::karma)
@@ -257,10 +232,6 @@ add_executable(karma_point_locator_contract_test point_locator_contract_test.C)
 target_link_libraries(karma_point_locator_contract_test PRIVATE KARMA::karma)
 add_test(NAME karma_point_locator_contract COMMAND karma_point_locator_contract_test)
 
-add_executable(karma_geometry_inverse_map_contract_test geometry_inverse_map_contract_test.C)
-target_link_libraries(karma_geometry_inverse_map_contract_test PRIVATE KARMA::karma)
-add_test(NAME karma_geometry_inverse_map_contract COMMAND karma_geometry_inverse_map_contract_test)
-
 add_executable(karma_moab_point_locator_test moab_point_locator_test.C)
 target_link_libraries(karma_moab_point_locator_test PRIVATE KARMA::karma)
 add_test(NAME karma_moab_point_locator COMMAND karma_moab_point_locator_test)
@@ -354,13 +325,6 @@ if(KARMA_HAVE_MOAB_COUPLER)
   endif()
 endif()
 
-# Eigen-backed geometry and element-local dense algebra. Header-only, so this
-# needs no MPI launch.
-add_executable(karma_dense_test dense_test.C)
-target_link_libraries(karma_dense_test PRIVATE KARMA::karma)
-
-add_test(NAME karma_dense COMMAND karma_dense_test)
-
 # Reference topology and linear/quadratic geometry mappings.
 #
 # Registered one section per independent part rather than as a single test, so
@@ -369,20 +333,6 @@ add_test(NAME karma_dense COMMAND karma_dense_test)
 # pass having run nothing, so a typo here fails loudly instead of silently
 # dropping coverage. Running the executable with no argument still runs
 # everything, which is what to do when reproducing a failure by hand.
-add_executable(karma_geometry_test geometry_test.C)
-target_link_libraries(karma_geometry_test PRIVATE KARMA::karma)
-foreach(section reference-variants affine-and-curved adversarial-tet10 mesh-loading)
-  # Test names use underscores to match every other test here; the selector
-  # keeps the hyphens it has on the command line.
-  string(REPLACE "-" "_" section_name "${section}")
-  add_test(NAME karma_geometry_${section_name} COMMAND karma_geometry_test --${section})
-endforeach()
-
-# Geometry-independent scalar reference bases and their instance registry.
-add_executable(karma_basis_test basis_test.C)
-target_link_libraries(karma_basis_test PRIVATE KARMA::karma)
-add_test(NAME karma_basis COMMAND karma_basis_test)
-
 # Geometry-independent field bases composed with mesh-backed geometry maps.
 #
 # These two were the longest tests in the suite (~152s and ~194s), long enough
@@ -1045,10 +995,6 @@ endif()
 set_tests_properties(karma_gray_scott_operator_split_one_step karma_gray_scott_rollback_exchange
   karma_gray_scott_rollback_advance karma_gray_scott_rollback_commit PROPERTIES TIMEOUT 120)
 set_tests_properties(karma_gray_scott_temporal_lie karma_gray_scott_temporal_strang PROPERTIES TIMEOUT 30)
-
-add_executable(karma_transient_reaction_diffusion_assembly_test transient_reaction_diffusion_assembly_test.C)
-target_link_libraries(karma_transient_reaction_diffusion_assembly_test PRIVATE KARMA::karma)
-add_test(NAME karma_transient_reaction_diffusion_assembly COMMAND karma_transient_reaction_diffusion_assembly_test)
 
 add_executable(karma_transient_reaction_diffusion_component_test transient_reaction_diffusion_component_test.C)
 target_link_libraries(karma_transient_reaction_diffusion_component_test PRIVATE KARMA::karma)

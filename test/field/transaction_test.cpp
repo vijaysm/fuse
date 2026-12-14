@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: BSD-3-Clause
 // Staged field updates with all-or-nothing publication: FieldTransaction
 // over fuse::FieldRef (field/transaction.hpp, src/field/transaction.cpp).
 //

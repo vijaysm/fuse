@@ -17,3 +17,6 @@ __pycache__/
 # Task-level plans stay local, as in the parent projects. Anchored to the root so it
 # does not also catch upstream/*/docs/plans/, which are imported and manifested content.
 /plans/
+
+# Machine-specific presets (docs/user/build.md, "Presets").
+CMakeUserPresets.json

@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: BSD-3-Clause
 // The only translation unit in fuse::native's halo machinery that names an
 // MPI type (the box allgather); everything declared in native_halo.hpp
 // without one is a pure function, exercised at tier 0 by an in-process

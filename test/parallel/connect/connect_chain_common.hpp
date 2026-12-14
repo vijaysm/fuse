@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: BSD-3-Clause
 #pragma once
 
 // The N-way generalisation of connect_common.hpp's own two-executable

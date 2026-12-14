@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: BSD-3-Clause
 // The graph/bindings/
 // rendezvous half of the `fuse-lowfive-vol` plugin -- see lowfive_plugin_
 // internal.hpp's own header comment for why this is a SEPARATE

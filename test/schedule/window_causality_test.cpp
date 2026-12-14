@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: BSD-3-Clause
 // The ordering proof
 // for the subcycling node (OpKind::WindowAdvance, docs/user/glossary.md).
 //

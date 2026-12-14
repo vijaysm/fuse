@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: BSD-3-Clause
 // fuse/model/{region,component,field_spec,channel,coupling_graph,iteration,descriptor,
 // yaml_io,validate}.hpp and fuse/ir/{lowering,dump}.hpp, fuse/schedule/{clock,plan}.hpp.
 // See docs/dev/python-surface.md's evidence table.

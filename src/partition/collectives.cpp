@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: BSD-3-Clause
 // src/partition/collectives.cpp -- the only translation unit in
 // fuse::partition that names an MPI type. Every function here is declared
 // in the public detail/collectives.hpp without one (docs/dev/layering.md:

@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: BSD-3-Clause
 #include "fuse/base/config.hpp"
 #include "fuse/runtime/epoch_schedule.hpp"
 #include "fuse/field/collective_agreement.hpp"
@@ -6052,7 +6053,16 @@ detail::Task<Result<void>> Runner::Impl::step_period(ComponentSet& components) {
       // blocked (Impl::downstream_of), the rest still step. Their values are
       // as valid as in a period that succeeded, and the period still reports
       // the failure at its end.
-      if (may_advance(ticks[ti].slot)) {
+      //
+      // `skip_generic_tick[ti]` (resolve_regions(), iteration.cpp): this
+      // tick is a non-window iteration region member's own generic first
+      // tick, and that region's own IterationPredictor is not
+      // AdvanceOnce -- the region's own solve seeds its iterate from
+      // whatever this member's registered Provides storage already
+      // holds, not from a throwaway advance here that would otherwise
+      // need undoing before the region is entered.
+      if (may_advance(ticks[ti].slot) &&
+          (ti >= skip_generic_tick.size() || !skip_generic_tick[ti])) {
         const Result<void> a = co_await advance(components, ticks[ti], 0);
         if (!a.ok()) {
           if (!step_failure.has_value()) step_failure = a.error();
@@ -6132,6 +6142,8 @@ detail::Task<Result<void>> Runner::Impl::step_period(ComponentSet& components) {
     // routinely ALL land here, so breaking made one component's refusal skip
     // every other component's step, unrelated ones included.
     if (!may_advance(ticks[ti].slot)) continue;
+    // See the mid-stream walk's own comment on `skip_generic_tick` above.
+    if (ti < skip_generic_tick.size() && skip_generic_tick[ti]) continue;
     const Result<void> a = co_await advance(components, ticks[ti], 0);
     if (!a.ok()) {
       if (!step_failure.has_value()) step_failure = a.error();
@@ -6354,7 +6366,9 @@ Result<void> Runner::run_period(ComponentSet& components) {
               "instead of run_period()/run() for a graph with an "
               "externally driven component"};
     }
-    return task.take_result();
+    Result<void> period_result = task.take_result();
+    if (!period_result.ok()) return period_result;
+    return impl_->fire_boundary_action_if_due();
   } catch (const std::exception& e) {
     return Failure{"E-RT-RUN", std::string{"period failed: "} + e.what()};
   } catch (...) {
@@ -7289,7 +7303,18 @@ Result<std::optional<ExternalAdvanceRequest>> Runner::Impl::resume_period(
   Result<void> r = period_task->take_result();
   period_task.reset();
   if (!r.ok()) return r.error();
+  Result<void> fired = fire_boundary_action_if_due();
+  if (!fired.ok()) return fired.error();
   return std::optional<ExternalAdvanceRequest>{};
+}
+
+Result<void> Runner::Impl::fire_boundary_action_if_due() {
+  if (!boundary_action || period_index < boundary_action_at) {
+    return Result<void>::success();
+  }
+  std::function<Result<void>()> action = std::move(boundary_action);
+  boundary_action = nullptr;
+  return action();
 }
 
 Result<void> Runner::run(ComponentSet& components, std::int64_t periods) {
@@ -7314,6 +7339,40 @@ const std::vector<IterationStats>& Runner::iteration_stats() const noexcept {
 const std::vector<std::string>& Runner::checkpoint_explanations()
     const noexcept {
   return impl_->region_explain;
+}
+
+bool Runner::has_suspended_period() const noexcept {
+  return impl_->period_task.has_value() && !impl_->period_task->done();
+}
+
+std::optional<int> Runner::base_communicator() const noexcept {
+  return impl_->config.base_communicator;
+}
+
+Result<void> Runner::defer_to_period_boundary(
+    std::int64_t at_period_index, std::function<Result<void>()> action) {
+  if (impl_->boundary_action) {
+    return Failure{"E-RT-BOUNDARY-PENDING",
+                   "defer_to_period_boundary(): an action is already pending"};
+  }
+  if (at_period_index <= impl_->period_index) {
+    return Failure{"E-RT-BOUNDARY-PAST",
+                   "defer_to_period_boundary(): period " +
+                       std::to_string(at_period_index) +
+                       " is not after the current period index " +
+                       std::to_string(impl_->period_index)};
+  }
+  impl_->boundary_action_at = at_period_index;
+  impl_->boundary_action = std::move(action);
+  return Result<void>::success();
+}
+
+bool Runner::has_deferred_boundary_action() const noexcept {
+  return static_cast<bool>(impl_->boundary_action);
+}
+
+Rational Runner::boundary_time() const {
+  return Rational{impl_->period_index} * impl_->plan.period();
 }
 
 std::optional<bool> Runner::test_only_window_block_hosted(

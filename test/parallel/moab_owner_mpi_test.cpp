@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: BSD-3-Clause
 // test/parallel/moab_owner_mpi_test.cpp -- the
 // set_parallel_comm wiring at MoabMeshView's TWO construction call
 // sites (moab_backend.cpp's base load() path and load_into_placements(),

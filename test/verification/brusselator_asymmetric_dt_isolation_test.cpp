@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: BSD-3-Clause
 // The LowFive-free half: the tier-0 oracle for "a LowFive-bound channel is an
 // application-performed transfer" (docs/user/lowfive.md). Drives the
 // SAME two step functions `examples/brusselator/participants/u_main.c`

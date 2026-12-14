@@ -215,6 +215,67 @@ rows (`build-evidence/mutations/num.toml`) are in `fuse::num`; the wiring of the
 solver into `Runner::Impl::run_region()`'s sweep loop and the dn_heat/Brusselator measured
 results are later sections. §7 below covers the graph-selection half.
 
+### 6.4 Element type `T` (the X5 stage of the S8 linalg track)
+
+`fuse::num::solve()` and everything it is built from (`BasicMffdJacobianAction<T>`,
+`BasicBlockJacobiPreconditioner<T>`, the callable aliases `BasicResidualFn<T>`/
+`BasicPreconditionerApplyFn<T>`/`BasicRefreshPreconditionerFn<T>`) are templates on the vector
+element type `T`, following X3's `gmres`/`pcg` and X4's `BasicDistSparseMatrix<T>`: vectors and
+operator/preconditioner applications run in `T` (the differenced Jacobian action's own `axpy`, the
+block-Jacobi preconditioner's own block solves); every reduction, norm, forcing term and tolerance
+test -- `norm_f`, `eta`, the Eisenstat-Walker history, `atol`/`rtol`/`stol`/`divergence_tolerance` --
+stays `double`, since `BasicDistVector<T>::norm2()`/`dot()` already return `double` for either `T`
+(`docs/dev/linalg-distributed.md`). The one `T`-valued scalar `solve()` computes (the MFFD
+differencing parameter `h`) is cast to `T` only at the point it multiplies a `T` vector, the
+identical "cast at the point of use" rule `gmres`'s own `axpy`/`scale` call sites already follow.
+`ResidualFn`/`PreconditionerApplyFn`/`RefreshPreconditionerFn`/`MffdJacobianAction`/
+`BlockJacobiPreconditioner` are the `T = double` aliases; every existing call site is
+source-unchanged.
+
+`T` is deduced from `solve<T>()`'s `x` parameter (`BasicDistVector<T>&`) ALONE: `f`/`precond_apply`/
+`refresh_precond` are wrapped in `std::type_identity_t` (spelled `NonDeduced<...>` in this header)
+to make them non-deduced contexts. Verified necessary, not decorative: every existing call site
+passes a raw lambda or `nullptr` for these parameters (never a pre-built `std::function`), and
+template argument deduction against a `std::function<Sig<T>>`-typed parameter FAILS outright for a
+raw lambda argument -- not a silently skipped vote, a hard deduction failure for the whole
+overload -- because a lambda's own closure type never structurally matches `std::function<...>`.
+`std::type_identity_t` removes the parameter from deduction entirely, so once `T` is fixed from `x`,
+only the ordinary implicit "lambda/`nullptr` converts to `std::function`" conversion is needed,
+exactly as every existing call site already relies on.
+
+`NewtonKrylovOptions` stays a plain, non-templated struct with its existing `double` member
+defaults from §6.2 UNCHANGED -- a struct's default member initialiser cannot depend on a calling
+function's template parameter, the same reason `GmresOptions`/`PcgOptions` stayed plain structs in
+X3. `default_newton_atol<T>()`/`default_newton_rtol<T>()`/`default_newton_stol<T>()` supply
+`solve<T>()`'s own default ARGUMENT expression when a caller omits `opt`. `default_newton_atol<T>()`
+follows `krylov_defaults.hpp`'s own `(anchor / u_double) * u_T` linear rescaling exactly (`atol`'s
+double literal, `1e-50`, is already far below `u_double`, so the same rescaling stays sensible at
+any looser `T`). `default_newton_rtol<T>()`/`default_newton_stol<T>()` do NOT use that formula: their
+own double literal (`1e-8`) is a "sqrt(eps)"-scale heuristic, not an epsilon-anchored one (SNES's own
+`-snes_rtol`/`-snes_stol` default is itself close to `sqrt(u_double) = 1.0537e-8`, not `u_double`
+itself) -- rescaling `1e-8` LINEARLY by `u_float / u_double` (`2^29`) gives `~5.4`, a relative
+tolerance ABOVE 1 that can never be satisfied and would silently defeat
+`ConvergedRelative`/`ConvergedStep` for `T = float`. Caught by review before landing (the first draft
+used the linear formula for all three); the fix evaluates `sqrt(u_T)` directly instead, the SAME
+heuristic the double literal itself approximates and `MffdOptions`'s own `default_mffd_error_rel()`
+(`sqrt(eps_mach)`, §6.1) already uses -- `sqrt(u_float) ~= 2.441e-4`, looser than double's `1e-8` as
+float's own resolution requires, and comfortably below 1. Neither function is `constexpr`, the same
+reason `default_mffd_error_rel()` is not (the C++20 standard library does not guarantee `std::sqrt`
+usable in a constant expression).
+
+`BasicPreconditionerBlock<T>::apply` takes `std::span<const T>`/`std::span<T>` rather than
+`std::span<const double>`/`std::span<double>` -- `PreconditionerBlock` (the `T = double` alias)
+is unaffected, but `LinearizationToken::apply_preconditioner` (`fuse/runtime/component.hpp`) is
+`double`-only today, so a caller above `fuse::runtime` adapting a real token into a block still
+does so only at `T = double`, exactly as before this stage; a `T = float` Newton solve supplies its
+own block `apply` directly (test/num/newton_krylov_float_test.cpp's own
+`BlockJacobiPreconditionerAppliesInFloat`), not through that adapter.
+
+`register_newton_substrate`/`newton_substrate`/`NewtonSolveFn`/`NewtonSubstrate` (§10-11) are
+UNCHANGED -- `double`-only, since `fuse::petsc::solve()`'s own `SNES`/`Vec`/`Mat` objects are
+inherently `double`-valued; the registry's `Native` entry now calls `solve<double>(...)` explicitly
+rather than the (no longer uniquely overloaded) bare `solve(...)`.
+
 ## 7. Selectable from the graph
 
 `AccelKind` gains `Newton` rather than a sibling `IterationSolver` enum on
@@ -1854,29 +1915,54 @@ also agrees to the bit
 (`NewtonDirect.FullNewtonTrajectoryIsIdenticalBetweenAdvanceAndDirect`),
 as does the persisted state (`q`/`u`) the committing sweep leaves behind.
 
-**The rollback question, measured rather than assumed.** Could a member WITHOUT rollback
-run Newton on `Direct`
+**The rollback question, measured rather than assumed -- now predictor-
+conditional.** Could a member WITHOUT rollback run Newton on `Direct`
 specifically, since `Direct` itself never calls `save_state()`/
-`restore_state()` on anything. MEASURED: no -- `verify_rollback_support()`
-(`src/runtime/checkpoint_support.cpp`) unconditionally refuses `E-ITER-
-NOROLLBACK` for EVERY checkpointed member of ANY iteration region, at the
-single call site inside `resolve_regions()`, BEFORE any Newton-specific
-code (Advance's own setup, `Direct`'s own `build_newton_direct_members()`)
-is ever reached -- because `step_period()`'s own generic first tick
-(§4's own top comment: "By the time control reaches the region the
-participants have already advanced once") needs that SAME rollback to
-undo itself regardless of which residual path the region's own Newton
-solve will use. A synthetic component with `kCapabilityResidual` set and
-`capabilities()`'s own rollback bit CLEARED fires `E-ITER-NOROLLBACK` for
-BOTH `residual_path: Direct` AND `residual_path: Advance`, identically
-(`NewtonDirect.AMemberWithoutRollbackRefusesNewtonOnDirect`,
-`...TheSameRefusalFiresForAdvanceTooProvingItIsPathIndependent`) --
-proving this is `verify_rollback_support()`'s own pre-existing,
-path-independent rule, not a limitation `Direct` introduces, and NOT a
-benefit `Direct` grants either. Lifting this restriction, if ever wanted,
-is a change to the generic first-tick's own rollback requirement, not to
-`NewtonResidualPath`; it is recorded as an
-open question (§12.5).
+`restore_state()` on anything. With the DEFAULT predictor
+(`fuse::IterationPredictor::AdvanceOnce`, branch `predictor-declaration`):
+no -- `verify_rollback_support()` (`src/runtime/checkpoint_support.cpp`)
+still refuses `E-ITER-NOROLLBACK` for EVERY checkpointed member of a region
+whose predictor is `AdvanceOnce`, at the single call site inside
+`resolve_regions()`, BEFORE any Newton-specific code (Advance's own
+setup, `Direct`'s own `build_newton_direct_members()`) is ever reached --
+because `step_period()`'s own generic first tick (§4's own top comment:
+"By the time control reaches the region the participants have already
+advanced once") needs that SAME rollback to undo itself regardless of
+which residual path the region's own Newton solve will use, when nothing
+has told the generic tick to skip that member. A synthetic component with
+`kCapabilityResidual` set and `capabilities()`'s own rollback bit CLEARED
+fires `E-ITER-NOROLLBACK` for BOTH `residual_path: Direct` AND
+`residual_path: Advance` at this predictor, identically
+(`NewtonDirect.AMemberWithoutRollbackRefusesNewtonOnDirectWithTheAdvanceOncePredictor`,
+`...TheSameRefusalFiresForAdvanceTooWithTheAdvanceOncePredictor`) --
+proving this remains `verify_rollback_support()`'s own path-independent
+rule AT THAT PREDICTOR, not a limitation `Direct` introduces on its own,
+and not a benefit `Direct` grants on its own either.
+
+With `IterationPredictor::PreviousWindowValue` or `::Extrapolate` instead,
+paired with `residual_path: Direct`: yes -- the SAME synthetic no-rollback
+component is admitted
+(`NewtonDirect.ARollbackFreeMemberIsAdmittedOnDirectWithThePreviousWindowValuePredictor`),
+and converges to the identical solution a rollback-capable member reaches
+on Direct with the default predictor
+(`NewtonDirect.ARollbackFreeMemberOnDirectConvergesToTheSameSolutionAsTheRollbackCapableRun`,
+tolerance `1e-6`, the fixture's own convergence criterion). `Advance`
+paired with either non-default predictor still refuses
+(`Checkpoint.AdvanceWithAPredictorOtherThanAdvanceOnceStillNeedsRollback`):
+Advance's own sweep re-advances every checkpointed member on every call
+regardless of what seeded the first one, so rollback is required there
+unconditionally. What changed is not `verify_rollback_support()`'s own
+rule but what feeds it: `step_period()`'s generic first tick now skips a
+non-`AdvanceOnce` region's own members entirely (`Runner::Impl::
+skip_generic_tick`), so there is nothing left for rollback to undo. This
+answers §12.5's own former open question ("the rollback restriction's own
+scope") -- see that section's own update for the full account, including
+the `E-ITER-PREDICTOR-UNSUPPORTED` scope limit (ordinary Newton-
+accelerated regions only) and the new `E-NEWTON-DIRECT-MUTATION` check
+(`evaluate_region_residual_direct()`, src/runtime/fixed_point_
+residual.cpp) that verifies `evaluate_residual()` leaves the member's
+Provides storage untouched -- the mutation-level safety net that replaces
+rollback verification exactly where this change makes it unnecessary.
 
 **Cost, measured.** One `F` evaluation, Advance vs Direct, median of 11
 repetitions after a warm-up call, `n = 8` (dn_heat's own affine map):
@@ -2003,13 +2089,78 @@ contribution. A real cross-rank `R.newton_reducer` (Sec. 9.10) is what
 `MeasureWeighted` needs to keep computing `D`
 correctly over a genuinely multi-participant region; this is open.
 
-**The rollback restriction's own scope.** §12.3's own measured finding
-(`E-ITER-NOROLLBACK` fires identically for Advance and Direct) is a
-property of `step_period()`'s own generic first tick, not of either
-residual path -- lifting it, if ever wanted, means teaching that generic
-tick itself to skip the rollback bracket for a region whose OWN residual
-path never needs to undo it (`Direct` specifically), which is a change to
-shared scheduling code, and is recorded here rather than attempted.
+**The rollback restriction's own scope -- RESOLVED.** §12.3's own measured
+finding (`E-ITER-NOROLLBACK` fires identically for Advance and Direct) is
+a property of `step_period()`'s own generic first tick, not of either
+residual path -- lifting it means teaching that generic tick itself to
+skip the rollback bracket for a region whose OWN residual path never
+needs to undo it (`Direct` specifically). This is no longer merely
+recorded: `fuse::IterationPredictor` (fuse/model/iteration.hpp) declares,
+independently of `residual_path`, how a region's own `x_0` seed is
+obtained -- `AdvanceOnce` (the default, unchanged) or `PreviousWindowValue`/
+`Extrapolate`, either of which tells `step_period()` to skip the generic
+first tick for that region's own members entirely (`Runner::Impl::
+skip_generic_tick`, src/runtime/runner_impl.hpp) rather than advance and
+later undo it. `verify_iteration_region()` (src/runtime/checkpoint_
+support.cpp) derives the rollback requirement from the PAIR: Advance
+always needs it (its own sweep re-advances every call regardless of
+predictor); Direct needs it only when the predictor is `AdvanceOnce` --
+paired with `PreviousWindowValue`/`Extrapolate`, nothing ever advances a
+member except the one committing evaluation at the converged iterate,
+once per period, so `E-ITER-NOROLLBACK` is not raised. The owner's own
+position motivating this (branch `predictor-declaration`): the nonlinear
+method must not impose how temporal coupling is done, so the predictor is
+declared on `IterationRegionDecl` itself, not on `NewtonResidualPath` or
+`NewtonConfig`. Scope: implemented only for an ordinary (non-window)
+Newton-accelerated region -- a Picard (or other-accelerator) sweep always
+re-advances every checkpointed member every sweep regardless of what
+seeded the first one, so a region whose `acceleration.kind !=
+AccelKind::Newton` declaring anything but `AdvanceOnce` is refused at
+setup with `E-ITER-PREDICTOR-UNSUPPORTED`; a window-scoped region keeps
+its own, separate predictor (`CouplingWindowScope`'s lagged-import/
+extrapolation machinery) untouched. See §12.3's own update for the
+Direct-specific half of this (the mutation check that replaces rollback
+verification when it is not required) and docs/user/convergence.md for
+the user-facing account.
+
+**A latent bug the mutation check exposed, fixed alongside it.**
+`NewtonDirect.EvaluateResidualMutatingItsOwnProvidesStorageIsRefused`
+(added with §12.3's own `E-NEWTON-DIRECT-MUTATION` check) first failed
+even though the check itself was firing correctly: `evaluate_region_
+residual_direct()` DID detect the mismatch and return the Failure, but
+`fuse::num::solve()`'s own, pre-existing, separately-tested contract
+(`test/num/newton_krylov_test.cpp`) is to report a residual-function
+failure as a SUCCESSFULLY-returned `NewtonResult` with `status ==
+DivergedFunctionError`, not as the `Result<NewtonResult>` itself failing
+-- and `run_region_newton()`/`run_region_newton_window()` (src/runtime/
+iteration.cpp) treated THAT status exactly like ordinary non-convergence:
+counted it, and -- since neither test sets `config.abort_on_nonconvergence`
+-- proceeded to the committing verification sweep anyway, which (§12.3's
+own note on that sweep) always advances real state through the REAL
+`evaluate_region_residual()` regardless of residual path, silently
+overwriting the mutated value with a genuine one and reporting the whole
+period `ok()`. A function-evaluation error is not an ordinary
+non-convergence: unlike `DivergedMaxIterations`/`DivergedLineSearch`/etc.,
+where `x` is a real point `f` was actually evaluated at, just not to the
+requested tolerance, `DivergedFunctionError` means `f` itself refused to
+answer, so there is no well-defined "last iterate" to commit. Fixed in
+two places: (1) `NewtonResult` gained `function_error`
+(`std::optional<Failure>`, include/fuse/num/newton_krylov.hpp), populated
+with `f`'s own original `Failure`, unchanged, at every site `fuse::num::
+solve()` sets `DivergedFunctionError` (the initial evaluation, an
+MFFD-perturbed evaluation surfaced through `gmres()`'s own propagated
+Failure, a line-search trial), and symmetrically by the PETSc substrate
+(`src/petsc/solve.cpp`, `SnesFnContext::error`); (2) both Runner-side
+callers now check `nr.status == DivergedFunctionError` BEFORE the
+non-convergence branch, unconditionally (`config.abort_on_nonconvergence`
+does not gate this -- that flag is about delivering a genuinely-evaluated
+but unconverged iterate, not a broken evaluation), returning
+`*nr.function_error` when populated -- `E-NEWTON-DIRECT-MUTATION`,
+preserved exactly, for this test -- or a new `E-RT-NEWTON-FUNCTION-ERROR`
+otherwise. Pre-existing, not introduced by this track: nothing before
+this change ever made a component's `evaluate_residual()`/`advance()`
+actually fail inside a Newton region's own solve, so the gap was latent
+until this track's own new check became the first thing to exercise it.
 
 ## 13. Two Newton regions, two substrates, in one graph
 
@@ -2237,3 +2388,42 @@ two-substrates-one-graph test (Sec. 13) are all unchanged -- this section adds a
 problem (reaction-diffusion, not dn_heat's affine map or the Brusselator's window), not a new
 mechanism in `fuse::petsc` or `fuse::num` itself. `kGraphVersion` stays at 14: the
 `NewtonConfig` usage sets no field beyond what Sec. 12.4's own descriptor already carries.
+
+## 15. A forcing term below the accuracy of the Jacobian action
+
+The Jacobian action of `fuse::num::solve` is a difference quotient of the residual, so its relative
+accuracy is of order sqrt(unit roundoff) at best, and worse when the residual itself is evaluated
+through inner solves. The Eisenstat-Walker forcing term has no such limit: on a well-converging
+iteration it falls quadratically and asks the linear solve for a residual that cannot be verified.
+
+`solve` sets `GmresOptions::return_at_attainable_accuracy`, so `gmres` returns its best verified
+iterate `d` together with the true linear residual `||F + J d||` ([linalg-krylov](linalg-krylov.md)).
+What follows has no threshold of its own.
+
+- If `||F + J d||` is not below `||F||`, the linear solve made no progress. The result is
+  `DivergedLinearSolve` and `x` is unchanged.
+- Otherwise `d` is an inexact Newton step with effective forcing term `||F + J d|| / ||F|| < 1`
+  (Dembo, Eisenstat and Steihaug, SIAM J. Numer. Anal. 19, 1982). The line search and the tests on
+  `||F||` apply to it as to any other step.
+- If that step does not reduce `||F||` and neither residual test is met, the result is
+  `DivergedLinearSolve`, with `x` at the step taken. This is decided before the step-length test: a
+  step that is short against `||x||` is not read as convergence when it came from a linear solve of
+  limited accuracy and `||F||` did not decrease.
+
+`NewtonIterationRecord::linear_solve_at_attainable_accuracy` records which steps were of this kind.
+
+Measured (`test/num/newton_attainable_accuracy_test.cpp`). A linear residual of dimension 40 with a
+constant forcing term of 1e-14 converges in two steps, `||F||` going 9.58, 1.55e-7, 1.8e-15, both
+linear solves at their attainable accuracy; with a forcing term of 1e-4 it takes three steps and no
+linear solve stops that way. A residual whose directional derivative is not linear in the direction
+gives `DivergedLinearSolve` with no step taken. Arctangent residuals started where a full Newton step
+overshoots give `DivergedLinearSolve` after the one step, also when a large additional unknown makes
+that step short against `||x||`.
+
+A forcing floor (`NewtonConfig::eta_min`, `EisenstatWalkerOptions::eta_min`) is therefore a cost
+setting and no longer a condition for convergence. The Brusselator example at `--end 0.1` converges
+without its floor of 1e-4 to the same final means (equal to the 12 digits printed), in 41.6 s against
+18.4 to 20.5 s with it (unoptimised build): without the floor, GMRES spends several restart cycles on
+each late Newton step before it can establish that the tolerance is out of reach. The iteration
+counts pinned by `verification.brusselator_newton_norm` and `verification.brusselator_runner` are
+those of the floor; without it the first window takes 3 Newton steps where the pinned count is 4.

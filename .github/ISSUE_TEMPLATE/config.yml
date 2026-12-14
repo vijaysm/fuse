@@ -1,0 +1,8 @@
+blank_issues_enabled: true
+contact_links:
+  - name: Security vulnerability
+    url: https://github.com/vijaysm/fuse/security/advisories/new
+    about: Report security problems privately, as SECURITY.md describes.
+  - name: Documentation
+    url: https://github.com/vijaysm/fuse/tree/main/docs
+    about: The user and developer guides.

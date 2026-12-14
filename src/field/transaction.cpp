@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: BSD-3-Clause
 #include "fuse/field/transaction.hpp"
 
 #include "fuse/field/collective_agreement.hpp"

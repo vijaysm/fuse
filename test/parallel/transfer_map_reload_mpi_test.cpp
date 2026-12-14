@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: BSD-3-Clause
 // Real-MPI acceptance: a transfer
 // map built by the REAL supermesh (conservative) builder on two non-matching
 // meshes, persisted at N real ranks and reloaded at M real ranks (N != M,

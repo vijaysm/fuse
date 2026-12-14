@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: BSD-3-Clause */
 /* The coupler's OWN MPMD app
  * segment. PURE C. Only needed in mpmd mode -- in accept mode the
  * coupler's ranks are bundled into U's own executable instead

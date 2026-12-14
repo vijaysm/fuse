@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: BSD-3-Clause
 // Demo A of spec Section 11: two in-process C++ components
 // exchanging a field through graph -> lower -> schedule -> run, with an
 // analytic answer to check the result against.

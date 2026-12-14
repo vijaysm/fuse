@@ -126,19 +126,52 @@ instruction and per arc) and is the first thing to read when a twin fails.
 
 The rule is one leg per rung of the ladder, so no configuration can rot unnoticed.
 
-**Running today** (`.github/workflows/ci.yml`): the layering, invariant and import-identity gates;
-the mutation-anchor staleness check (`tools/mutate.py --check-anchors` — static, no build, no git
-requirement: it only confirms every logged mutation's anchor text still occurs exactly once in its
-file); a documentation build with warnings as errors; **tier 0 as four legs** — Debug and Release
-across both linear-algebra backends, with dependencies resolved from the runner's prefixes
-(`FUSE_ALLOW_FETCH=ON` there, since a CI runner has no tuned install) — and a **no-exceptions leg**
-that builds with `FUSE_ENABLE_EXCEPTIONS=OFF` and runs every test not labelled `throws`.
+**Running today** (`.github/workflows/ci.yml`): the static gates (the list in `CONTRIBUTING.md`,
+including the mutation-anchor staleness check `tools/mutate.py --check-anchors`, which is static: it
+only confirms every logged mutation's anchor text still occurs exactly once in its file); a
+documentation build with warnings as errors; and a build matrix whose legs are named
+`<family>+gnu (<backend>, <build type>)`, every leg resolving its dependencies with
+`FUSE_ALLOW_FETCH=ON`, since a CI runner has no tuned install:
 
-**Not yet in CI**: tier 1 at 2/3/4/5 ranks, tiers 2 and 3, an ASan+UBSan leg,
-LowFive, and *running the mutations themselves* as a CI leg once its runtime is acceptable —
-today that step (apply each mutation, build, confirm the target fails) is run before a port is
-accepted, on a developer machine, with its log committed under `build-evidence/`; only the
-staleness check above has moved into CI.
+- `serial` -- tier 0, both linear-algebra backends, Release on every push and Debug as well on a pull
+  request;
+- `mpi` -- tier 1 with Open MPI, both backends, Release, running every MPI row at 1 to 5 ranks;
+- `ubsan` -- UndefinedBehaviorSanitizer over the whole build, `builtin`, Debug, pull requests only;
+- `noexceptions` -- `FUSE_ENABLE_EXCEPTIONS=OFF`, `eigen`, Release, running every test not labelled
+  `throws`.
+
+**Not yet in CI**: tiers 2 and 3 (MOAB, PETSc), HDF5 restart, LowFive, `pfuse`, an AddressSanitizer
+leg, device builds, Clang and macOS, and *running the mutations themselves* as a CI leg once its
+runtime is acceptable -- today that step (apply each mutation, build, confirm the target fails) is run
+before a port is accepted, on a developer machine, with its log committed under `build-evidence/`;
+only the staleness check above has moved into CI.
+
+### A test that "fails about once in eight runs" was not flaky, it was build-configuration-dependent
+
+`backend.supermesh`'s `BuildWeightsRefusesAnUnknownMethodOnTheSerialBackend` was reported
+failing intermittently across mutation sweeps on different hosts, with no cause found from
+reading the code alone (every assertion in it is a deterministic string/error-code check with
+no clock, RNG or externally-set environment variable). Reasoning from "intermittent" to "a race
+in the shared Kokkos init/finalize every test binary links" turned out to be the wrong lead.
+
+The real mechanism: `build_weights()`'s `FUSE_HAVE_MOAB` overload has a fast path for a plan
+whose backend is not `MoabMeshBackend` (`src/backend/intx_weights.cpp`) that used to call
+`build_weights_via_supermesh()` directly, without the `is_known_remap_method()`/`"tempest"`
+check its `!FUSE_HAVE_MOAB` sibling already made. The bug therefore reproduces on EVERY
+run of a build configured with `FUSE_ENABLE_MOAB=ON` (an unknown or misspelt method handed a
+non-MOAB backend, e.g. the test's own `SerialMeshBackend`, is silently built as the default
+conservative supermesh instead of refused) and NEVER reproduces in a build without MOAB --
+deterministic in both cases, just dependent on a build flag that differs between hosts/CI legs
+rather than on anything that varies run to run. A 300-repeat run on one host can therefore show
+0% or 100% failure depending only on whether that host's build had MOAB on, which looks exactly
+like the "about once in eight" pattern a mutation sweep mixing hosts/build configs would produce.
+Fixed by adding the same method check to the non-MOAB-backend branch of the MOAB-aware overload.
+
+Lesson: before attributing an intermittent test result to a race or to shared global state,
+check whether the SAME test binary was actually built with the SAME feature flags across the
+runs being compared -- a flag-dependent deterministic bug and a true race produce
+indistinguishable symptoms ("sometimes fails") from the outside, but need entirely different
+fixes.
 
 The `throws` label is **declared** on a test target, not detected: a parent tried to find
 refusal-asserting tests by grep, by helper name and by catch site, and both detectors were wrong in
@@ -424,11 +457,11 @@ grid being 100x coarser.
 
 ## Golden files
 
-`test/golden/waist-v13.bin` is the frozen canonical descriptor: the bytes a
+`test/golden/waist-v15.bin` is the frozen canonical descriptor (`kGraphVersion` 15): the bytes a
 `fuse::testing::freeze_fixture()` graph serializes to, with every optional member at a non-default
 value (a round trip over defaults proves nothing about a member — zero bytes written and zero read
 agree). `Descriptor.MatchesTheFrozenWaistBytes` compares against it. Every earlier version that was ever
-frozen (`waist-v1.bin`, `waist-v4.bin` through `waist-v12.bin` — v2/v3 were never given their own
+frozen (`waist-v1.bin`, `waist-v4.bin` through `waist-v14.bin` — v2/v3 were never given their own
 golden file) is kept alongside it as a superseded version: each is still read, and each is refused
 with `E-DESC-VERSION` rather than accepted or silently upgraded — the frozen name is the canonical
 one at the current `kGraphVersion` only, never the first one written.
@@ -437,7 +470,7 @@ one at the current `kGraphVersion` only, never the first one written.
 act through a separate tool:
 
 ```bash
-fuse_write_golden_descriptor test/golden/waist-v14.bin   # after bumping kGraphVersion
+fuse_write_golden_descriptor test/golden/waist-v16.bin   # after bumping kGraphVersion to 16
 ```
 
 The previous file keeps its own name, so a reader can see what the bytes used to be. The tool and the
@@ -569,6 +602,20 @@ deterministically. Same family as the existing rules: a mutant that fails to
 compile is inconclusive, one whose test cannot run here is not assessed, and
 one whose behaviour is undefined is neither.
 
+
+## A restored source must be newer than the mutant's objects
+
+`tools/mutate.py` builds one test target per mutation and restores the source
+by copy-back. The build tool rebuilds an object only when a source's
+modification time is greater than the object's. On a file system with
+one-second timestamp resolution (Lustre scratch on Perlmutter) the restored
+source could carry the same time as the object just compiled from the mutant,
+so that object was kept: later rows ran against a mutant, a second run in the
+same build tree reported 20 of 65 physics-kit rows `NO-BASELINE`, and isolated
+rows reported `SURVIVED` or `NO-BASELINE` at random while the same tests passed
+when run by hand. Every write the runner makes (the mutant and the restore) now
+sets the file's time two whole seconds ahead of the clock, which forces the
+rebuild at any timestamp resolution.
 
 ## A counter must not be incremented inside a condition
 

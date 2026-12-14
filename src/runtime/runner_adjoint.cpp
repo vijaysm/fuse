@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: BSD-3-Clause
 // Reverse mode (adjoint) of one period of the coupling (docs/dev/adjoint-schedule.md).
 //
 // A forward period is a sequence of events: component steps (`Tick`) and

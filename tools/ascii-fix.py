@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: BSD-3-Clause
 """Mechanically replace the non-ASCII code points found in FUSE's tracked
 source files (the ASCII-only rule) with a meaning-preserving ASCII
 spelling, the same substitution everywhere a given code point plays the same

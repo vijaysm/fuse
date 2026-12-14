@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: BSD-3-Clause
 /* A provider plugin for test/abi/device_layout_test.cpp: unlike
  * test/abi/plugins/mixed_memspace_provider.c as it originally stood, this
  * plugin genuinely launches a Kokkos kernel to touch a device-resident field

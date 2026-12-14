@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: BSD-3-Clause
 // The asymmetric case neither abi_participant_mpi_test.cpp nor any other
 // fixture in the tree exercises -- one rank of a MULTI-RANK component's
 // own begin_step() call refuses LOCALLY (a malformed fuse_step_request)

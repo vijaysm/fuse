@@ -33,7 +33,7 @@ See [](build.md) for the presets. Flags (defaults in parentheses):
 | `--nx-fluid N` (24), `--ny-fluid N` (12) | Fluid cells along and across the channel. |
 | `--nx-beam N` (16) | Beam elements; differing from `--nx-fluid` gives the non-matching interface. |
 | `--mass-ratio R` (1.0) | `rho_s h_s / (rho_f H)`. |
-| `--accel none\|constant\|aitken\|secant\|steffensen\|iqn-ils\|iqn-imvj` ("iqn-ils") | Coupling acceleration. An unknown name is refused with `E-EXAMPLE-ACCEL`. |
+| `--accel none\|constant\|aitken\|secant\|steffensen\|iqn-ils\|iqn-imvj` ("iqn-imvj") | Coupling acceleration. An unknown name is refused with `E-EXAMPLE-ACCEL`. |
 | `--dt D` (0.01), `--t-end T` (1.0) | Time step and end time. |
 | `--csv FILE` ("fsi_channel.csv") | CSV of `step,time,sweeps,converged,beam_mid_deflection,beam_max_deflection`. |
 | `--check` | Exit non-zero on failure (see "What the example checks"). |
@@ -127,6 +127,18 @@ mass ratio 1, `--dt 0.01`, `--t-end 0.1`:
 and, for `iqn-imvj`, the same history and filter as `iqn-ils`; none is tuned. For low mass ratios
 use a quasi-Newton accelerator, not Aitken.
 
+![fsi_channel sweeps per time step over a 180-step run, IQN-ILS against IQN-IMVJ](figures/coupling-fsi-sweeps.png)
+
+Sweeps to convergence at every one of the 180 steps of `--dt 0.01 --t-end 1.8`, for `--accel
+iqn-ils` and `--accel iqn-imvj` (`--nx-fluid 24 --ny-fluid 12 --nx-beam 16 --mass-ratio 1.0`,
+otherwise the defaults). IQN-ILS costs 4014 sweeps over the whole run, IQN-IMVJ 1709. At step 7
+(`t = 0.08`, the step closest to the beam's first natural period 0.0888 s) IQN-ILS takes 33 sweeps
+against IQN-IMVJ's 6 -- the near-resonance spike the "Limitations" section below describes. The
+single worst window anywhere in the run is a separate, larger spike: 38 sweeps for IQN-ILS at step
+44 (`t = 0.45`), against IQN-IMVJ's own worst of 18 at the cold-start step (step 0) -- the "worst
+window of 38 against 18 over 180 steps" the same section and `examples/fsi_channel/main.cpp`'s own
+`accel_config()` comment record.
+
 ## Expected output
 
 The `--check` command above, exact digits can vary by platform:
@@ -170,11 +182,27 @@ The automated test suite verifies the model independently of this program:
 
 - The fluid domain is fixed (small displacement); large wall deflections are outside the model.
 - The example is single-rank. No MPI or MOAB is involved.
-- With `FUSE_ENABLE_CUSPARSE` the fluid solve uses `cusolverRf`, and the two `example.fsi_channel`
-  ctest rows are registered as disabled: the coupling is marginally stable at the step nearest the
-  beam's first natural period, and the tiny difference in that solver is enough to tip it. One
-  480-period case in `fsi_energy_diag_test.cpp` is skipped under the flag for the same reason (the
-  solve is not bitwise reproducible run to run).
+- (GitHub issue #12) With IQN-ILS the coupling needs many more sweeps at the step nearest the
+  beam's first natural period than elsewhere (measured on perlmutter, Eigen backend: 33 sweeps there
+  against 14-25 elsewhere; the issue reported 41-46). The default accelerator is therefore `iqn-imvj`,
+  with the same initial relaxation, history and `filter=None`: it needs 6 sweeps at that step and at
+  most 18 in any window of a 180-step run, with the same final solution. Restoring the library's
+  default column filter (`FilterKind::QR2`, `limit = 1e-2`) is not a fix: QR1 or QR2 at every
+  threshold tried from 1e-2 to 1e-8 makes the coupling diverge to non-finite values from the first
+  window, under both quasi-Newton variants (`AccelConfig::filter`'s own doc records a similar case for
+  `examples/dn_heat`). `FsiChannel.ShippedIqnImvjRemovesTheNearResonanceSpike` and
+  `FsiChannel.ShippedConfigurationIsStableUnderATinyFluidSolvePerturbation`
+  (`test/verification/fsi_coupled_test.cpp`) guard the shipped configuration on the CPU path. The
+  `FUSE_ENABLE_CUSPARSE` (`cusolverRf`) path has not been measured with the new default, so the two
+  affected `example.fsi_channel` ctest rows stay disabled in that build until it is run on a GPU.
+  `--accel-filter`, `--accel-limit` and `--accel-reuse` override the quasi-Newton settings for such
+  measurements without a rebuild.
+- With `FUSE_ENABLE_CUSPARSE` the fluid solve uses `cusolverRf` for the numeric refactorisation; the
+  two triangular solves themselves run on the host, against the refactored factors, so two runs of
+  the same case are bitwise identical (GitHub issue #13). The two `example.fsi_channel` ctest rows
+  stay disabled in that build until the IQN-IMVJ default is measured on a GPU (previous item). The
+  480-period case in `fsi_energy_diag_test.cpp` now runs under the flag and asserts bitwise agreement
+  between two independent runs of the same case.
 
 ## What to try next
 

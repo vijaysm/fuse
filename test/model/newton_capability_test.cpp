@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: BSD-3-Clause
 /// The Newton-Krylov seam: the capability-rejection tests, independent of
 /// any Newton solver. Mirrors test/runtime/checkpoint_test.cpp's own
 /// fixtures and idioms -- same two-way graph shape, same Stub/has_code

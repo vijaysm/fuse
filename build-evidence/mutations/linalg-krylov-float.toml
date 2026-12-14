@@ -1,0 +1,41 @@
+[[mutation]]
+id = "krylov-gmres-hessenberg-kept-in-element-type"
+area = "linalg"
+describes = "gmres()'s own Hessenberg matrix h is declared std::vector<std::vector<T>> instead of std::vector<std::vector<double>> -- the 'Hessenberg (or rotation) kept in T instead of double' mutation gmres.hpp's own header comment names explicitly. Every assignment into h from a double expression (h[i][k] = w.dot(v[i])) now narrows to T on the way in, and every read back out (const double h_ik = h[i][k];) widens from an ALREADY-narrowed value -- for T = float this rounds every Hessenberg entry to 24 bits before it takes part in the Givens rotations and the triangular solve, degrading both over the many iterations the ill-conditioned attainable-accuracy problem needs. For T = double this mutation is a no-op (the same type either way), so it is killed only by a float case."
+file = "include/fuse/linalg/gmres.hpp"
+old = '''    std::vector<std::vector<double>> h(mrestart + 1, std::vector<double>(mrestart, 0.0));'''
+new = '''    std::vector<std::vector<T>> h(mrestart + 1, std::vector<T>(mrestart, 0.0));'''
+target = "fuse_linalg_gmres_pcg_float_test"
+test = "linalg.gmres_pcg_float"
+
+[[mutation]]
+id = "krylov-default-rel-tol-float-formula-inverted"
+area = "linalg"
+describes = "default_rel_tol<T>()'s scaling ratio is inverted (anchor / u_t) * u_double instead of (anchor / u_double) * u_t -- the 'float default tolerance formula' mutation krylov_defaults.hpp's own header comment derives. For T = double this is still exactly 1e-10 (the special-cased branch is untouched), so only the float value changes; killed by the exact-value check against the formula computed independently in the test (not reusing this function's own body)."
+file = "include/fuse/linalg/krylov_defaults.hpp"
+old = '''    constexpr double anchor = 1e-12;
+    constexpr double u_double = std::numeric_limits<double>::epsilon() / 2.0;
+    constexpr double u_t = std::numeric_limits<T>::epsilon() / 2.0;
+    return (anchor / u_double) * u_t;'''
+new = '''    constexpr double anchor = 1e-12;
+    constexpr double u_double = std::numeric_limits<double>::epsilon() / 2.0;
+    constexpr double u_t = std::numeric_limits<T>::epsilon() / 2.0;
+    return (anchor / u_t) * u_double;'''
+target = "fuse_linalg_gmres_pcg_float_test"
+test = "linalg.gmres_pcg_float"
+
+[[mutation]]
+id = "krylov-gmres-breakdown-threshold-formula-inverted"
+area = "linalg"
+describes = "default_gmres_breakdown_threshold<T>()'s scaling ratio is inverted (anchor / u_t) * u_double instead of (anchor / u_double) * u_t -- the 'float breakdown threshold' mutation krylov_defaults.hpp's own header comment derives. Unlike default_rel_tol, this formula gives back the double literal exactly for T = double by construction either way (u_t == u_double there), so the inversion is a no-op for double but changes the float value; killed by the exact-value check against the formula computed independently in the test."
+file = "include/fuse/linalg/krylov_defaults.hpp"
+old = '''  constexpr double anchor = 1e-14;
+  constexpr double u_double = std::numeric_limits<double>::epsilon() / 2.0;
+  constexpr double u_t = std::numeric_limits<T>::epsilon() / 2.0;
+  return (anchor / u_double) * u_t;'''
+new = '''  constexpr double anchor = 1e-14;
+  constexpr double u_double = std::numeric_limits<double>::epsilon() / 2.0;
+  constexpr double u_t = std::numeric_limits<T>::epsilon() / 2.0;
+  return (anchor / u_t) * u_double;'''
+target = "fuse_linalg_gmres_pcg_float_test"
+test = "linalg.gmres_pcg_float"

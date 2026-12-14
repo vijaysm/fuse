@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: BSD-3-Clause
 // test/partition/repartition_mpi_test.cpp -- fuse::partition::repartition
 // under a REAL mpiexec.
 //

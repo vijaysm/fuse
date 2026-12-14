@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: BSD-3-Clause
 // NewtonNorm::MeasureWeighted over a window-scoped Newton region
 // (`Runner::Impl::run_region_newton_window()`, src/runtime/iteration.cpp),
 // exercised against the real Brusselator example -- the other coverage is

@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: BSD-3-Clause
 // The measure-weighted norm, tested on the three things the plain Euclidean
 // norm gets wrong. Each case shows the plain norm failing and the weighted one
 // not, because a new norm is only worth having if it fixes something -- and

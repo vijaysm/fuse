@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: BSD-3-Clause
 // src/linalg/schur_slab_unavailable.cpp -- SchurSlabSolver when
 // FUSE_LINALG_BACKEND is not "eigen".
 //

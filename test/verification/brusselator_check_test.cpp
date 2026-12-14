@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: BSD-3-Clause
 // The tier-0 test for brusselator_check_core's own assembler. Drives a short real run
 // through the SAME participant ABI + shim + u_loop_step/v_loop_step
 // test/verification/brusselator_participants_test.cpp uses, logging

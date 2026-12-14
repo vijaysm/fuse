@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: BSD-3-Clause
 #pragma once
 
 /// The value type of a coupled field: the compile-time trait `fuse::value_traits<T>`, the concept

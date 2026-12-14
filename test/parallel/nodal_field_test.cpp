@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: BSD-3-Clause
 // Parallel nodal fields under a real mpiexec.
 //
 // Needs a working MPI launcher (docs/dev/testing.md's harness note; see also

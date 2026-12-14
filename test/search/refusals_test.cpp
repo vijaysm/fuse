@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: BSD-3-Clause
 // test/search/refusals_test.cpp -- deliberate refusals firing
 // (docs/dev/testing.md: "counts as verified only when a test makes it
 // fire"). fuse::search returns Result<T>/Failure at its boundary (like

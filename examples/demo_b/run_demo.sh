@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# SPDX-License-Identifier: BSD-3-Clause
 # examples/demo_b/run_demo.sh -- launches the producer and consumer as two
 # SEPARATE mpiexec invocations (not one MPMD line: the whole point of the
 # rendezvous in rendezvous.hpp is that the two executables do not need to be

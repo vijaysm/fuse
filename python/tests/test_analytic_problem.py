@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: BSD-3-Clause
 """A second coupled problem, chosen to be solvable by hand, with a tolerance DERIVED from
 that solution rather than picked by trial and error -- on top of the dn_heat byte-for-byte reproduction in test_dn_heat_rows.py.
 

@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: BSD-3-Clause
 #pragma once
 
 /// Unsteady, incompressible Stokes flow in a 2D channel [0,L] x [0,H],

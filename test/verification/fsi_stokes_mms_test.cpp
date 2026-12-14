@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: BSD-3-Clause
 // Method-of-manufactured-solutions verification of `fsi::cn_step`
 // (examples/fsi_channel/stokes_solver.hpp): the unsteady-Stokes Crank-
 // Nicolson saddle-point solve the FSI channel example uses for its fluid

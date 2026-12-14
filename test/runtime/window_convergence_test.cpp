@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: BSD-3-Clause
 // AGREED CONVERGENCE for a window-scoped iteration region, checked
 // without MPI.
 //

@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: BSD-3-Clause
 // A pure, deterministic derivation from the same data the Runner uses:
 // fuse::constrain_sequence() (include/fuse/schedule/plan.hpp), the
 // sibling of the pre-existing fuse::epoch_sequence() for the OTHER real

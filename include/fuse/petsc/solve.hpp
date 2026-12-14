@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: BSD-3-Clause
 #pragma once
 
 /// The PETSc substrate's own driver: `fuse::petsc::solve()`, a `SNES`

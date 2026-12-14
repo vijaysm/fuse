@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: BSD-3-Clause
 #pragma once
 
 /// The conversion between the bit pattern of a posit<N, 2> (the 2022 Posit Standard) and

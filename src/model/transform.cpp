@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: BSD-3-Clause
 #include "fuse/model/transform.hpp"
 
 #include "fuse/base/bytes.hpp"

@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: BSD-3-Clause
 #pragma once
 
 /// Wraps a loaded `fuse_provider_abi_v1` table (include/fuse/abi/provider.h)

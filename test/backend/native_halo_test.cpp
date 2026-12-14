@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: BSD-3-Clause
 // The native mesh backend's planar remap halo (docs/dev/native-halo.md),
 // emulated IN-PROCESS: several `NativeMeshBackend` instances
 // in one process, one per simulated rank, driven directly through the

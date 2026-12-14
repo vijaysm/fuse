@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: BSD-3-Clause
 // Plays component "a" (the producer) of
 // test/parallel/connect's two-executable field transfer. See
 // connect_common.hpp for the shared graph/backend/runner driver and

@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: BSD-3-Clause
 """Enforce the invariants that a grep can check: I1, I6, and the output rule.
 
 I1  no floating-point time crosses an ABI
@@ -128,12 +129,16 @@ def scan(root: Path) -> list[str]:
     # apply to it from its first real file.
     for area in ("include", "src", "test", "examples", "tools/src", "physics-kit"):
         library_code = area in ("include", "src")
+        # physics-kit/src and physics-kit/include are library code as well
+        # (decided per file below); physics-kit/test is not.
         area_dir = root / area
         if not area_dir.is_dir():
             continue
         for source in sorted(area_dir.rglob("*")):
             if source.suffix not in {".hpp", ".h", ".cpp", ".cc", ".C"}:
                 continue
+            if area == "physics-kit":
+                library_code = source.relative_to(area_dir).parts[0] in ("include", "src")
             rel = source.relative_to(root)
             text = source.read_text()
             device_file = bool(DEVICE_HINT.search(text))

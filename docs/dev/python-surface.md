@@ -60,9 +60,15 @@ python/
     field_registry.hpp         # ArrayView, inspect_array(), numpy_view(), KeepAlive, PyFieldRegistry
                                 # — header-only, included by both files below
     field_bindings.cpp         # fuse.FieldRegistry, fuse.MemorySpace
+    restart_bindings.cpp       # fuse.FileLayout, fuse.ReadConversion, fuse.ReadConversionReport,
+                                # fuse.RestartWriter, fuse.RestartReader -- a SEPARATE file (not
+                                # folded into model_bindings.cpp) because these types bring in a
+                                # dependency (fuse::restart_io, FUSE_ENABLE_HDF5) nothing else
+                                # here needs; see "Restart", below
     component_bindings.cpp     # PyComponentBase, ForwardingComponent, Session (owns graph copy +
                                 # registry + Runner, mirrors upstream's soma.Session), StepContext,
                                 # RunnerConfig, RunStats, IterationStats, the CAP_* module constants
+                                # (now including CAP_RESTART_FORM_A/CAP_RESTART_FORM_B)
   pfuse/
     __init__.py                 # from _pfuse import *
   tests/
@@ -73,6 +79,12 @@ python/
     test_newton.py
     test_dn_heat_rows.py
     test_analytic_problem.py
+    test_restart.py             # serial restart round trip, both file layouts, capability
+                                 # inference, the mid-period and provenance refusals (issue #11)
+    test_restart_mpi.py         # the MPI collective writer, run under an MPI launcher at 2
+                                 # ranks (python.restart_mpi's own ctest row, not plain pytest)
+    test_native_backend.py      # fuse::native::NativeMeshBackend selected via
+                                 # Session(graph, backend="native", ...)
     dn_heat_components.py       # Python DirichletSlab/NeumannSlab reimplementation (see "The
                                  # dn_heat driver test", below) -- shared by test_dn_heat_rows.py
     golden/
@@ -80,6 +92,9 @@ python/
                                      # running the built example binary
       newton_descriptor_reference.bin  # serialized native-built Newton graph, compared byte-for-
                                         # byte against the Python-authored equivalent
+  examples/
+    restart_roundtrip.py        # a runnable program (not a test): writes a restart point mid-run
+                                 # and resumes it in a fresh Session, bit for bit (issue #11)
 ```
 
 There are no separate `descriptor_bindings.cpp`/`yaml_bindings.cpp`/`ir_bindings.cpp`/
@@ -91,9 +106,17 @@ Python-level convenience the compiled module could not provide directly (`pfuse.
 
 **Build integration.** `FUSE_ENABLE_PYTHON`, default `OFF`. When `ON`:
 `find_package(pybind11 REQUIRED)`, `pybind11_add_module(_pfuse MODULE ${sources})`, linking
-`fuse::model`, `fuse::runtime`, `fuse::backend`, `fuse::ir`, `fuse::schedule`. No MPI link:
-`pfuse` v1 drives only `fuse::SerialMeshBackend` and leaves `RunnerConfig::base_communicator`
-unset (see "What this does not expose", below).
+`fuse::model`, `fuse::runtime`, `fuse::backend`, `fuse::ir`, `fuse::schedule`, plus
+`fuse::restart_io` when `FUSE_ENABLE_HDF5` is also on (`python/CMakeLists.txt` defines
+`PFUSE_HAVE_RESTART_IO` in that case; `component_bindings.cpp`'s restart methods are compiled
+either way, but raise `pfuse.NotImplementedFeature` instead of doing anything when it is unset).
+No separate MPI link is needed: `fuse::runtime`/`fuse::backend` already carry MPI support
+transitively whenever this FUSE build itself was configured with `FUSE_ENABLE_MPI=ON` --
+`RunnerConfig.base_communicator`/`force_this_process` are plain `MPI_Comm_c2f` integers (never
+an `MPI_Comm`, never `mpi.h` in a public header), so the binding compiles and is always present
+regardless of whether MPI is actually linked in; setting one on a build without MPI reaches the
+SAME `E-RT-TRANSPORT-NOMPI` refusal a native C++ caller gets, at `Runner::initialize()`, not at
+import time. See "MPI" and "Restart", below.
 
 **A `find_package` gotcha measured in one environment, not in general.** `pybind11` 3.1's own
 `pybind11Tools.cmake` calls `find_package(Python ...)` — the un-suffixed name, not `Python3` —
@@ -397,26 +420,151 @@ check above cannot see, since it only tests for an *unclaimed* capability — is
 immediately when `add_component()` is called, before `initialize()` ever runs
 (`ForwardingComponent::compute_capabilities()`; `TestClaimingTheCapabilityIsRefusedImmediately`).
 
+## Restart (issue #11)
+
+`fuse::write_restart_point()`/`restore_restart_point()` (fuse/runtime/restart.hpp) are bound as
+`Session.write_restart_point()`/`restore_restart_point()`; `fuse::RestartWriter`/`RestartReader`
+(fuse/model/restart.hpp) as `pfuse.RestartWriter`/`RestartReader`, handed to a Python
+component's own `write_restart(writer)`/`read_restart(reader)` -- Form A, inferred from
+`hasattr()` exactly as `kCapabilityRollback` already is (never a `CAPABILITIES` claim, since
+there is nothing to refuse: a component with neither method simply writes/reads nothing, which
+is `fuse::Component`'s own documented default). `save_restart_blob()`/`load_restart_blob()`
+(Form B) are bound the same way, with an optional `RESTART_BLOB_VERSION` class/instance
+attribute read by `restart_blob_version()` (default 0).
+
+**Scope: float64 and int64 only.** `RestartWriter::put_field<T>()`/`RestartReader::get_field<T>()`
+are templated on any `fuse::ElementType` in C++; `restart_bindings.cpp` supports exactly the two
+numpy-native types a Python-authored component's own storage is ever made of --
+`pfuse.FieldRegistry.bind_numpy()` accepts `float64` only, and a Python `int` is `int64`.
+`int8`/`int16`/`int32`, the unsigned family, `binary16`, `bfloat16` and `long double` are
+reachable from C++ only, same as before this file existed (docs/dev/restart.md's own former
+"Python" limitation entry, now superseded by this section).
+
+**Both file layouts, serial and collective.** `FileLayout.SeparateMeshAndPoints`/`GrowingFile`
+are both bound and both exercised (`test_restart.py`, parametrized over both).
+`Session.write_restart_point(..., collective=True)` writes through
+`fuse::restart_io::create_restart_point_collective()` over `RunnerConfig.base_communicator`
+(needs an MPI-enabled build; refused with `pfuse.NotImplementedFeature` otherwise) -- every
+rank must call it together, the SAME collective contract the C++ function itself documents.
+Reading a collective point's FIELDS needs no collective counterpart (every rank already calls
+the ordinary `open_restart_point()`/`get_field()` with its own local ids -- the C++ design's
+own point, restated here because it is just as true from Python); but
+`Session.restore_restart_point()` itself DOES need `collective=True` to match a collectively
+written point, because the point carries no scalars to read back -- see the next paragraph.
+Collective-writer scope is inherited unchanged: `float64`/`int64` fields only,
+`SeparateMeshAndPoints` only, no scalars/rationals/blobs (docs/dev/restart.md, "Collective
+writer scope").
+
+**The collective path cannot carry time/period_index -- discovered wiring this, not a Python
+design choice.** `fuse::write_restart_point()`'s own orchestration writes
+`@time_numerator`/`@time_denominator`/`@period_index` as scalars before it ever calls
+`Runner::write_restart_fields()` (`src/runtime/restart.cpp`), and the collective writer
+refuses every scalar (`E-RESTART-COLLECTIVE-SCALAR-UNSUPPORTED`); calling
+`write_restart_point()` with a collective writer therefore refuses immediately, for a C++
+caller exactly as much as a Python one (docs/dev/restart.md, "Collective writer scope", the
+"Consequence for `fuse::write_restart_point()`" bullet -- an engine-level gap recorded there,
+not special-cased quietly here). `Session.write_restart_point(collective=True)` works around
+it the only way available without changing the engine: it calls
+`Runner::write_restart_fields()` directly, bypassing the scalar writes and the orchestration
+around them, and `Session.restore_restart_point(..., collective=True)` calls
+`Runner::restore_restart_fields()` to match. The returned tuple is
+`(None, None, any_accelerator_reset)` in that case -- there is no time or period_index to
+report, because none was ever written -- so a collective caller must track the period index
+itself (`test_restart_mpi.py` does, in its own Python state). `collective` must agree between
+the write and the matching restore; mismatching it is a caller error, not one pfuse detects,
+since a restore does not know how its point was written.
+
+A non-collective `restore_restart_point()` already resumes the Runner's own clock from the
+point's own recorded `period_index` (`fuse::restore_restart_point()`'s own job, exercised end
+to end by `test_restart.py`'s bit-identical round trip -- if this were not happening, running
+on from the restored session would compute the wrong step times and the comparison against a
+straight-through reference run would fail). A collective restore cannot do the same, for the
+same reason it returns `None`/`None`: nothing was recorded to resume from. `Session.
+current_period_index` (read-only property) and `Session.set_current_period_index(period_index)`
+expose `fuse::Runner::current_period_index()`/`set_current_period_index()` directly so a
+collective caller can save the value before writing and put it back after restoring
+(`test_restart_mpi.py` does both) -- otherwise the Runner's clock would silently stay at
+whatever it was before the restore, and the first post-restore `run()`/`run_period()` would
+compute the wrong `StepContext` times.
+
+**Provenance checks run inside `restore_restart_point()`, not left to the caller.**
+`fuse::check_restart_descriptor_hash()`/`check_restart_rank_count()` are "the caller's own job"
+in C++ (fuse/restart_io/hdf5_restart_io.hpp's own doc comment); `Session.restore_restart_point()`
+calls both itself, before touching any field, so a Python caller never has to remember to.
+`open_restart_point()`'s own format-version refusal still fires first, inside the same call.
+
+**The mid-period refusal (issue #17) needed no binding of its own.** `write_restart_point()`/
+`restore_restart_point()` already refuse collectively (`E-RESTART-MID-PERIOD`) before doing
+anything else; `pfuse` calls the SAME two free functions a native driver does, so the refusal
+is inherited for free. `pfuse` has no participant-ABI surface to suspend mid-period in the
+first place (`Component.is_externally_driven()` is not overridable from Python -- "Components
+implemented in Python," above), so the refusal is reachable from Python only by a component
+BEGUN as externally driven in C++ and then combined with a `pfuse`-authored graph passed back
+to a C++ driver; no `pfuse` acceptance test exercises it for that reason (the C++ side's own
+`test/runtime/restart_suspended_test.cpp` is where the refusal itself is tested).
+
+**A runnable example, not only tests.** `python/examples/restart_roundtrip.py` builds a two
+Python-component coupled run, runs half the periods, writes a restart point, builds a FRESH
+`Session` with fresh component instances, restores the point and runs the remainder -- checked
+against a reference run of the whole period count with no restart at all, bit for bit (the
+same claim docs/user/restart.md makes for the C++ side, now checked through `pfuse` too).
+
+## MPI
+
+`RunnerConfig.base_communicator`/`force_this_process` are bound as plain Python `int`s --
+`MPI_Comm_c2f()`/`MPI_Comm_f2c()`'s own ABI-stable handle, the SAME convention this project
+already uses everywhere a communicator crosses a layering boundary that must not see `mpi.h`
+(fuse/linalg/comm.hpp, fuse/restart_io/collective_check_mpi.hpp). A `pfuse` caller under
+`mpi4py` sets `cfg.base_communicator = MPI.COMM_WORLD.py2f()` and `cfg.transport = "mpi"`; no
+`mpi4py` C API, no linking `mpi4py` into `_pfuse` -- the integer crosses in and out of Python as
+an ordinary value, exactly as it already crosses the C++/Fortran ABI boundary via
+`MPI_Comm_c2f`. `RunnerConfig::transport_setup` (a `std::function<Result<void>(Transport&)>`
+with no Python-meaningful signature -- it exists for a backend's own `dynamic_cast`-based setup
+hook, fuse/runtime/runner.hpp's own comment on the field) stays unbound; every transport this
+version needs (`"copy"`, `"mpi"`) needs no such hook.
+
+Running a genuinely multi-process `pfuse` program is launching N ordinary Python processes
+under `mpiexec`/`srun`, each importing `pfuse` independently -- there is no new entry point.
+`test_restart_mpi.py` is the one acceptance test that actually does this (2 ranks, registered
+as its own `ctest` row rather than a plain `pytest` one -- see "Build/CMake integration," below)
+rather than merely asserting the binding compiles.
+
+## The native mesh backend
+
+`fuse::native::NativeMeshBackend` (fuse/backend/native_backend.hpp -- built in every
+configuration, never gated on MOAB) is selectable with
+`Session(graph, backend="native", rank=.., num_ranks=..)`, where `rank`/`num_ranks` are the
+SAME plain-int convention as `base_communicator` (the backend's own C++ constructor takes
+`(int rank, int num_ranks)`, no communicator at all). This reaches every `fuse::native`
+generator (`"generated:tri:NxM"`, `"generated:cubedsphere:N"`, `"generated:hexbox:NxMxP"`,
+`"generated:tetbox:NxMxP"`, `"generated:prismpyramidmix:NxMxP"`, `"generated:polyhedral:NxMxP"`,
+plus a file read through `native_mesh_io.hpp`), not only `SerialMeshBackend`'s two. `backend`
+defaults to `"serial"` (`fuse::SerialMeshBackend`, unchanged); `rank`/`num_ranks` left at their
+defaults (`0`, `1`) are refused for `backend="serial"`, which has no concept of rank.
+`fuse::MoabBackend` is NOT bound (next section).
+
 ## What this does not expose, and why
 
 - **`fuse_coupler_abi()` / `soma.Context`'s mirror.** The choice of `pybind11` over
   the C++ model, not the ABI (Scope, above). A `cffi` shim is the ABI's binding, separately.
-- **MPI.** `RunnerConfig::base_communicator`/`force_this_process`/`transport_setup` are not
-  bound. mpi4py is not installed in the target interpreter and MPI-from-Python is out
-  of scope; `RunnerConfig{}`'s defaults (`transport = "copy"`, no communicator) move
-  whole arcs without ever touching MPI, which is what every acceptance test below runs against,
-  and matches how `examples/dn_heat`'s own binary runs (`examples/CMakeLists.txt` links it
-  against `fuse::runtime`/`fuse::backend` only — no MPI, no PETSc, no Fortran; confirmed by
-  configuring and building it in a tier-0 tree, see "The `dn_heat` driver test").
-- **`fuse::NativeMeshBackend`, `fuse::MoabBackend`.** Only `fuse::SerialMeshBackend` is bound in
-  v1 — every upstream test and every acceptance test below needs nothing richer than
-  `"generated:line:N"`/`"generated:box:NxMxP"`, and the native/MOAB backends' own Python surface
-  (if ever wanted) is a separate decision with its own dependency story.
+- **`fuse::MoabBackend`.** Revisited for issue #11 alongside restart/MPI/the native backend and
+  deliberately deferred, not merely left over from v1: MOAB is a heavyweight, separately-built
+  dependency (`FUSE_ENABLE_MOAB`, its own prefix, its own mesh-file formats) with no ABI-stable
+  handle this binding could cross with a plain `int` the way a communicator or a rank does --
+  binding it means deciding how a MOAB `Interface`/`ParallelComm` pair is constructed and owned
+  from Python, a design question of its own size, not an additive extension of
+  `Session`'s `backend=` string. Left as a follow-up issue rather than attempted partially here.
 - **`FieldSpec::hdf5_path`** (LowFive). Nothing in `pfuse` v1 launches a
   `LaunchMode::LowFive` component, so a bound field could never legally set this; binding an
   always-`None` field would be dead surface.
 - **`ImplicitComponent`/`LinearizationToken` for Python `Component` subclasses.** See
-  "Components implemented in Python," above.
+  "Components implemented in Python," above. Also revisited for issue #11 and reaffirmed, for
+  the same two reasons already on record there (per-call GIL/Python round trip inside a Krylov
+  inner loop; the purity contract `evaluate_residual()` needs is harder to guarantee and nothing
+  downstream checks it) -- MPI and restart needed no new C++-side capability a Python author
+  must honestly implement, where Newton does, which is why those two were tractable here and
+  this one is a separate, larger piece of work (a performance budget for the GIL round trip
+  would need measuring, not assuming, before committing to it).
 - **`validate()`'s `ConnectPolicy` tunables.** Bound with its default; no acceptance test needs
   a non-default policy. Extending the binding to accept one is additive and can wait.
 
@@ -432,16 +580,22 @@ endif()
 ```
 
 `python/CMakeLists.txt` builds `_pfuse` as a `pybind11_add_module`, links `fuse::model`,
-`fuse::runtime`, `fuse::backend`, `fuse::ir`, `fuse::schedule` (no `fuse::transport`'s MPI
-variant, no `fuse::petsc`), and registers all **seven** `python/tests/test_*.py` files
-(`buffers`, `graph`, `yaml`, `runtime`, `newton`, `dn_heat_rows`, `analytic_problem`) as `ctest`
-rows — `add_test(NAME python.buffers COMMAND ${CMAKE_COMMAND} -E env
-PYTHONPATH=$<TARGET_FILE_DIR:_pfuse> ${Python3_EXECUTABLE} -m pytest -q
+`fuse::runtime`, `fuse::backend`, `fuse::ir`, `fuse::schedule`, plus `fuse::restart_io` under
+`FUSE_ENABLE_HDF5` (no `fuse::petsc`, no Fortran -- "Build integration," above, covers why no
+separate MPI link line exists), and registers **nine** `python/tests/test_*.py` files
+(`buffers`, `graph`, `yaml`, `runtime`, `newton`, `dn_heat_rows`, `analytic_problem`, `restart`,
+`native_backend`) as ordinary `ctest` rows -- `add_test(NAME python.buffers COMMAND
+${CMAKE_COMMAND} -E env PYTHONPATH=$<TARGET_FILE_DIR:_pfuse> ${Python3_EXECUTABLE} -m pytest -q
 ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_buffers.py ...)`, one row per file via a `foreach`, so a
-failure names the file without the whole suite needing to run to isolate it — gated on
+failure names the file without the whole suite needing to run to isolate it -- gated on
 `FUSE_ENABLE_PYTHON` and on `FUSE_ENABLE_TESTS`, each row labelled `"python"`
 (`set_tests_properties(... PROPERTIES LABELS "python")`) so `ctest -L python` runs exactly this
-suite. Registration uses `find_package(Python3 COMPONENTS Interpreter REQUIRED)` and
+suite. A TENTH file, `test_restart_mpi.py`, is registered SEPARATELY, as `python.restart_mpi`,
+through `${MPIEXEC_EXECUTABLE} ${MPIEXEC_NUMPROC_FLAG} 2 ...` -- the same launcher pattern
+`fuse_add_mpi_test()` already uses for the C++ parallel suite (test/CMakeLists.txt) -- because a
+genuinely multi-process round trip cannot be a plain single-process `pytest` row; gated on
+`FUSE_ENABLE_MPI AND FUSE_ENABLE_HDF5` and labelled `"python;mpi"`.
+Registration uses `find_package(Python3 COMPONENTS Interpreter REQUIRED)` and
 `Python3_EXECUTABLE`, resolved independently of the `pybind11_add_module` call above (which
 resolves the interpreter through `find_package(Python ...)` inside `pybind11Tools.cmake` — see
 the `VIRTUAL_ENV` gotcha above); both must name the same interpreter or the built extension and
@@ -451,10 +605,13 @@ built here puts one there.
 
 ## Acceptance tests and what they establish
 
-All seven files under `python/tests/` pass against the built `_pfuse` extension: **91 passed, 1
-skipped (a big-endian `float64` check, correctly skipped on this little-endian arm64 host), 1
-xfailed (the `dump_graphviz()` naming bug below, recorded rather than worked around)**, exit
-code 0.
+Nine files under `python/tests/` (plus `test_restart_mpi.py`, registered and run separately
+under an MPI launcher -- "Build/CMake integration," above) pass against the built `_pfuse`
+extension, skipping only a big-endian `float64` check (correctly skipped on a little-endian
+host). The `dump_graphviz()` naming bug `test_graph.py` once recorded as a strict `xfail` was
+fixed (`include/fuse/ir/dump.hpp` now emits `"digraph fuse_ir {"`) and the test now asserts it
+plainly -- the fix and the test both predate this revision; see this file's own build log for
+the exact pass/fail/skip counts of the run that produced it.
 
 - **`test_buffers.py`** — the numpy buffer contract and the lifetime rule, transplanted from
   upstream's `test_buffers.py` with `soma.FieldId`/`soma.FieldRegistry` renamed to `pfuse`'s.
@@ -481,8 +638,20 @@ code 0.
   byte-for-byte comparison of a Python-authored Newton descriptor against one built and
   serialized natively in C++ (`TestDescriptorMatchesNativeReference`, below).
 - **`test_dn_heat_rows.py`** — the `dn_heat` byte-for-byte driver test (below).
-- **`test_analytic_problem.py`** — the second, hand-solvable coupled problem with a derived
+- **`test_analytic_problem.py`** -- the second, hand-solvable coupled problem with a derived
   tolerance (below).
+- **`test_restart.py`** -- a restart round trip, both `FileLayout`s, reproducing a reference
+  run of the SAME total period count bit for bit when split across a write and a restore into a
+  FRESH `Session`; a component with no `write_restart`/`read_restart` is a successful no-op
+  (Form A inference, not a claim); the descriptor-hash mismatch refusal
+  (`E-RESTART-DESCRIPTOR-HASH`); `write_restart_point()` before `initialize()` refuses.
+- **`test_restart_mpi.py`** -- the MPI collective writer at 2 ranks: each rank writes its own
+  disjoint half of one field's global ids through `create_restart_point_collective()`, then
+  reads its own ids back through the ordinary (non-collective) reader.
+- **`test_native_backend.py`** -- `Session(graph, backend="native", ...)` runs generators
+  `SerialMeshBackend` does not have (`"generated:tri:NxM"`, `"generated:quad:NxM"`); an
+  out-of-range `rank`/`num_ranks` and a nonzero rank under `backend="serial"` both refuse; an
+  unknown backend name refuses.
 
 ### The `dn_heat` driver test
 

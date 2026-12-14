@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: BSD-3-Clause
 #pragma once
 
 /// The lazy field pipeline: `slice`, `component` and `owned` chains that do no

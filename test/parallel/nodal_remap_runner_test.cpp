@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: BSD-3-Clause
 // Drives ONE real
 // Runner/CouplingGraph pair through lower -> schedule -> initialize ->
 // run_period, with a beam (nodal, ContinuousGLL order 1) / fluid (FV)

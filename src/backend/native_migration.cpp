@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: BSD-3-Clause
 // The only translation unit in fuse::native that names an MPI type: every
 // function declared in native_migration.hpp without one (docs/dev/layering.md).
 

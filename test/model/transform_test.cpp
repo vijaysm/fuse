@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: BSD-3-Clause
 // The compiled operator chain: phases, ordering, authorization, and identity.
 //
 // Needs neither PETSc nor MPI: a chain is a description.

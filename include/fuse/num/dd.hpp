@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: BSD-3-Clause
 #pragma once
 
 /// `fuse::num::dd`: double-double arithmetic, an unevaluated sum hi + lo of two

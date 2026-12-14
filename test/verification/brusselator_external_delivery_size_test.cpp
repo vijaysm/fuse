@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: BSD-3-Clause
 // A tier-0 regression for the host failure
 // `verification.brusselator.participants.lowfive.{mpmd,accept}.3` (MPICH
 // ch4:ofi, the first run where both rows got past the launch-layout check

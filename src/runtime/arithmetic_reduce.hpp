@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: BSD-3-Clause
 #pragma once
 
 /// The cross-rank sum of the conservation integrals of an Arithmetic field

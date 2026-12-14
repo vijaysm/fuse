@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: BSD-3-Clause
 // The window path's MPI test. Not a fuse_add_mpi_test() gtest binary run
 // through ctest: it calls MPI_Init and must be launched by mpiexec;
 // registered as a host row (parallel.window_runner_mpi.{2,3}).

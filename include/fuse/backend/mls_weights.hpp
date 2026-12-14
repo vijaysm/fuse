@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: BSD-3-Clause
 #pragma once
 
 /// Moving-least-squares (MLS) remap weights for point clouds, and for mesh

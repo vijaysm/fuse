@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: BSD-3-Clause
 // Demo A of spec Section 11: IMPLICIT coupling.
 //
 // A classical Dirichlet-Neumann pair of heat conduction domains, iterated to

@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: BSD-3-Clause
 // Apple clang (and GNU/Clang generally) fuse a*b+c
 // into a single-rounded fused multiply-add BY DEFAULT AT EVERY
 // OPTIMIZATION LEVEL, including -O0 (docs/dev/testing.md's "Floating-point

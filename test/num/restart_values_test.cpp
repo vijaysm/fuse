@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: BSD-3-Clause
 // Fields of any coupled value type in a restart file: double-double, quad-double and
 // dual numbers stored as their scalars, the storage formats as themselves
 //. The writer and reader here keep

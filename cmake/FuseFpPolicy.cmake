@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: BSD-3-Clause
 # Floating-point contraction policy.
 #
 # Apple clang (and GNU/Clang generally) fuse `a*b + c` into a single fused

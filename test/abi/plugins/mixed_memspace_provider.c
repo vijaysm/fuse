@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: BSD-3-Clause */
 /* A provider plugin for test/abi/conformance_test.cpp. Declares TWO Provides fields --
  * "host_out" (FUSE_MEMSPACE_HOST) and "device_out" (FUSE_MEMSPACE_DEVICE)
  * -- on the SAME provider instance, to exercise the mixed host/device

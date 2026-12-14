@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: BSD-3-Clause
 // Field value types:
 // fuse::value_traits / fuse::CoupledValue, the type-erased registry, the typed
 // pipeline views, and the correctly rounded binary64 -> bfloat16 conversion.

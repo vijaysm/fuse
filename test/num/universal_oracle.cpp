@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: BSD-3-Clause
 // The reference side of test/num/dd_universal_test.cpp and posit_universal_test.cpp:
 // stillwater-sc/universal's dd, qd and posit evaluated on operands read from a file. A
 // separate program, built with a host C++ compiler and nothing else of FUSE (no

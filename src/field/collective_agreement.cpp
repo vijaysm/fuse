@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: BSD-3-Clause
 // See include/fuse/field/collective_agreement.hpp for the contract.
 //
 // Collective sequence (every rank, in this order, no early return between

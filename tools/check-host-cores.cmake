@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: BSD-3-Clause
 # tools/check-host-cores.cmake -- run as `cmake -P`: the host core count that
 # the omp legs are registered with must not depend on OMP_NUM_THREADS
 # (cmake/FuseHostCores.cmake says why). Exit status 0 on agreement.

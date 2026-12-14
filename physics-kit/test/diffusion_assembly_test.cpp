@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: BSD-3-Clause
 // physics.diffusion_assembly -- adapted from the core bilinear-form
 // content of KARMA's test/diffusion_assembly_test.C. That file's own
 // elaborate BC-manager machinery (Dirichlet/Neumann/Robin condition

@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: BSD-3-Clause
 // fuse::num::posit<16, 2> and posit<32, 2> against the definition of the format
 //. Nothing here uses the type's own
 // decoding or rounding as its reference: `posit_ref_value` (test/num/posit_reference.hpp) decodes a pattern bit by

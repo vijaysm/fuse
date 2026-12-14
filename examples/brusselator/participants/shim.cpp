@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: BSD-3-Clause
 #include "shim.h"
 #include "brusselator_grid.h"
 #include "lowfive_attach.h"

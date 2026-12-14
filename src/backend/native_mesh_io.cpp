@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: BSD-3-Clause
 #include "fuse/backend/native_mesh_io.hpp"
 
 #include <algorithm>

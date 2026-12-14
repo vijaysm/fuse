@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: BSD-3-Clause
 #pragma once
 
 /// The native mesh's simplex-decomposition geometry, as pure functions over

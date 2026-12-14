@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: BSD-3-Clause
 // Tests the data layer (fuse/num/butcher_tableau.hpp) independent of whether an
 // integrator for a given family is implemented yet: the Butcher row-sum/weight-sum
 // consistency conditions (Hairer, Norsett & Wanner, Solving ODEs I, Theorem II.1.5) and

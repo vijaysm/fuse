@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: BSD-3-Clause
 // Refusal coverage for the Brusselator example: of the refusals
 // `E-BRUSS-MESH-INDEX`, `E-BRUSS-U-REACTION` and
 // `E-BRUSS-DIFFUSION-DIRECT-DECOMPOSED`, the last is fired by

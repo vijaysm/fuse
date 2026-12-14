@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: BSD-3-Clause
 #pragma once
 
 /// Exact arithmetic on sums of binary64 numbers, for tests: the oracle the

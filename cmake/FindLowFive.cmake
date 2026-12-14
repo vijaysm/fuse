@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: BSD-3-Clause
 # FindLowFive.cmake -- LowFive is a runtime-loaded HDF5 VOL plugin, so both
 # the library and a SHARED HDF5 must be present; a static HDF5 cannot back a
 # VOL plugin. Neither LowFive installation on this lab's /opt

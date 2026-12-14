@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: BSD-3-Clause
 // Demo B producer driver. This file, unlike
 // producer_hdf5.cpp, IS allowed to mention the framework -- it is the FUSE
 // side of the split described in docs/user/lowfive.md: attach the

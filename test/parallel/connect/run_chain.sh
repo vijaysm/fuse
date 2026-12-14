@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# SPDX-License-Identifier: BSD-3-Clause
 # The host-run driver behind
 # parallel.connect.chain.{3,4} -- run_pair.sh's own "accept" mode,
 # generalised to 3 or 4 separately launched executables instead of 2.

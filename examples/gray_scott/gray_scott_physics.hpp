@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: BSD-3-Clause
 #pragma once
 
 /// Shared grid and reaction-kinetics pieces for the Gray-Scott example and

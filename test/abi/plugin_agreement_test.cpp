@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: BSD-3-Clause
 // Tier-0, MPI-free tests of the pure graph-shape predicate
 // src/abi/participant.cpp's impl_initialize_local() consults a priori,
 // before any Plugin-mount work runs -- include/fuse/abi/plugin_agreement.

@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: BSD-3-Clause
 // physics.fe_test -- ported from KARMA's fe_test.C (the volume-
 // integration portions). Exercises FEBase against a real mesh element
 // (fuse_physics::spatial::Mesh's native Hex8 generate_box), the one
@@ -18,6 +19,8 @@
 #include <vector>
 
 #include <gtest/gtest.h>
+
+#include "fuse/base/error.hpp"
 
 #include "fuse_physics/fe/basis.hpp"
 #include "fuse_physics/spatial/mesh.hpp"
@@ -132,7 +135,7 @@ TEST(FEBaseTest, MismatchedBasisCellRefuses) {
   EXPECT_THROW(FEBase(mesh, GeometryVariant::Hex8,
                        registry.create({CellFamily::Tetrahedron, FieldBasisFamily::LagrangeNodal, 1, BasisContinuity::cG}),
                        2),
-               std::invalid_argument);
+               fuse::InvalidArgument);
 }
 
 // physics.fe_test.PhiSumsToOneAndGradientsSumToZeroOnPrismAndPyramid --

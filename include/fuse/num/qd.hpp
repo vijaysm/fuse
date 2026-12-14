@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: BSD-3-Clause
 #pragma once
 
 /// `fuse::num::qd`: quad-double arithmetic, an unevaluated sum of four binary64

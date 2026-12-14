@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: BSD-3-Clause
 // ABI-GOLDEN-HEADERS, ABI-GOLDEN-SIZES, ABI-GROWTH (build-evidence/abi-matrix.toml).
 #include "fuse/base/config.hpp"
 

@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: BSD-3-Clause
 // This must NOT compile: host_only() has no KOKKOS_FUNCTION annotation, so calling it
 // from a device lambda is a cross-execution-space call, an error in every FUSE
 // CUDA build (cmake/FuseDependencies.cmake).

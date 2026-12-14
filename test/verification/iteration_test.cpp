@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: BSD-3-Clause
 #include <gtest/gtest.h>
 #include <fuse/model/descriptor.hpp>
 #include <fuse/model/yaml_io.hpp>

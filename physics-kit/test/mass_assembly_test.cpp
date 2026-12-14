@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: BSD-3-Clause
 // physics.mass_assembly -- adapted from KARMA's test/mass_assembly_test.C.
 // See generic_operators.hpp's own header comment: element_mass_matrix is
 // the port of KARMA's include/physics/common/generic_mass_operator.h's

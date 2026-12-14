@@ -1,0 +1,23 @@
+cff-version: 1.2.0
+message: "If you use FUSE in your work, please cite it as below."
+title: "FUSE: Flexible, Unified, Scalable Exchange"
+abstract: >-
+  A C++20 library for coupling multiphysics and multiscale simulations. A coupling
+  is a graph of components, the fields they exchange and the transfers between
+  them; FUSE validates the graph, schedules it into a plan it can prove
+  deadlock-free, and runs it on one process or across MPI ranks, in one
+  executable or several.
+type: software
+authors:
+  - family-names: Mahadevan
+    given-names: Vijay S.
+version: 0.1.0
+license: BSD-3-Clause
+repository-code: "https://github.com/vijaysm/fuse"
+keywords:
+  - multiphysics
+  - multiscale
+  - coupling
+  - remapping
+  - MPI
+  - Kokkos

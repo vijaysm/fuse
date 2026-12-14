@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: BSD-3-Clause
 // `fuse-lowfive-vol`: the loadable HDF5 VOL plugin that docs/user/lowfive.md
 // designs for the single-process case, extended here to the genuinely
 // distributed, cross-process case.

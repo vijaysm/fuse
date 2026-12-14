@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: BSD-3-Clause
 // fuse::binary16: the
 // conversions are checked against an oracle that shares no code with them -- a
 // table of the 31744 finite non-negative binary16 values decoded with ldexp,

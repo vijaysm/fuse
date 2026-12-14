@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: BSD-3-Clause
 // Conformance: the Brusselator's own graph
 // (brusselator_graph.hpp), compiled through fuse::Runner, reproduces BIT
 // FOR BIT (EXPECT_EQ, no tolerance) the existing fuse::WindowCoupler-

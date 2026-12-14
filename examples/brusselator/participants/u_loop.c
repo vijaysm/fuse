@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: BSD-3-Clause */
 /* Pure C (no C++ anywhere in this file) -- see u_loop.h's own header
  * comment for why that matters here. */
 #include "u_loop.h"

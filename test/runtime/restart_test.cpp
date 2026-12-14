@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: BSD-3-Clause
 /// Restart (docs/dev/restart.md): the dn_heat
 /// end-to-end round trip and every refusal
 /// it names, at tier 0 (no MPI). Reuses examples/

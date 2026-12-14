@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# SPDX-License-Identifier: BSD-3-Clause
 # tools/probe-mpi-dynamic.sh -- the acceptance test for the accept/connect
 # launch mode (docs/user/multiple-executables.md).
 #

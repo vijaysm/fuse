@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: BSD-3-Clause */
 /* FUSE participant AND provider ABIs, version 1: the single source of truth
  * for both directions (docs/dev/abi-design.md, "Provider direction").
  *
