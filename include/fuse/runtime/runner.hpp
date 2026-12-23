@@ -308,6 +308,10 @@ struct IterationStats {
   /// residual `x_new - x_old`. Capacity is reserved at setup, so appending to
   /// it inside the sweep loop allocates nothing.
   std::vector<double> residual_history;
+  /// Entries of the accelerated iterate this process clipped to
+  /// `IterationRegionDecl::bounds`, over this region's last solve. Zero with
+  /// no bounds declared, and zero when the accelerator never left them.
+  std::size_t clipped_entries = 0;
 };
 
 /// One externally driven component's suspended `advance()` point, reported

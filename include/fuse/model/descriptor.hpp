@@ -17,6 +17,12 @@
 namespace fuse {
 
 inline constexpr std::uint32_t kGraphMagic   = 0x46555345u;  // "FUSE"
+/// 17: `IterationRegionDecl::bounds`, a count and then one (field, lower,
+///     upper) per entry, appended at the per-region record's own declared END,
+///     after v16's `predictor_extrapolation_order`, unconditionally for every
+///     region. A v16 reader would read the count as the start of whatever
+///     comes next, so v16 is refused.
+///
 /// 16: the predictor declaration. `IterationRegionDecl` (fuse/model/
 ///     coupling_graph.hpp) gains two more fields at its own declared END,
 ///     after `newton_config`: `predictor` (`fuse::IterationPredictor`,
@@ -201,7 +207,7 @@ inline constexpr std::uint32_t kGraphMagic   = 0x46555345u;  // "FUSE"
 /// the iteration regions and never see the merge rules, so it would read a
 /// graph that says "one writer per field" from bytes that say otherwise -- and
 /// it would read it successfully. The version check turns that into a refusal.
-inline constexpr std::uint32_t kGraphVersion = 16u;
+inline constexpr std::uint32_t kGraphVersion = 17u;
 
 namespace detail {
 
@@ -561,6 +567,13 @@ class Reader {
     // itself, regardless of which accelerator this region selects.
     w.pod(static_cast<std::uint8_t>(r.predictor));
     w.pod(static_cast<std::int32_t>(r.predictor_extrapolation_order));
+    // v17, at the record's new END.
+    w.pod(static_cast<std::uint32_t>(r.bounds.size()));
+    for (const FieldBounds& b : r.bounds) {
+      w.str(b.field);
+      w.pod(b.lower);
+      w.pod(b.upper);
+    }
   }
 
   // The merge table. Sorted by field id in the graph, so the bytes are the
@@ -1004,6 +1017,16 @@ class Reader {
     d.predictor = static_cast<IterationPredictor>(predictor_byte);
     d.predictor_extrapolation_order = r.pod<std::int32_t>();
     if (!r.ok()) return Failure{"E-DESC-TRUNC", "truncated predictor declaration"};
+    // v17.
+    const auto n_bounds = r.pod<std::uint32_t>();
+    for (std::uint32_t b = 0; b < n_bounds && r.ok(); ++b) {
+      FieldBounds fb;
+      fb.field = r.str();
+      fb.lower = r.pod<double>();
+      fb.upper = r.pod<double>();
+      d.bounds.push_back(std::move(fb));
+    }
+    if (!r.ok()) return Failure{"E-DESC-TRUNC", "truncated iteration region bounds"};
 
     g.add_iteration_region(std::move(d));
   }

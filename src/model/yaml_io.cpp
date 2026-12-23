@@ -693,6 +693,17 @@ Result<std::string> to_yaml(const CouplingGraph& g) {
     }
     e << YAML::EndSeq
       << YAML::Key << "max_iterations" << YAML::Value << r.max_iterations;
+    if (!r.bounds.empty()) {
+      e << YAML::Key << "bounds" << YAML::Value << YAML::BeginSeq;
+      for (const FieldBounds& b : r.bounds) {
+        e << YAML::BeginMap << YAML::Key << "field" << YAML::Value << b.field;
+        // An absent side reads back as no bound.
+        if (!std::isinf(b.lower)) e << YAML::Key << "lower" << YAML::Value << b.lower;
+        if (!std::isinf(b.upper)) e << YAML::Key << "upper" << YAML::Value << b.upper;
+        e << YAML::EndMap;
+      }
+      e << YAML::EndSeq;
+    }
     // Emitted unconditionally, empty sequence and all. An omitted
     // `convergence` reads back as an empty criterion, which is exactly the
     // state E-ITER-NOCONVERGE exists to refuse; making the emitter silent
@@ -1281,7 +1292,7 @@ Result<CouplingGraph> from_yaml_body(const YAML::Node& root) {
 
   for (const auto& n : root["iteration_regions"]) {
     if (auto e = check_unknown_keys(
-            n, {"name", "channels", "max_iterations", "convergence",
+            n, {"name", "channels", "max_iterations", "bounds", "convergence",
                 "acceleration", "window_scope",
                 // The capability seam.
                 "requires_residual_capability",
@@ -1313,6 +1324,17 @@ Result<CouplingGraph> from_yaml_body(const YAML::Node& root) {
                          "': max_iterations must be at least 1, got " +
                          std::to_string(d.max_iterations)};
       }
+    }
+    for (const auto& bn : n["bounds"]) {
+      if (auto e = check_unknown_keys(bn, {"field", "lower", "upper"}, "iteration region bound")) {
+        return *e;
+      }
+      if (auto e = require_key(bn, "field", "iteration region bound")) return *e;
+      FieldBounds b;
+      b.field = bn["field"].as<std::string>();
+      if (bn["lower"]) b.lower = bn["lower"].as<double>();
+      if (bn["upper"]) b.upper = bn["upper"].as<double>();
+      d.bounds.push_back(std::move(b));
     }
     for (const auto& mn : n["convergence"]) {
       if (auto e = check_unknown_keys(mn, {"kind", "tolerance", "field"},

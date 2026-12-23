@@ -1960,7 +1960,7 @@ target_include_directories(fuse_verification_brusselator_agreement_bound_test PR
 # Convergence orders and iteration counts, against known-good values. These are
 # the stage's exit criterion: they are what says the merged compiler and runtime
 # reproduce the parent's numbers and not merely something plausible.
-foreach(t mms_transfer iteration)
+foreach(t mms_transfer iteration iterate_bounds)
   fuse_add_gtest(verification ${t} NO_LAYER_LIB
                  LIBS fuse::runtime fuse::backend fuse::transport)
   fuse_add_device_twin(verification.${t} fuse_verification_${t}_test)

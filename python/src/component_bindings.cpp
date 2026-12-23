@@ -785,7 +785,8 @@ void bind_component(py::module_& m) {
   py::class_<fuse::IterationStats>(m, "IterationStats")
       .def_readonly("iterations", &fuse::IterationStats::iterations)
       .def_readonly("converged", &fuse::IterationStats::converged)
-      .def_readonly("residual_history", &fuse::IterationStats::residual_history);
+      .def_readonly("residual_history", &fuse::IterationStats::residual_history)
+      .def_readonly("clipped_entries", &fuse::IterationStats::clipped_entries);
 
   py::class_<Session>(m, "Session",
       "Owns one copy of the graph plus everything derived from it, and drives fuse::Runner "

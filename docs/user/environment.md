@@ -242,6 +242,7 @@ on a workstation. If an MPMD or connect/accept launch misbehaves only under Open
 | `iterations` | Sweeps taken this period |
 | `converged` | Whether the criterion was met |
 | `residual_history` | The 2-norm of the whole concatenated residual `x_new - x_old` after each sweep |
+| `clipped_entries` | Entries of the accelerated iterate this process clipped to the region's declared bounds; 0 without bounds |
 
 The residual history is what the convergence-order tables in [](dn-heat.md) are computed from.
 

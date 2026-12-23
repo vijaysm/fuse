@@ -619,6 +619,40 @@ TEST(WindowRunner, GaussSeidelWindowWithAcceleratorIsAccepted) {
                             << " sweeps";
 }
 
+// IterationRegionDecl::bounds on a window-scoped region: an interval that
+// excludes the solution still leaves the closed form of
+// SingleWindowRegionExecutesAndConverges (the ordinary region's tests are
+// test/verification/iterate_bounds_test.cpp).
+TEST(WindowRunner, BoundsThatExcludeTheSolutionDoNotMoveAWindow) {
+  CouplingGraph g = make_single_window_graph(WaveformIteration::Jacobi, fuse::AccelKind::IQN_ILS);
+  auto& decl =
+      const_cast<IterationRegionDecl&>(g.iteration_region(fuse::IterationRegionIdx{0}));
+  decl.bounds = {{"a_out", 0.0, 1.0}, {"b_out", 5.0, 9.0}};
+  const auto lowered = lower(g);
+  ASSERT_TRUE(lowered.ok()) << lowered.diags.to_string();
+  fuse::SerialMeshBackend backend;
+  ASSERT_TRUE(backend.load(g.mesh(fuse::MeshId{0})).ok());
+  const fuse::ClockSet clocks{g};
+  const auto sched =
+      schedule(g, lowered.dag, clocks, fuse::make_region_sizes(g, lowered.dag, backend));
+  ASSERT_TRUE(sched.ok()) << sched.diags.to_string();
+  auto a_owned = std::make_unique<LinearBlock>("A", 1.0, 0.5);
+  auto b_owned = std::make_unique<LinearBlock>("B", 2.0, 0.4);
+  const LinearBlock* a = a_owned.get();
+  const LinearBlock* b = b_owned.get();
+  ComponentSet components;
+  components.add(std::move(a_owned));
+  components.add(std::move(b_owned));
+  FieldRegistry registry;
+  for (auto& c : components) ASSERT_TRUE(c.register_fields(registry, g).ok());
+  Runner runner{g, lowered.dag, sched.plan, backend};
+  ASSERT_TRUE(runner.initialize(components, registry).ok());
+  ASSERT_TRUE(runner.run_period(components).ok());
+  EXPECT_TRUE(runner.iteration_stats().front().converged);
+  EXPECT_NEAR(a->out(), 30.0 / 19.0, 1e-9);
+  EXPECT_NEAR(b->out(), 44.0 / 19.0, 1e-9);
+}
+
 // A `DtPolicy::Fixed` member (here, B: interval 1 against a window of
 // 1/2) whose own last substep crosses the window end. B's own native
 // step (interval 1) straddles this window's end (0.5): under

@@ -979,6 +979,15 @@ struct RegionRuntime {
 
   // Scratch, all sized once.
   std::vector<double> x_old, x_new, x_out;         // n
+  /// `IterationRegionDecl::bounds`, resolved to blocks. `seen_lo`/`seen_hi`
+  /// (n each, or empty when nothing is bounded) hold, per entry, the declared
+  /// interval widened to the values of `x_new` this window.
+  struct BoundedBlock {
+    std::size_t block = 0;
+    double lower = 0.0, upper = 0.0;
+  };
+  std::vector<BoundedBlock> bounded;
+  std::vector<double> seen_lo, seen_hi;
   std::vector<double> block_residual;              // per block, ||G(y) - y||
   std::vector<double> block_value;                 // per block, ||G(y)||
   std::vector<double> block_first;                 // per block, sweep 0's residual
