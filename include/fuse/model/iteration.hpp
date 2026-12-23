@@ -11,6 +11,7 @@
 /// this header rather than the reverse.
 
 #include <cmath>
+#include <limits>
 #include <optional>
 #include <string>
 #include <cstddef>
@@ -421,6 +422,31 @@ enum class NewtonResidualPath {
   }
   return "?";
 }
+
+/// The interval an exchanged quantity is meant to stay in: a concentration in
+/// [0, inf), a saturation or a fraction in [0, 1]. Declared per field on an
+/// iteration region (`IterationRegionDecl::bounds`).
+///
+/// An accelerator extrapolates, so the iterate it hands back can leave an
+/// interval that everything the components returned respects, and a component
+/// that takes a square root or a logarithm of its input then fails on a value
+/// no component produced. With bounds declared, FUSE clips each entry of the
+/// accelerated iterate to `[lower, upper]` WIDENED to the values that entry
+/// has taken in this window's sweeps.
+///
+/// Widened, so that the declaration cannot move the answer: when a component
+/// itself returns a value outside `[lower, upper]`, the fixed point can lie
+/// outside too, and a clip to the declared interval alone would hold the
+/// iterate away from it. FUSE therefore never adds a violation of its own and
+/// never hides one of the components'.
+///
+/// Only iterates are clipped. What the components return is delivered,
+/// measured and, at convergence, left as it is.
+struct FieldBounds {
+  std::string field;  ///< a channel of the region, or its source or target field
+  double lower = -std::numeric_limits<double>::infinity();
+  double upper = std::numeric_limits<double>::infinity();
+};
 
 /// How the seed `x_0` an iteration region's own fixed-point / Newton solve
 /// starts from is obtained -- declared on `IterationRegionDecl` itself

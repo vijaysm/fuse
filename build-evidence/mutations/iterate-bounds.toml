@@ -1,0 +1,41 @@
+# Mutations for IterationRegionDecl::bounds.
+
+[[mutation]]
+id = "iterate-bounds-not-applied"
+area = "iterate-bounds"
+describes = "The clipped value is computed and dropped, so the component is fed the accelerator's own excursion."
+file = "src/runtime/iteration.cpp"
+old = "      R.x_out[i] = v;"
+new = "      (void)v;"
+target = "fuse_verification_iterate_bounds_test"
+test = "verification.iterate_bounds"
+
+[[mutation]]
+id = "iterate-bounds-not-widened"
+area = "iterate-bounds"
+describes = "The clip uses the declared interval alone. Where the components return values outside it, the iterate is held away from the fixed point and the region runs to max_iterations or stops at another answer."
+file = "src/runtime/iteration.cpp"
+old = "      R.seen_hi[i] = std::max(R.seen_hi[i], R.x_new[i]);"
+new = "      R.seen_hi[i] = std::max(R.seen_hi[i], bb.upper);"
+target = "fuse_verification_iterate_bounds_test"
+test = "verification.iterate_bounds"
+
+[[mutation]]
+id = "iterate-bounds-window-history-not-restarted"
+area = "iterate-bounds"
+describes = "The widened interval is never reset, so it starts at [0, 0] instead of the declared bounds and clips entries the declaration allows."
+file = "src/runtime/iteration.cpp"
+old = "      if (first_sweep) {\n        R.seen_lo[i] = bb.lower;"
+new = "      if (false) {\n        R.seen_lo[i] = bb.lower;"
+target = "fuse_verification_iterate_bounds_test"
+test = "verification.iterate_bounds"
+
+[[mutation]]
+id = "iterate-bounds-unknown-field-ignored"
+area = "iterate-bounds"
+describes = "A bound whose name matches nothing is dropped instead of refused, so a misspelt field runs unbounded and looks bounded."
+file = "src/runtime/iteration.cpp"
+old = "    if (!found) {\n      std::string known;\n      for (const detail::RegionBlock& b : R.blocks) {"
+new = "    if (false) {\n      std::string known;\n      for (const detail::RegionBlock& b : R.blocks) {"
+target = "fuse_verification_iterate_bounds_test"
+test = "verification.iterate_bounds"

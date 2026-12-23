@@ -490,6 +490,49 @@ An ordinary Newton-accelerated region with `residual_path: Direct` and a
 `predictor` other than `AdvanceOnce` is the one exception -- see "The
 predictor" below.
 
+### Keeping the iterate in bounds
+
+An accelerator extrapolates, so it can feed a component a value that no component ever returned: a
+negative concentration, a saturation above one. A component that takes a square root or a logarithm
+of its input then fails, or returns NaN. Declare the interval a field belongs to and FUSE clips the
+accelerated iterate to it:
+
+```cpp
+constexpr double inf = std::numeric_limits<double>::infinity();
+g.iterate({fwd, back})
+    .until(criterion)
+    .max_iterations(100)
+    .accelerate({.kind = fuse::AccelKind::IQN_ILS})
+    .bounded("concentration", 0.0, inf)   // a channel, or its source or target field
+    .bounded("flux", 0.0, inf);
+```
+
+In YAML the region takes `bounds: [{field: concentration, lower: 0}]`; a side left out has no bound.
+The values are in the units of the receiving field.
+
+- **The interval is widened by what the components return.** Each entry is clipped to the declared
+  interval extended to the values that entry has taken in this window's sweeps. If a component itself
+  returns a value outside, the solution may lie there, and a clip to the declared interval alone would
+  hold the iterate away from it. A wrong declaration therefore costs sweeps and does not move the
+  answer.
+- **Bound every field whose excursion does harm.** Bounding only `concentration` above is not enough:
+  a negative flux makes the component that receives it return a negative concentration, and the widened
+  interval then admits it.
+- **Only iterates are clipped.** What a component returns is delivered, measured and left as it is.
+  FUSE does not hide a violation a component makes.
+- `IterationStats::clipped_entries` counts the entries clipped on this process in the last solve. A
+  count that stays high says the bounds are fighting the accelerator: check the declaration first.
+
+On a pair `flux = 10 sqrt(c)`, `c = c0 / (1 + flux)`, IQN-ILS alone feeds a concentration of -0.62 and
+the run stops; with both fields bounded below by zero it converges in 37 sweeps
+(`test/verification/iterate_bounds_test.cpp`). On the Brusselator example, a zero lower bound on the
+concentration was never reached and changed nothing; the same bound on the exchanged reaction amount,
+which is legitimately negative at times, cost 7% more IQN-ILS sweeps for the same answer to 1e-11.
+
+Refused with `E-ITER-BOUNDS`: a name that matches no channel of the region, a channel bounded twice,
+an empty, unbounded or NaN interval, and any bound on a Newton region. The Runner applies bounds to
+ordinary and window-scoped regions; the direct `WindowCoupler` has no such setting.
+
 ## Newton at a glance
 
 A region selecting `AccelKind::Newton` (`.newton(cfg)` or

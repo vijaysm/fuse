@@ -416,6 +416,8 @@ void bind_model(py::module_& m) {
           py::arg("criterion_or_measure"), py::return_value_policy::reference_internal)
       .def("max_iterations", &fuse::IterationBuilder::max_iterations, py::arg("n"),
           py::return_value_policy::reference_internal)
+      .def("bounded", &fuse::IterationBuilder::bounded, py::arg("field"), py::arg("lower"),
+          py::arg("upper"), py::return_value_policy::reference_internal)
       .def("accelerate", &fuse::IterationBuilder::accelerate, py::arg("config"),
           py::return_value_policy::reference_internal)
       .def("initial_relaxation", &fuse::IterationBuilder::initial_relaxation, py::arg("omega"),
