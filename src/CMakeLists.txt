@@ -225,6 +225,7 @@ set_target_properties(fuse-coupler-linalg PROPERTIES
 add_library(fuse-coupler-num
   num/accel_quasi_newton.cpp
   num/accel_relaxation.cpp
+  num/remap_limiter.cpp
   num/kernels_inst.cpp
   num/residual_norm.cpp
   # The native Jacobian-free Newton-Krylov coupler

@@ -62,7 +62,7 @@ Three things decide which map is built:
 
 - the **flags**: `ChannelBuilder::remap(RemapFlags)` ORs bits into the
   channel; `conservative()` is `remap(RemapFlags::Conservative)`. The bits are
-  `Conservative`, `Monotone` and `HighOrder`;
+  `Conservative`, `Monotone`, `HighOrder` and `Limited`;
 - the **discretisation pair** `(disc, order)` of the two fields, read from
   their `FieldSpec`s (`FV`, `ContinuousGLL`, `DiscontinuousGLL`, `PointCloud`);
 - the **method string**, `ChannelBuilder::remap_method(std::string)`. Empty
@@ -366,6 +366,7 @@ was trying to connect.
 | `E-REMAP-NONPLANAR` | the dependency-free kernel was handed a surface in 3D (or a 1D curve varying along more than one axis) | a surface pair needs the TempestRemap tier |
 | `E-REMAP-NOGEOMETRY` | a view reports no simplices for an entity | the mesh carries no geometry to intersect |
 | `E-REMAP-COVERAGE` | `Conservative` was set and the target domain does not cover every source cell | make the domains coincide, or clear the flag and read `min_src_coverage` |
+| `E-REMAP-LIMIT`, `E-REMAP-LIMIT-ROOM` | `Limited` where its bounds mean nothing or are not implemented; the clipped mass has no room | see "Keeping a high-order map in bounds" |
 | `E-REMAP-MONOTONE` | `Monotone` was set and the built matrix is not bound preserving | order 1 only |
 | `E-REMAP-PARALLEL` | a partitioned read with no remap halo built for the pair | call `build_remap_halo` after `load()` and before anything sizes a buffer |
 | `E-REMAP-GEOMETRY` | the two spherical meshes are not on the same sphere | rescale (below) |
@@ -679,6 +680,44 @@ one is left as a table rather than a figure: the plotting script could not
 be saved in this session (a tool-execution safety check that did not
 clear), so the measured numbers are reported directly instead of inventing
 a plot around them.
+
+## Keeping a high-order map in bounds
+
+A map of order above 1 has negative weights, so at a sharp gradient it returns values that no source
+cell held: a cloud fraction of 1.06, a concentration of -0.06. `Monotone` cannot help, because no
+linear map is conservative, high order and bound preserving at once (`E-REMAP-UNSUPPORTED`).
+`RemapFlags::Limited` is the nonlinear step that can:
+
+```cpp
+g.channel(ch)
+    .remap(fuse::RemapFlags::Conservative | fuse::RemapFlags::HighOrder | fuse::RemapFlags::Limited);
+```
+
+After the weights are applied, each target value is clipped to the range of the source values its
+row reads. With `Conservative`, the mass the clip removed is then spread over the targets in
+proportion to the room each has left within its own range (the clip and assured sum of
+[Bradley et al., 2019](https://doi.org/10.1137/18M1165414)), so the delivered field is bounded and
+its integral is the map's. Without `Conservative` the clip is all there is, and the integral moves.
+
+- Nothing is declared: the bounds come from the source field at every transfer.
+- A field that stays in its bounds is delivered bit for bit as the map produced it, up to rounding.
+  At a smooth extremum the clip flattens the peak, so expect first order there.
+- `RunStats::remap_values_limited` counts the values clipped.
+- `fuse::num::limit_remap()` (`include/fuse/num/remap_limiter.hpp`) is the same step for a program
+  that applies the weights itself.
+
+Refused with `E-REMAP-LIMIT`: an `Extensive` field (an amount per cell is not bounded by its
+neighbours' amounts), a map whose rows do not sum to 1, `Conservative` on a placement of several
+ranks (the redistribution needs a sum over all of them, which is not implemented), device execution,
+and values that are not binary64. A target the source does not cover can leave the clipped mass
+nowhere to go, which is `E-REMAP-LIMIT-ROOM` at the transfer. The adjoint refuses a limited remap
+(`E-ADJ-REMAP-LIMITED`).
+
+What is tested: the clip and assured sum on a second-order conservative map in 1D
+(`test/num/remap_limiter_test.cpp`), and the flag through the Runner on a degree 2 moving
+least-squares map, where a step gives values in [-0.059, 1.059] without the limiter and in [0, 1]
+with it (`test/verification/remap_limited_test.cpp`). The Runner has not been run with the limiter on
+a TempestRemap map.
 
 ## Performance
 

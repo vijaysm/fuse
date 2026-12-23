@@ -112,6 +112,9 @@ inline CouplingGraph freeze_fixture() {
   g.channel(ch)
       .accumulate(AccumOp::Integral)
       .spacetime(TemporalBasis::Linear, 1)
+      // Limited (v17's reason for the descriptor version bump) is the
+      // highest defined remap flag bit.
+      .remap(RemapFlags::Limited)
       .remap_method("conservative-intersection")
       .remap_on(coupler)
       .relax(0.7)

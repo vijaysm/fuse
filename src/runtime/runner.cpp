@@ -1384,6 +1384,12 @@ Result<void> Runner::Impl::resolve_remap(const Instruction& ins, Resolved& r) {
     // -1 -- execute()'s OpKind::Remap case reads `r.nodal_dist >= 0` FIRST
     // and calls apply_nodal_dist_remap() instead of the weights-apply, per
     // NodalDistRemap's own comment.
+    if (has(ins.attrs.remap_flags, RemapFlags::Limited)) {
+      return Failure{"E-REMAP-LIMIT",
+                     label + " asks for RemapFlags::Limited on a distributed nodal remap, whose "
+                             "weights are non-negative and which does not run the limiter; drop "
+                             "the flag"};
+    }
     r.nodal_dist = nodal_dist_idx;
     return Result<void>::success();
   }
@@ -1407,7 +1413,10 @@ Result<void> Runner::Impl::resolve_remap(const Instruction& ins, Resolved& r) {
   RemapPlan p;
   p.src = src;
   p.tgt = tgt;
-  p.flags = ins.attrs.remap_flags;
+  // The limiter acts on the values, not on the matrix: the same weights
+  // serve a channel with it and one without.
+  p.flags = ins.attrs.remap_flags & static_cast<RemapFlags>(
+                                        ~static_cast<std::uint32_t>(RemapFlags::Limited));
   // The decomposition the weights index. Part of the plan's key, so the same
   // channel on two placements builds two matrices rather than sharing one.
   p.placement = placement;
@@ -1660,6 +1669,11 @@ Result<void> Runner::Impl::resolve_remap(const Instruction& ins, Resolved& r) {
   const Result<detail::RemapCsr> csr = build_remap_csr(*weights);
   if (!csr.ok()) return csr.error();
 
+  if (has(ins.attrs.remap_flags, RemapFlags::Limited)) {
+    const Result<void> l = resolve_limiter(ins, label, csr.value(), r);
+    if (!l.ok()) return l;
+  }
+
   r.remap = static_cast<std::int32_t>(remap_weights.size());
   remap_weights.push_back(weights);
   remap_csr.push_back(csr.value());
@@ -1678,6 +1692,53 @@ Result<void> Runner::Impl::resolve_remap(const Instruction& ins, Resolved& r) {
 // memory space is always Kokkos::HostSpace regardless of which host
 // execution space actually applies the matvec.
 // ---------------------------------------------------------------------------
+Result<void> Runner::Impl::resolve_limiter(const Instruction& ins, const std::string& label,
+                                           const detail::RemapCsr& csr, detail::Resolved& r) {
+  const auto refuse = [&](const std::string& why) {
+    return Failure{"E-REMAP-LIMIT", label + " asks for RemapFlags::Limited, " + why};
+  };
+  const ValueType& type = dag.arc(ins.out).type;
+  const Slot& out = slots[ins.out.value()];
+  if (type.conservation == Conservation::Extensive) {
+    return refuse("but its field is Extensive: an amount per cell scales with the cell, so the "
+                  "source values are no bounds for the target's. Transfer the density "
+                  "(Conservation::Intensive)");
+  }
+  if (config.execution_space == RunnerConfig::RunnerExecutionSpace::Device) {
+    return refuse("which runs on the host only, and this run executes on the device");
+  }
+  if (!out.arithmetic.empty() || config.accumulation_type == AccumulationType::DoubleDouble) {
+    return refuse("which is binary64, and this remap is computed in " +
+                  (out.arithmetic.empty() ? std::string("dd") : std::string(out.arithmetic)));
+  }
+  // The stencil's range bounds the value only if the map reproduces
+  // constants: a row that sums to 0.9 dilutes, and clipping it up to its
+  // smallest source value would hide a target the source does not cover.
+  for (std::size_t j = 0; j + 1 < csr.row_begin.extent(0); ++j) {
+    double sum = 0.0;
+    for (std::size_t k = csr.row_begin(j); k < csr.row_begin(j + 1); ++k) sum += csr.val(k);
+    if (csr.row_begin(j) != csr.row_begin(j + 1) && !(std::abs(sum - 1.0) <= 1e-8)) {
+      return refuse("but the weights of target entity " + std::to_string(j) + " sum to " +
+                    std::to_string(sum) +
+                    ", not 1: the map does not reproduce a constant, so the source values it "
+                    "reads do not bound what it should return");
+    }
+  }
+  r.limit = true;
+  if (!has(ins.attrs.remap_flags, RemapFlags::Conservative)) return Result<void>::success();
+  if (type.rank_set >= 0 &&
+      graph.component(ComponentId{static_cast<std::uint32_t>(type.rank_set)}).ranks.size() > 1) {
+    return refuse("together with Conservative, on a placement of several ranks. Putting the "
+                  "clipped mass back needs a sum over all of them, which is not implemented; "
+                  "drop Conservative to clip only, or run the remap on one rank (remap_on)");
+  }
+  const Result<std::uint32_t> w =
+      weights_for(type.region, type.rank_set, out.elements, out.components, Conservation::Intensive);
+  if (!w.ok()) return w.error();
+  r.limit_measure = static_cast<std::int32_t>(w.value());
+  return Result<void>::success();
+}
+
 Result<detail::RemapCsr> Runner::Impl::build_remap_csr(
     const RemapWeights& weights) {
   const std::size_t nnz = weights.val.size();
@@ -2807,6 +2868,7 @@ Result<void> Runner::Impl::resolve_instructions() {
   transport_instruction.clear();
   stats.remap_weight_builds = 0;
   stats.remap_weight_nonzeros = 0;
+  stats.remap_values_limited = 0;
 
   // Before the loop: the loop below tags each half of a space-time channel
   // with the index of the operator it drives, so the operator has to exist
@@ -4987,6 +5049,20 @@ Result<void> Runner::Impl::execute_on(const Instruction& ins, const Resolved& r)
         num::remap_apply<Space>(row_begin, col, val,
                                 span_c(in_ptr(0), w.n_cols * nc),
                                 span_m(out_ptr(), w.n_rows * nc), nc);
+        if constexpr (kHostAccessible) {
+          if (r.limit) {
+            const std::span<const double> measure =
+                r.limit_measure < 0
+                    ? std::span<const double>{}
+                    : std::span<const double>{
+                          weight_sets[static_cast<std::size_t>(r.limit_measure)]};
+            const Result<num::RemapLimiterReport> limited = num::limit_remap(
+                {row_begin.data(), row_begin.extent(0)}, {col.data(), col.extent(0)},
+                {in_ptr(0), w.n_cols * nc}, {out_ptr(), w.n_rows * nc}, nc, measure);
+            if (!limited.ok()) return limited.error();
+            stats.remap_values_limited += static_cast<std::int64_t>(limited.value().clipped);
+          }
+        }
       }
       break;
     }

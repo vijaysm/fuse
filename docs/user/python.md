@@ -310,7 +310,7 @@ keyword: `pfuse.Conservation.None_`, `pfuse.AccelKind.None_`, `pfuse.RemapFlags.
 |---|---|
 | `.accumulate(op, window=None)` | reduce a faster source over the target's step: `AccumOp.Sum`, `Mean`, `Min`, `Max`, `Integral` (`Instant` is the default, no reduction). `window` is a `Window`: `Window.coupling_period()`, `Window.from_component(cid)` or `Window.explicit_length("2/5")` |
 | `.conservative()` | insert a conservation check; required when the target field is `Extensive` |
-| `.remap(flags)` | request remap properties: `RemapFlags.Conservative`, `Monotone`, `HighOrder`, combined with `\|` |
+| `.remap(flags)` | request remap properties: `RemapFlags.Conservative`, `Monotone`, `HighOrder`, `Limited`, combined with `\|` |
 | `.remap_method(name)` | pin a specific remap method, for example `"intx"`; a name no weight builder recognises is refused by `validate()` with `E-CHANNEL-REMAP-METHOD` |
 | `.remap_on(coupler)` | build and apply the weights on that coupler component |
 | `.spacetime(basis, degree, window=None)` | interpolate the source in time: `TemporalBasis.Constant`, `Linear`, `DG`, `Spline` |

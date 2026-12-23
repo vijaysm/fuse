@@ -231,6 +231,10 @@ struct RunStats {
   /// cells, more when cells genuinely overlap several partners; 0 when every
   /// `Remap` took the proved-coincident identity path.
   std::int64_t remap_weight_nonzeros = 0;
+  /// Delivered values `RemapFlags::Limited` clipped to the range of the source
+  /// values their row reads, over the run; excursions of rounding size are
+  /// clipped and not counted.
+  std::int64_t remap_values_limited = 0;
   /// Times the runtime compared a component's registered `Provides` storage
   /// against the checkpoint it took, after that component's `restore_state()`
   /// (spec Section 5.3: FUSE verifies that the component saved what the derived set
