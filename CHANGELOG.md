@@ -31,6 +31,8 @@ The first public release.
 **Iterating to convergence**
 - Implicit coupling groups with fixed-point iteration, Aitken relaxation, IQN-ILS, IQN-IMVJ and a
   Jacobian-free Newton-Krylov solver (native, with an optional PETSc substrate).
+- `min_iterations` on an iteration region, for members that predict their first sweep instead of
+  solving it: the convergence test cannot end the region before a solve.
 - Waveform iteration over coupling windows, including subcycling.
 - In-memory rollback, and HDF5 restart that resumes on a different number of ranks.
 

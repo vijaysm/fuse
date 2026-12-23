@@ -235,6 +235,7 @@ the run before the first step. It reports the first failure it finds:
 | `E-RT-TRANSPORT` | the plan needs the `"mpi"` transport but another one is configured |
 | `E-ITER-NOCONVERGE` | an iteration region with `max_iterations > 1` has no convergence measure |
 | `E-ITER-MAXITER` | `max_iterations < 1` |
+| `E-ITER-MINITER` | `min_iterations` outside 1 to `max_iterations`, or above 1 on a Newton region |
 | `E-ITER-MEASURE` | a measure names nothing (no channel, source field or target field of that name), or a channel of the region is measured by no measure |
 | `E-ITER-NOROLLBACK` | a member of a region's derived checkpoint set does not declare `kCapabilityRollback` |
 | `E-ITER-NONDETERMINISTIC` | a region member declares `DeterminismLevel::Nondeterministic` |

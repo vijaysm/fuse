@@ -458,6 +458,7 @@ writes `merges` only when the graph has at least one.
 | `name` | string | yes | |
 | `channels` | list of channel names | no | `[]`; unknown name is `E-YAML-REF` |
 | `max_iterations` | int >= 1 | no | `1`; smaller is `E-YAML-PARSE` |
+| `min_iterations` | int, 1 to `max_iterations` | no | `1`; sweeps to run before the convergence test can end the region; out of range is `E-YAML-PARSE` |
 | `convergence` | sequence of measures | no | empty, which the runtime refuses with `E-ITER-NOCONVERGE` |
 | `acceleration` | map | no | `kind: None` |
 | `requires_residual_capability` | bool | no | `false`; forced `true` for `Newton` |

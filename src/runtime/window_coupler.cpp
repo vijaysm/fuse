@@ -302,6 +302,13 @@ Result<std::unique_ptr<WindowCoupler>> WindowCoupler::create(
                  "WindowCoupler::create: cfg.order (" +
                      std::to_string(cfg.order) + ") must be >= 2"};
   }
+  if (cfg.min_iterations < 1 || cfg.min_iterations > cfg.max_iterations) {
+    return Failure{"E-RT-WINDOW-MINITER",
+                   "WindowCoupler::create: cfg.min_iterations (" +
+                       std::to_string(cfg.min_iterations) +
+                       ") must be between 1 and cfg.max_iterations (" +
+                       std::to_string(cfg.max_iterations) + ")"};
+  }
   if (!(cfg.window_length > Rational{0})) {
     return Failure{"E-RT-WINDOW-INTERVAL",
                  "WindowCoupler::create: cfg.window_length (" +
@@ -870,6 +877,10 @@ Result<void> WindowCoupler::sweep_window(Rational T0, Rational T1) {
 
   int k = 0;
   for (; k < cfg_.max_iterations; ++k) {
+    // The accelerator keeps no history from the sweeps before
+    // `min_iterations - 1`, which may be predictions (iteration.cpp's own
+    // `counted`).
+    const int counted = std::max(0, k + 1 - cfg_.min_iterations);
     for (std::size_t i = 0; i < n; ++i) {
       const Result<void> rs = members_[i].component->restore_state();
       if (!rs.ok()) return rs;
@@ -1097,7 +1108,7 @@ Result<void> WindowCoupler::sweep_window(Rational T0, Rational T1) {
       }
       converged = cfg_.convergence.all_satisfied(res, ref);
     }
-    if (converged) {
+    if (converged && k + 1 >= cfg_.min_iterations) {
       stats_.converged = true;
       break;
     }
@@ -1125,7 +1136,7 @@ Result<void> WindowCoupler::sweep_window(Rational T0, Rational T1) {
                   y_new_proj.begin() + static_cast<std::ptrdiff_t>(accel_member_offset[i]));
       }
       const Result<void> up = accel_->update(y_fed_proj.data(), y_new_proj.data(),
-                                             y_out_proj.data(), accel_total, k);
+                                             y_out_proj.data(), accel_total, counted);
       if (!up.ok()) return up.error();
       y_out = y_new;  // default: excluded members pass straight through
       for (const std::size_t i : accel_members) {
@@ -1136,7 +1147,7 @@ Result<void> WindowCoupler::sweep_window(Rational T0, Rational T1) {
       }
     } else {
       const Result<void> up = accel_->update(y_fed.data(), y_new.data(),
-                                             y_out.data(), total, k);
+                                             y_out.data(), total, counted);
       if (!up.ok()) return up.error();
     }
     y_fed = y_out;

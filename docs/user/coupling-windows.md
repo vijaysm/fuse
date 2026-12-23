@@ -298,6 +298,7 @@ convergence measure refers to).
 |---|---|---|
 | `window_length` | 1 | Length of every window |
 | `max_iterations` | 50 | Sweeps per window before giving up |
+| `min_iterations` | 1 | Sweeps to run before a window can be declared converged; see [](convergence.md) |
 | `convergence` | empty | Measures naming channels |
 | `acceleration` | `{.kind = None}` | Any `AccelKind` |
 | `iteration` | `Jacobi` | `Jacobi` or `GaussSeidel` |
@@ -382,6 +383,7 @@ Schedule time (`validate_coupling_window`, `window_length`, `schedule()`):
 | `E-RT-WINDOW-EMPTY` | no members or no channels |
 | `E-RT-WINDOW-NULL` | a member's `component`, `provided` or `required` is null with `length > 0` |
 | `E-RT-WINDOW-INTERVAL` | a member's interval is not positive |
+| `E-RT-WINDOW-MINITER` | `cfg.min_iterations` outside 1 to `cfg.max_iterations` |
 | `E-RT-WINDOW-ORDER` | `cfg.order < 2`, or a member's own non-zero `order < 2` |
 | `E-RT-WINDOW-CHANNEL` | a channel index is outside the member list |
 | `E-RT-WINDOW-ROLLBACK` | a `Fixed` member does not support rollback |

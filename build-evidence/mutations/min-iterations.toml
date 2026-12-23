@@ -1,0 +1,51 @@
+# Mutations for IterationRegionDecl::min_iterations.
+
+[[mutation]]
+id = "min-iterations-not-read-by-the-convergence-decision"
+area = "min-iterations"
+describes = "An ordinary region is declared converged as soon as its criterion is met, whatever min_iterations says, so members that predict sweep 0 end it with nothing solved."
+file = "src/runtime/iteration.cpp"
+old = "      if (region_converged && k + 1 >= R.min_iterations) {"
+new = "      if (region_converged) {"
+target = "fuse_verification_iteration_test"
+test = "verification.iteration"
+
+[[mutation]]
+id = "min-iterations-accelerator-keeps-the-predicted-sweep"
+area = "min-iterations"
+describes = "The accelerator and the ResidualRelative reference count sweeps from 0 again, so the predicted sweep enters the secant history (IQN-ILS then returns to the prediction every sweep) and a zero first residual becomes the reference."
+file = "src/runtime/iteration.cpp"
+old = "    const int counted = std::max(0, k + 1 - R.min_iterations);"
+new = "    const int counted = k;"
+target = "fuse_verification_iteration_test"
+test = "verification.iteration"
+
+[[mutation]]
+id = "min-iterations-range-not-checked"
+area = "min-iterations"
+describes = "min_iterations above max_iterations is accepted, and the region then runs to max_iterations and is never declared converged."
+file = "src/runtime/checkpoint_support.cpp"
+old = "  if (min_iterations < 1 || min_iterations > region.max_iterations ||"
+new = "  if (min_iterations < 1 ||"
+target = "fuse_verification_iteration_test"
+test = "verification.iteration"
+
+[[mutation]]
+id = "min-iterations-window-coupler-ignores-it"
+area = "min-iterations"
+describes = "The direct window driver ends a window on the first sweep that meets the criterion, whatever min_iterations says."
+file = "src/runtime/window_coupler.cpp"
+old = "    if (converged && k + 1 >= cfg_.min_iterations) {"
+new = "    if (converged) {"
+target = "fuse_runtime_window_coupler_test"
+test = "runtime.window_coupler"
+
+[[mutation]]
+id = "min-iterations-not-read-by-a-window-scoped-region"
+area = "min-iterations"
+describes = "A window-scoped region under the Runner is declared converged as soon as its criterion is met, whatever min_iterations says."
+file = "src/runtime/iteration.cpp"
+old = "      if (window_converged && k + 1 >= R.min_iterations) {"
+new = "      if (window_converged) {"
+target = "fuse_runtime_window_runner_test"
+test = "runtime.window_runner"

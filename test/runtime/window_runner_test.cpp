@@ -78,7 +78,8 @@ class LinearBlock final : public fuse::Component {
     return fuse::Result<void>::success();
   }
 
-  fuse::Result<void> advance(const fuse::StepContext& /*ctx*/) override {
+  fuse::Result<void> advance(const fuse::StepContext& ctx) override {
+    if (skips_first_solve && ctx.iteration == 0) return fuse::Result<void>::success();
     ++advance_count;
     out_ = a_ + k_ * in_;
     return fuse::Result<void>::success();
@@ -100,6 +101,8 @@ class LinearBlock final : public fuse::Component {
   [[nodiscard]] double in() const { return in_; }
 
   int advance_count = 0;
+  /// Sweep 0 returns the output already held, unsolved, as a prediction.
+  bool skips_first_solve = false;
 
  private:
   std::string name_;
@@ -534,6 +537,46 @@ TEST(WindowRunner, SingleWindowRegionExecutesAndConverges) {
   EXPECT_NEAR(b->out(), 44.0 / 19.0, 1e-9);
   EXPECT_GT(a->advance_count, 0);
   EXPECT_GT(b->advance_count, 0);
+}
+
+// Members that return a prediction in sweep 0 meet the criterion with nothing
+// solved. The window-scoped decision must wait for min_iterations as the
+// ordinary region's does (test/verification/iteration_test.cpp).
+TEST(WindowRunner, MinIterationsStopsAPredictedFirstSweepFromEndingTheWindow) {
+  for (const int min_iterations : {1, 2}) {
+    CouplingGraph g = make_single_window_graph(WaveformIteration::Jacobi);
+    const_cast<IterationRegionDecl&>(g.iteration_region(fuse::IterationRegionIdx{0}))
+        .min_iterations = min_iterations;
+    const auto lowered = lower(g);
+    ASSERT_TRUE(lowered.ok()) << lowered.diags.to_string();
+    fuse::SerialMeshBackend backend;
+    ASSERT_TRUE(backend.load(g.mesh(fuse::MeshId{0})).ok());
+    const fuse::ClockSet clocks{g};
+    const auto sched =
+        schedule(g, lowered.dag, clocks, fuse::make_region_sizes(g, lowered.dag, backend));
+    ASSERT_TRUE(sched.ok()) << sched.diags.to_string();
+
+    auto a_owned = std::make_unique<LinearBlock>("A", 1.0, 0.5);
+    auto b_owned = std::make_unique<LinearBlock>("B", 2.0, 0.4);
+    a_owned->skips_first_solve = true;
+    b_owned->skips_first_solve = true;
+    const LinearBlock* a = a_owned.get();
+    const LinearBlock* b = b_owned.get();
+    ComponentSet components;
+    components.add(std::move(a_owned));
+    components.add(std::move(b_owned));
+    FieldRegistry registry;
+    for (auto& c : components) ASSERT_TRUE(c.register_fields(registry, g).ok());
+    Runner runner{g, lowered.dag, sched.plan, backend};
+    ASSERT_TRUE(runner.initialize(components, registry).ok());
+    ASSERT_TRUE(runner.run_period(components).ok());
+
+    EXPECT_TRUE(runner.iteration_stats().front().converged);
+    // The closed form of SingleWindowRegionExecutesAndConverges, or the
+    // untouched initial state.
+    EXPECT_NEAR(a->out(), min_iterations == 1 ? 0.0 : 30.0 / 19.0, 1e-9);
+    EXPECT_NEAR(b->out(), min_iterations == 1 ? 0.0 : 44.0 / 19.0, 1e-9);
+  }
 }
 
 // A window member whose registered export is not the field's size on

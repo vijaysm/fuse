@@ -853,6 +853,33 @@ TEST(YamlIo, NonPositiveMaxIterationsIsRefused) {
   EXPECT_EQ(restored.error().code, "E-YAML-PARSE");
 }
 
+TEST(YamlIo, MinIterationsRoundTripsAndIsRangeChecked) {
+  const auto with = [](const std::string& lines) {
+    std::string text = drop_line(kMinimalYaml, "iteration_regions: []");
+    return from_yaml(text + "iteration_regions:\n  - channels: []\n    name: outer\n" + lines);
+  };
+  const auto g = with("    max_iterations: 9\n    min_iterations: 4\n");
+  ASSERT_TRUE(g.ok()) << g.error().message;
+  EXPECT_EQ(g.value().iteration_region(fuse::IterationRegionIdx{0}).min_iterations, 4);
+  const auto text = to_yaml(g.value());
+  ASSERT_TRUE(text.ok());
+  EXPECT_NE(text.value().find("min_iterations: 4"), std::string::npos);
+
+  const auto absent = with("    max_iterations: 9\n");
+  ASSERT_TRUE(absent.ok());
+  EXPECT_EQ(absent.value().iteration_region(fuse::IterationRegionIdx{0}).min_iterations, 1);
+  const auto absent_text = to_yaml(absent.value());
+  ASSERT_TRUE(absent_text.ok());
+  EXPECT_EQ(absent_text.value().find("min_iterations"), std::string::npos)
+      << "the default must leave an existing file's text unchanged";
+
+  for (const char* bad : {"0", "10"}) {
+    const auto r = with(std::string("    max_iterations: 9\n    min_iterations: ") + bad + "\n");
+    ASSERT_FALSE(r.ok()) << bad;
+    EXPECT_EQ(r.error().code, "E-YAML-PARSE");
+  }
+}
+
 // parse_units()'s scalar branch uses the real unit-expression parser
 // semantics.hpp documents as "how a YAML ... caller states units at all",
 // not a private table that would refuse the parser's other symbols with
