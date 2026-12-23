@@ -1116,6 +1116,76 @@ TEST(WindowCouplerRefusals, NonPositiveIntervalRefused) {
   EXPECT_EQ(r.error().code, "E-RT-WINDOW-INTERVAL");
 }
 
+/// y = a + k * mean input, except that sweep 0 returns the value already
+/// held, unsolved.
+class SkipsItsFirstSolve final : public Component {
+ public:
+  SkipsItsFirstSolve(double a, double k) : a_(a), k_(k) {}
+  [[nodiscard]] std::string name() const override { return "skips"; }
+  Result<void> register_fields(FieldRegistry&, const CouplingGraph&) override {
+    return Result<void>::success();
+  }
+  Result<void> advance(const StepContext& ctx) override {
+    if (ctx.iteration > 0) y_ = a_ + k_ * in_;
+    return Result<void>::success();
+  }
+  Result<void> save_state() override { saved_ = y_; return Result<void>::success(); }
+  Result<void> restore_state() override { y_ = saved_; return Result<void>::success(); }
+  [[nodiscard]] std::uint64_t capabilities() const override { return fuse::kCapabilityRollback; }
+  [[nodiscard]] WindowMember member(const char* name) {
+    WindowMember m;
+    m.component = this;
+    m.name = name;
+    m.interval = Rational{1};
+    m.provided = &y_;
+    m.required = &in_;
+    return m;
+  }
+  [[nodiscard]] double y() const { return y_; }
+
+ private:
+  double a_, k_, y_ = 0.0, in_ = 0.0, saved_ = 0.0;
+};
+
+// The Runner's own version is WindowRunner.MinIterationsStopsAPredictedFirst
+// SweepFromEndingTheWindow, whose closed form this reuses.
+TEST(WindowCoupler, MinIterationsStopsAPredictedFirstSweepFromEndingTheWindow) {
+  for (const AccelKind kind : {AccelKind::None, AccelKind::IQN_ILS}) {
+    for (const int min_iterations : {1, 2}) {
+      SkipsItsFirstSolve a(1.0, 0.5), b(2.0, 0.4);
+      WindowCouplerConfig cfg;
+      cfg.window_length = Rational{1};
+      cfg.acceleration = AccelConfig{.kind = kind};
+      cfg.min_iterations = min_iterations;
+      auto created = WindowCoupler::create({a.member("A"), b.member("B")}, {{0, 1}, {1, 0}}, cfg);
+      ASSERT_TRUE(created.ok()) << created.error().message;
+      const auto r = created.value()->run_window();
+      ASSERT_TRUE(r.ok()) << r.error().message;
+      EXPECT_TRUE(created.value()->stats().converged);
+      EXPECT_NEAR(a.y(), min_iterations == 1 ? 0.0 : 30.0 / 19.0, 1e-6);
+      EXPECT_NEAR(b.y(), min_iterations == 1 ? 0.0 : 44.0 / 19.0, 1e-6);
+    }
+  }
+}
+
+TEST(WindowCouplerRefusals, MinIterationsOutsideOneToMaxRefused) {
+  LinearOdeComponent c("C", 1.0, 1.0, 0.0);
+  WindowMember m;
+  m.component = &c;
+  m.name = "C";
+  m.interval = Rational{1};
+  m.provided = c.provided_ptr();
+  m.required = c.required_ptr();
+  WindowCouplerConfig cfg;
+  cfg.window_length = Rational{1};
+  for (const int bad : {0, cfg.max_iterations + 1}) {
+    cfg.min_iterations = bad;
+    const auto r = WindowCoupler::create({m}, {{0, 0}}, cfg);
+    ASSERT_FALSE(r.ok());
+    EXPECT_EQ(r.error().code, "E-RT-WINDOW-MINITER");
+  }
+}
+
 TEST(WindowCouplerRefusals, OrderBelowTwoRefused) {
   LinearOdeComponent c("C", 1.0, 1.0, 0.0);
   WindowMember m;

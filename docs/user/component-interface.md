@@ -375,6 +375,10 @@ converged step should leave behind. The counter that was left out of the checkpo
 component that wrote such a counter into its output would produce a different answer for every
 `max_iterations`.
 
+A component that answers sweep 0 with a prediction instead of a solve can end the region before
+anything is solved. Declare `.min_iterations(2)` on such a region ([](convergence.md), "Members that
+predict their first sweep").
+
 Exhausting `max_iterations` is counted in `RunStats::windows_not_converged`;
 `RunnerConfig::abort_on_nonconvergence = true` turns it into `E-RT-NOCONVERGE`. Rollback is
 in-memory and lives within one process; restart to disk is a separate mechanism ([](restart.md)).

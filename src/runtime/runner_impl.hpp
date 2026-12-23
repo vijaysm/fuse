@@ -888,6 +888,7 @@ struct RegionRuntime {
   std::size_t enter = 0;   // FIRST pass's first instruction (see `passes`)
   std::size_t exit = 0;    // FIRST pass's last, inclusive
   int         max_iterations = 1;
+  int         min_iterations = 1;  ///< IterationRegionDecl::min_iterations
 
   /// True for a region whose IterationRegionDecl
   /// carries a `window_scope` (`fuse::CouplingWindowScope`). Changes two
@@ -981,7 +982,7 @@ struct RegionRuntime {
   std::vector<double> x_old, x_new, x_out;         // n
   std::vector<double> block_residual;              // per block, ||G(y) - y||
   std::vector<double> block_value;                 // per block, ||G(y)||
-  std::vector<double> block_first;                 // per block, sweep 0's residual
+  std::vector<double> block_first;                 // per block, the residual ResidualRelative divides by
   std::vector<double> residual_norms;              // per convergence measure
   std::vector<double> reference_norms;             // per convergence measure
 

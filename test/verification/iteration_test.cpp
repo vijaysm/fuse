@@ -243,7 +243,30 @@ class NoRollback final : public fuse::Component {
   std::vector<double> data_, in_;
 };
 
-enum class BKind { Rollback, NoRollback, Lying };
+/// `LinearBlock`, except that sweep 0 returns the outputs it already holds
+/// without solving: the last solved output as the prediction of the new one.
+/// Used for both members, that makes every sweep-0 residual zero although
+/// nothing has been solved.
+class SkipsItsFirstSolve final : public fuse::Component {
+ public:
+  explicit SkipsItsFirstSolve(std::unique_ptr<LinearBlock> inner) : inner_(std::move(inner)) {}
+  [[nodiscard]] std::string name() const override { return inner_->name(); }
+  fuse::Result<void> register_fields(FieldRegistry& reg, const CouplingGraph& g) override {
+    return inner_->register_fields(reg, g);
+  }
+  fuse::Result<void> advance(const fuse::StepContext& ctx) override {
+    if (ctx.iteration == 0) return fuse::Result<void>::success();
+    return inner_->advance(ctx);
+  }
+  fuse::Result<void> save_state() override { return inner_->save_state(); }
+  fuse::Result<void> restore_state() override { return inner_->restore_state(); }
+  [[nodiscard]] std::uint64_t capabilities() const override { return inner_->capabilities(); }
+
+ private:
+  std::unique_ptr<LinearBlock> inner_;
+};
+
+enum class BKind { Rollback, NoRollback, Lying, BothSkipTheirFirstSolve };
 
 constexpr std::size_t kCells = 4;
 
@@ -350,8 +373,17 @@ std::unique_ptr<Fixture> build_from(CouplingGraph graph,
 
   auto a = std::make_unique<LinearBlock>("A", 1.0, 0.5, kCells);
   f->a = a.get();
+  if (bkind == BKind::BothSkipTheirFirstSolve) {
+    auto b = std::make_unique<LinearBlock>("B", 2.0, 0.4, kCells);
+    f->b = b.get();
+    f->components.add(std::make_unique<SkipsItsFirstSolve>(std::move(a)));
+    f->components.add(std::make_unique<SkipsItsFirstSolve>(std::move(b)));
+    return f;
+  }
   f->components.add(std::move(a));
   switch (bkind) {
+    case BKind::BothSkipTheirFirstSolve:
+      break;
     case BKind::Rollback: {
       auto b = std::make_unique<LinearBlock>("B", 2.0, 0.4, kCells);
       f->b = b.get();
@@ -748,6 +780,82 @@ TEST(Iteration, RejectsMaxIterationsBelowOne) {
   const auto r = run(*f);
   ASSERT_FALSE(r.ok());
   EXPECT_EQ(r.error().code, "E-ITER-MAXITER");
+}
+
+// The convergence test compares what a sweep returned with what it was fed.
+// Members that return a prediction in sweep 0 satisfy it with nothing solved:
+// the first half pins that this is what happens at the default, the second
+// that min_iterations is what prevents it.
+TEST(Iteration, MinIterationsStopsAPredictedFirstSweepFromEndingTheRegion) {
+  auto f = build(AccelConfig{.kind = AccelKind::None}, 100, BKind::BothSkipTheirFirstSolve);
+  ASSERT_TRUE(run(*f).ok());
+  EXPECT_TRUE(f->runner->iteration_stats()[0].converged);
+  EXPECT_EQ(f->runner->stats().total_iterations, 1);
+  EXPECT_EQ(f->a->advance_count, 0) << "the region converged with no member ever solved";
+  EXPECT_EQ(f->a->out()[0], 0.0);
+
+  // IQN-ILS is the sharp case: a secant pair across the predicted and the
+  // first solved sweep has a residual change and no change of the iterate,
+  // and the step it gives returns to the prediction, sweep after sweep.
+  for (const AccelKind kind : {AccelKind::None, AccelKind::Aitken, AccelKind::Steffensen,
+                               AccelKind::IQN_ILS, AccelKind::IQN_IMVJ}) {
+    CouplingGraph g = make_graph(AccelConfig{.kind = kind}, 100);
+    const_cast<fuse::IterationRegionDecl&>(g.iteration_region(fuse::IterationRegionIdx{0}))
+        .min_iterations = 2;
+    auto h = build_from(std::move(g), BKind::BothSkipTheirFirstSolve);
+    ASSERT_TRUE(run(*h).ok());
+    EXPECT_TRUE(h->runner->iteration_stats()[0].converged);
+    EXPECT_NEAR(h->a->out()[0], 2.5, 1e-8) << fuse::to_cstring(kind);
+    EXPECT_NEAR(h->b->out()[0], 3.0, 1e-8) << fuse::to_cstring(kind);
+    // The next coupling cycle starts from a prediction again.
+    ASSERT_TRUE(h->runner->run_period(h->components).ok());
+    EXPECT_EQ(h->runner->stats().windows_not_converged, 0) << fuse::to_cstring(kind);
+    EXPECT_NEAR(h->a->out()[0], (1.25 + 0.5 * 2.25) / 0.8, 1e-8) << fuse::to_cstring(kind);
+  }
+}
+
+// The criterion is satisfied long before sweep 60 at this tolerance, so the
+// count shows that min_iterations is what the region stops on.
+TEST(Iteration, MinIterationsIsALowerBoundOnTheSweepCount) {
+  for (const AccelKind kind :
+       {AccelKind::None, AccelKind::Constant, AccelKind::Aitken, AccelKind::Steffensen,
+        AccelKind::Secant, AccelKind::IQN_ILS, AccelKind::IQN_IMVJ}) {
+    CouplingGraph g = make_graph(AccelConfig{.kind = kind}, 200, /*tol=*/0.9);
+    const_cast<fuse::IterationRegionDecl&>(g.iteration_region(fuse::IterationRegionIdx{0}))
+        .min_iterations = 60;
+    auto f = build_from(std::move(g));
+    const auto r = run(*f);
+    ASSERT_TRUE(r.ok()) << fuse::to_cstring(kind) << ": " << r.error().message;
+    EXPECT_TRUE(f->runner->iteration_stats()[0].converged) << fuse::to_cstring(kind);
+    EXPECT_EQ(f->runner->stats().total_iterations, 60) << fuse::to_cstring(kind);
+  }
+}
+
+// ResidualRelative divides by the first residual, which is zero for a
+// predicted sweep 0: a region could then never converge.
+TEST(Iteration, MinIterationsMovesTheResidualRelativeReferencePastThePredictedSweep) {
+  fuse::ConvergenceCriterion c;
+  c.add(C::ResidualRelative(1e-10, "a_out"));
+  c.add(C::ResidualRelative(1e-10, "b_out"));
+  CouplingGraph g = make_graph(AccelConfig{.kind = AccelKind::None}, 100, c);
+  const_cast<fuse::IterationRegionDecl&>(g.iteration_region(fuse::IterationRegionIdx{0}))
+      .min_iterations = 2;
+  auto f = build_from(std::move(g), BKind::BothSkipTheirFirstSolve);
+  ASSERT_TRUE(run(*f).ok());
+  EXPECT_TRUE(f->runner->iteration_stats()[0].converged);
+  EXPECT_NEAR(f->a->out()[0], 2.5, 1e-8);
+}
+
+TEST(Iteration, RejectsMinIterationsOutsideOneToMax) {
+  for (const int bad : {0, 11}) {
+    CouplingGraph g = make_graph(AccelConfig{.kind = AccelKind::None}, 10);
+    const_cast<fuse::IterationRegionDecl&>(g.iteration_region(fuse::IterationRegionIdx{0}))
+        .min_iterations = bad;
+    auto f = build_from(std::move(g));
+    const auto r = run(*f);
+    ASSERT_FALSE(r.ok()) << bad;
+    EXPECT_EQ(r.error().code, "E-ITER-MINITER");
+  }
 }
 
 // A measure naming a field no residual of the implicit coupling group carries is never tested

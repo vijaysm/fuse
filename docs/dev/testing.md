@@ -472,7 +472,7 @@ one at the current `kGraphVersion` only, never the first one written.
 act through a separate tool:
 
 ```bash
-fuse_write_golden_descriptor test/golden/waist-v16.bin   # after bumping kGraphVersion to 16
+fuse_write_golden_descriptor test/golden/waist-v17.bin   # after bumping kGraphVersion to 17
 ```
 
 The previous file keeps its own name, so a reader can see what the bytes used to be. The tool and the

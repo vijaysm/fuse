@@ -121,7 +121,37 @@ g.iterate({fwd, back})
 
 The other declaration-time refusals are `E-ITER-NOCONVERGE` (the criterion is
 empty: an empty criterion is trivially satisfied, so a region with no measures
-would stop after one sweep) and `E-ITER-MAXITER` (`max_iterations < 1`).
+would stop after one sweep), `E-ITER-MAXITER` (`max_iterations < 1`) and `E-ITER-MINITER`
+(`min_iterations` outside 1 to `max_iterations`, or above 1 on a Newton region).
+
+### Members that predict their first sweep
+
+The test compares what a sweep returned with what it was fed. It cannot see whether a member solved
+anything. A member that returns a prediction in sweep 0 (a surrogate, or a solver that skips its
+first solve because it has a good guess) can make that difference as small as you like, and the
+region then ends after one sweep, reports convergence, and leaves the member's state never advanced.
+A pair whose members both return their previous output in sweep 0 does exactly this
+(`Iteration.MinIterationsStopsAPredictedFirstSweepFromEndingTheRegion`,
+`test/verification/iteration_test.cpp`).
+
+`min_iterations(n)` holds the test back until `n` sweeps have run. If any member can answer sweep 0
+without solving, declare 2:
+
+```cpp
+g.iterate({fwd, back})
+    .until(criterion)
+    .min_iterations(2)
+    .max_iterations(50);
+```
+
+The sweeps before the `n`th also leave no trace in the solver: the accelerator applies its initial
+relaxation to them and keeps no history, and `ResidualRelative` takes its reference residual from
+sweep `n`. A quasi-Newton step fitted across a predicted and a solved sweep would record a response
+that no member has, and IQN-ILS stagnates on it.
+
+The default is 1, the test after every sweep. `WindowCouplerConfig::min_iterations` is the same
+setting for the direct window driver. FUSE cannot detect the situation for you: a region that starts
+at its fixed point also has a zero first residual, and there it is right to stop.
 
 ## A complete example, with its residual history
 

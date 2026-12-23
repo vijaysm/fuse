@@ -518,7 +518,8 @@ struct MeasureTarget {
 /// would otherwise be silently ignored rather than refused), and the
 /// `rollback_required` argument `verify_rollback_support()` reads --
 /// `false` only for `residual_path == Direct` with a non-`AdvanceOnce`
-/// predictor.
+/// predictor. `min_iterations` outside `[1, max_iterations]`, or above 1 for
+/// `AccelKind::Newton`, is `E-ITER-MINITER`.
 [[nodiscard]] Diagnostics verify_iteration_region(
     const CouplingGraph& g, const OperatorDAG& dag,
     const OperatorDAG::IterationRegion& region,
@@ -528,7 +529,7 @@ struct MeasureTarget {
     AccelKind acceleration_kind = AccelKind::None,
     IterationPredictor predictor = IterationPredictor::AdvanceOnce,
     NewtonResidualPath residual_path = NewtonResidualPath::Advance,
-    bool window_scoped = false);
+    bool window_scoped = false, int min_iterations = 1);
 
 /// Defined across src/ir/rules_channel.cpp and src/ir/rules_derived.cpp.
 void register_builtin_rules(LoweringRegistry& reg);
