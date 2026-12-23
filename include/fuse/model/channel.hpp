@@ -21,7 +21,14 @@ enum class RemapFlags : std::uint32_t {
   Conservative = 1u << 0,
   Monotone     = 1u << 1,
   HighOrder    = 1u << 2,
+  /// Clip each delivered value to the range of the source values its row
+  /// reads and, with `Conservative`, put the mass the clip removed back within
+  /// those ranges (`num::limit_remap`, fuse/num/remap_limiter.hpp). A
+  /// nonlinear step after the map, for a map that is not `Monotone`.
+  Limited      = 1u << 3,
 };
+/// Every defined bit, for a reader that must refuse the others.
+inline constexpr std::uint32_t kKnownRemapFlags = 0xFu;
 
 [[nodiscard]] constexpr RemapFlags operator|(RemapFlags a, RemapFlags b) noexcept {
   return static_cast<RemapFlags>(static_cast<std::uint32_t>(a) |

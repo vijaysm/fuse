@@ -26,6 +26,7 @@
 #include "fuse/num/accelerator.hpp"
 #include "fuse/num/arithmetic_kernels.hpp"
 #include "fuse/num/posit.hpp"
+#include "fuse/num/remap_limiter.hpp"
 #include "fuse/num/space_kernels.hpp"
 #include "fuse/num/storage_convert.hpp"
 #include "fuse/model/iteration.hpp"
@@ -639,6 +640,11 @@ struct Resolved {
   /// element-wise copy the interpreter then performs IS the conservative map.
   /// Every other `Remap` carries real weights or the setup failed.
   std::int32_t  remap = -1;
+  /// `RemapFlags::Limited` on a `Remap` with real weights: `num::limit_remap`
+  /// runs after the weights are applied. `limit_measure` indexes
+  /// `Impl::weight_sets` when the flags also ask for conservation, else -1.
+  bool          limit = false;
+  std::int32_t  limit_measure = -1;
   /// Index into `Impl::nodal_dist_remaps`, or -1 (see
   /// `NodalDistRemap`'s own comment). Set on an `OpKind::Remap` instruction
   /// whose target is a nodal region distributed across more than one rank
@@ -1993,6 +1999,12 @@ struct Runner::Impl {
   /// per call and this checks once, at the point the invariant is consumed
   /// to build a prefix scan instead of re-validated every period.
   Result<detail::RemapCsr> build_remap_csr(const RemapWeights& weights);
+
+  /// Sets `r.limit`/`r.limit_measure` for a `Remap` that carries
+  /// `RemapFlags::Limited`, or refuses with `E-REMAP-LIMIT` where the
+  /// limiter's bounds would mean nothing or would not be applied.
+  Result<void> resolve_limiter(const Instruction& ins, const std::string& label,
+                               const detail::RemapCsr& csr, detail::Resolved& r);
   /// Called from
   /// `resolve_remap()` in place of the flat `E-RT-REMAP-NODAL-PARALLEL`
   /// refusal, ONLY for a Remap whose target is a nodal region on more than

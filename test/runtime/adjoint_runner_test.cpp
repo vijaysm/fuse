@@ -334,6 +334,7 @@ struct Spec {
   bool spacetime = false;    // a linear space-time projection on the channel p -> q
   double relax = 0.0;        // an under-relaxation factor on the channel p -> q, 0 for none
   bool same_region = false;  // q's fields are on p's region (no remap); q_cells is then p_cells
+  bool limited = false;      // RemapFlags::Limited on the channel p -> q
   int extrapolate = -1;      // the order of an Extrapolate on the channel p -> q, -1 for none
   fuse::Conservation conservation = fuse::Conservation::None;
   double a_p = 0.0, c_p = 0.0, a_q = 0.0, c_q = 0.0;
@@ -376,6 +377,7 @@ std::unique_ptr<Net> make_net(const Spec& s) {
   const auto link = g.add_channel("link", out, in);
   std::vector<std::remove_cv_t<decltype(link)>> region_channels{link};
   if (s.accum != AccumOp::Instant) g.channel(link).accumulate(s.accum);
+  if (s.limited) g.channel(link).remap(fuse::RemapFlags::Limited);
   if (s.extrapolate >= 0) g.channel(link).extrapolate(s.extrapolate);
   if (s.spacetime) g.channel(link).spacetime(fuse::TemporalBasis::Linear, 1);
   if (s.relax != 0.0) g.channel(link).relax(s.relax);
@@ -1059,6 +1061,12 @@ TEST(RuntimeAdjoint, RefusesAnExtrapolationOfOrderAboveZero) {
   Spec s;
   s.extrapolate = 1;
   EXPECT_EQ(refusal_code(s), "E-ADJ-OP");
+}
+
+TEST(RuntimeAdjoint, RefusesALimitedRemap) {
+  Spec s;
+  s.limited = true;
+  EXPECT_EQ(refusal_code(s), "E-ADJ-REMAP-LIMITED");
 }
 
 TEST(RuntimeAdjoint, RefusesATimeHistory) {

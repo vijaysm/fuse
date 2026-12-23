@@ -15,13 +15,13 @@
 [[mutation]]
 id = "descriptor-version-bump-reverted"
 area = "descriptor"
-describes = "kGraphVersion is reverted from 16 back to 15, so this build's own serialize()/deserialize() silently behave as the SUPERSEDED version instead of refusing the mismatch -- the version bump itself is what marks a field-adding change as deliberate and versioned rather than silent"
+describes = "kGraphVersion is reverted from 17 back to 16, so this build's own serialize()/deserialize() silently behave as the SUPERSEDED version instead of refusing the mismatch -- the version bump itself is what marks a field-adding change as deliberate and versioned rather than silent"
 file = "include/fuse/model/descriptor.hpp"
-old = """inline constexpr std::uint32_t kGraphVersion = 16u;"""
-new = """inline constexpr std::uint32_t kGraphVersion = 15u;"""
+old = """inline constexpr std::uint32_t kGraphVersion = 17u;"""
+new = """inline constexpr std::uint32_t kGraphVersion = 16u;"""
 target = "fuse_model_descriptor_test"
 test = "model.descriptor"
-result = "ANCHOR MECHANICALLY UPDATED for the v16 predictor-declaration bump (previously pinned to the 15-to-14 reversion; the `result` text below is that EARLIER run's own account, carried forward for its reasoning, not re-executed against v16 by this track -- the equivalent v16-vs-v15 run is an open item). Earlier (15-to-14) run: CONFIRMED, 3 of 30 Descriptor tests failed -- SupersededFrozenBytesAreRefusedByThisReader, V14AndV15BytesOfTheSameGraphDifferOnlyInTheVersionWord, and MatchesTheFrozenWaistBytes; the other 27 Descriptor tests (independent of the specific version NUMBER) passed. Restored; rebuilt; all 30 Descriptor tests passed again."
+result = "CONFIRMED for the 17-to-16 reversion: 2 of 31 Descriptor tests failed (SupersededFrozenBytesAreRefusedByThisReader and MatchesTheFrozenWaistBytes). Restored; rebuilt; all 31 passed again."
 
 [[mutation]]
 id = "get-signed-sign-extension-removed"
