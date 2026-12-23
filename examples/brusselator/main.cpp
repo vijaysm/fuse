@@ -106,6 +106,10 @@ struct Args {
   /// same "declared but unused until Newton is selected" convention
   /// `NewtonConfig` itself already documents).
   std::string substrate = "native";
+  /// Order of the interpolation and of the extrapolation that seeds each
+  /// window (`CouplingWindowScope::order`, `WindowCouplerConfig::order`).
+  /// Read by both drivers.
+  int window_order = 2;
 };
 
 [[nodiscard]] Args parse_args(int argc, char** argv) {
@@ -135,6 +139,7 @@ struct Args {
     else if (arg == "--iteration-mode") a.iteration_mode = next(i);
     else if (arg == "--no-block-jacobi") a.block_jacobi = false;
     else if (arg == "--substrate") a.substrate = next(i);
+    else if (arg == "--window-order") a.window_order = std::atoi(next(i).c_str());
     // Kokkos' own flags (--kokkos-device-id=N, ...) are already consumed
     // and stripped from argv by Kokkos::ScopeGuard in main(), constructed
     // before this function runs; this branch is a defensive fallback for
@@ -153,6 +158,8 @@ struct Args {
                    "--driver window|runner (default window; runner requires every "
                    "window the same length)\n"
                    "--iteration-mode jacobi|gauss-seidel (default jacobi)\n"
+                   "--window-order 2 (at least 2; 5 seeds each window by quartic "
+                   "extrapolation)\n"
                    "--no-block-jacobi (--accel newton's own default is ON)\n"
                    "--substrate native|petsc (--accel newton only; default native; "
                    "petsc needs a build configured with -DFUSE_ENABLE_PETSC=ON)\n";
@@ -384,7 +391,8 @@ int main(int argc, char** argv) {
                                        /*v_ranks=*/fuse::RankSet{0, 1},
                                        /*u_launch=*/fuse::LaunchSpec{},
                                        /*v_launch=*/fuse::LaunchSpec{},
-                                       /*coupler_launch=*/fuse::LaunchSpec{}, newton_cfg);
+                                       /*coupler_launch=*/fuse::LaunchSpec{}, newton_cfg,
+                                       args.window_order);
 
   fuse::RemapPlan plan_vu;  // V (source) -> U (target): row=U native idx, col=V native idx
   plan_vu.src = v_region;
@@ -490,6 +498,7 @@ int main(int argc, char** argv) {
       WindowCouplerConfig cfg;
       cfg.window_length = len;
       cfg.max_iterations = args.max_iterations;
+      cfg.order = args.window_order;
       cfg.acceleration = AccelConfig{.kind = parse_accel(args.accel)};
       // newton-krylov.md Sec. 9.6: --accel newton is
       // Runner-only (make_accelerator() has no case for it, and

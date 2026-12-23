@@ -161,7 +161,10 @@ conserves the time integral by construction.
 The interpolation and extrapolation order at the window boundary is `scope.order`
 (`WindowCouplerConfig::order` in the direct driver; `WindowMember::order` overrides it per member
 when non-zero). Extrapolation fits a polynomial of degree `order - 1` to the last `order` committed
-boundary values, reducing the degree while fewer values exist.
+boundary values, reducing the degree while fewer values exist. The same extrapolation seeds the
+first sweep of each window, so on a solution that is smooth across windows a higher order saves
+sweeps: 1.16 to 1.44 times fewer at order 5 on the Brusselator
+([](brusselator.md#window-order-and-the-first-sweep)).
 
 ## Subcycling and sample capacity
 
