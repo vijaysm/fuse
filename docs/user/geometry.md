@@ -703,6 +703,59 @@ Measured on a Perlmutter GPU node (64-core AMD EPYC 7763, NVIDIA A100), whole
 The full table, the kernel breakdown and a comparison of the clip with r3d are
 in [](../dev/device-resident-arcs.md), "Measurements".
 
+## Updating a map when one mesh changes
+
+When some cells of one mesh move, appear or disappear, most of the overlaps the map
+was built from are unchanged. `fuse::SupermeshUpdater`
+(`include/fuse/backend/supermesh_update.hpp`) keeps the map and rebuilds only the
+part that changed:
+
+- the target mesh changes: the rows of the changed target cells;
+- the source mesh changes: the columns of the changed source cells.
+
+```cpp
+auto u = fuse::SupermeshUpdater::build(*src, *tgt, /*dim=*/2, fuse::Conservation::Intensive);
+if (!u.ok()) return 1;
+// ... the target mesh moves; tgt2 is a view of it
+auto stats = u.value().update_target(*tgt2);
+if (!stats.ok()) return 1;
+const fuse::RemapWeights& w = u.value().weights();
+```
+
+The updated map is the one `build_supermesh_weights` returns for the two current
+meshes, bit for bit, audit fields included. The updater finds the changed cells
+itself: a cell is kept when the previous mesh had a cell with the same global id and
+bitwise the same simplices. There is no bound on how far a cell may move. A refused
+update keeps the previous map.
+
+It covers cell maps of first order, in dimension 2 and 3 (`E-REMAP-DIM` otherwise),
+on the host and in one process. The Runner builds its maps once, when it initializes,
+and does not move meshes: the updater is for a program that holds the map itself.
+
+Whole calls, single-threaded, median of 9, on jittered grids of quadrilaterals
+(200^2 to 333^2 cells) and hexahedra (16^3 to 26^3). The vertices inside a ball move by a tenth of
+a cell. "Update" includes lifting the moved mesh, finding the changed cells, copying the entries
+kept and the audit; "full build" is `build_supermesh_weights` on the same two meshes:
+
+| Pair | Moved mesh | Cells changed | Update (ms) | Full build (ms) | Ratio |
+|---|---|---:|---:|---:|---:|
+| 2D | target | 3.3% | 42 | 247 | 5.9 |
+| 2D | target | 20% | 80 | 245 | 3.0 |
+| 2D | target | 100% | 280 | 262 | 0.94 |
+| 2D | source | 3.3% | 38 | 314 | 8.3 |
+| 2D | source | 20% | 87 | 316 | 3.6 |
+| 2D | source | 100% | 207 | 243 | 1.2 |
+| 3D | target | 5.0% | 49 | 652 | 13 |
+| 3D | target | 9.2% | 83 | 684 | 8.2 |
+| 3D | target | 100% | 662 | 653 | 0.99 |
+| 3D | source | 6.6% | 76 | 868 | 11 |
+| 3D | source | 10.5% | 103 | 723 | 7.0 |
+| 3D | source | 100% | 692 | 654 | 0.94 |
+
+The update pays when part of a mesh moves. When every cell moves it saves nothing. The times
+depend on the machine: `fuse_bench_supermesh_update` (`ctest -L bench`) repeats the table, and
+fails if an updated map is not the full build's.
+
 ## How a cell becomes simplices
 
 Every backend presents its cells to the clipping kernel as simplices, so that

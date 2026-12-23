@@ -1676,6 +1676,9 @@ fuse_add_gtest(backend transfer_map_real_builder_reload THROWS)
 # CrystalRouter above: one test target's include path, not a widened public
 # surface.
 target_include_directories(fuse_backend_supermesh_test PRIVATE ${CMAKE_SOURCE_DIR}/src)
+# SupermeshUpdater: rows or columns rebuilt after one mesh changes, bytewise
+# against a full build.
+fuse_add_gtest(backend supermesh_update)
 # The supermesh's per-(target cell, source cell) summation
 # (supermesh_pair_sums.hpp) against the sequential std::map loop, bitwise, on
 # Host and Device spaces.
@@ -3156,6 +3159,14 @@ if(FUSE_ENABLE_MPI)
 endif()
 
 # ---------------------------------------------------------------- bench
+# SupermeshUpdater against the full build (docs/user/geometry.md, "Updating a
+# map when one mesh changes"). Fails when an updated map is not bitwise the
+# full build's; the times are printed, never asserted.
+add_executable(fuse_bench_supermesh_update bench/supermesh_update_benchmark.cpp)
+target_link_libraries(fuse_bench_supermesh_update PRIVATE fuse::backend)
+add_test(NAME bench.supermesh_update COMMAND fuse_bench_supermesh_update)
+set_tests_properties(bench.supermesh_update PROPERTIES TIMEOUT 1800 LABELS "bench")
+
 # Scaled device benchmark (docs/dev/device-resident-arcs.md): a native
 # quad-mesh Remap/Transport chain
 # at problem sizes orders of magnitude larger than the correctness suite,
