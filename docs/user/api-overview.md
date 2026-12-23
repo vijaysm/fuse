@@ -204,7 +204,9 @@ distributed unstructured mesh on Kokkos views, with its own halo exchange and RC
 and `fuse::MoabMeshBackend` (requires MOAB). Every remap weight builder returns the same
 `fuse::RemapWeights` triplet: `fuse::build_supermesh_weights()` (the always-available exact-simplex
 path), the MOAB/TempestRemap tier, `fuse::build_mls_weights()` (point clouds), and
-`fuse::build_consistent_interp_weights()` and its transpose (nodal interpolation).
+`fuse::build_consistent_interp_weights()` and its transpose (nodal interpolation). When one mesh of
+a supermesh pair moves, `fuse::SupermeshUpdater` rebuilds only the changed rows or columns
+([](geometry.md), "Updating a map when one mesh changes").
 
 ```cpp
 fuse::SerialMeshBackend backend;
