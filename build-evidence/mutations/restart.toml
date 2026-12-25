@@ -312,3 +312,23 @@ new = """    result.absolute_change = 0.0;  // MUTATION: reported change always 
 target = "fuse_runtime_typed_restart_hdf5_test"
 test = "runtime.typed_restart_hdf5"
 result = "CONFIRMED: fuse_runtime_typed_restart_hdf5_test ran 3 PASSED / 1 FAILED (TypedRestartHdf5.HandBuiltX86LongDoubleExactAndWideningRefuseAllowNarrowingReportsDelta: max_absolute_change reported 0 against an independently computed 1.0842021724855044e-19). Restored; cmp against the pre-mutation file reported no difference; rebuilt afterward and confirmed 4/4 passing again."
+
+[[mutation]]
+id = "restart-delivery-not-saved"
+area = "restart"
+describes = "a restart point no longer saves what each channel delivered, so a consumer that checkpoints only its own state reads 0 in the first period after a restore (issue #34)"
+file = "src/runtime/runner.cpp"
+old = "  if (Result<void> dr = impl_->write_deliveries(writer); !dr.ok()) return dr;"
+new = "  (void)0;  // MUTATION: deliveries not saved"
+target = "fuse_runtime_restart_delivery_test"
+test = "runtime.restart_delivery"
+
+[[mutation]]
+id = "restart-delivery-not-restored"
+area = "restart"
+describes = "a restore reads the saved delivery but never writes it into the consumer's Requires array"
+file = "src/runtime/runner.cpp"
+old = "    if (!values.empty()) host_to_slot(values.data(), s, values.size());"
+new = "    (void)s;  // MUTATION: delivery read but not restored"
+target = "fuse_runtime_restart_delivery_test"
+test = "runtime.restart_delivery"
