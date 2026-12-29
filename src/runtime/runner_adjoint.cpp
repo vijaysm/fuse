@@ -211,6 +211,12 @@ Result<void> Runner::Impl::init_adjoint(ComponentSet& components,
                             " is a distributed nodal Remap; the adjoint of its MPI "
                             "exchange is not implemented");
         }
+        if (r.limit) {
+          return refuse("E-ADJ-REMAP-LIMITED",
+                        "instruction " + std::to_string(i) +
+                            " is a Remap with RemapFlags::Limited; the adjoint of the clip "
+                            "needs the forward values, which the coupler does not keep");
+        }
         break;
       case OpKind::Transport: {
         if (ins.n_in == 0 || !ins.out.valid()) break;

@@ -335,6 +335,17 @@ TEST(Descriptor, RejectsCorruptedIterationRegionEnums) {
   ASSERT_TRUE(deserialize(bytes).ok());
 }
 
+// A flag bit this build does not define is a graph asking for something it
+// would not get.
+TEST(Descriptor, RefusesAnUnknownRemapFlag) {
+  CouplingGraph g = fuse::testing::freeze_fixture();
+  const auto id = fuse::ChannelId{static_cast<std::uint32_t>(g.channel_count() - 1)};
+  g.channel(id).remap(static_cast<fuse::RemapFlags>(1u << 4));
+  const auto r = deserialize(serialize(g));
+  ASSERT_FALSE(r.ok());
+  EXPECT_EQ(r.error().code, "E-DESC-ENUM");
+}
+
 // ---- the waist freeze -------------------------------------------
 
 // Every optional member at a NON-DEFAULT value. A round-trip over defaults
@@ -377,6 +388,7 @@ TEST(Descriptor, RoundTripPreservesEveryNonDefaultMember) {
     if (ch.name != "flux") continue;
     found_flux = true;
     EXPECT_EQ(ch.remap.remap_on, *midpoint);
+    EXPECT_EQ(ch.remap.flags, fuse::RemapFlags::Limited);
   }
   EXPECT_TRUE(found_flux);
 
@@ -550,7 +562,7 @@ TEST(Descriptor, SupersededFrozenBytesAreRefusedByThisReader) {
                           "waist-v6.bin", "waist-v7.bin", "waist-v8.bin",
                           "waist-v9.bin", "waist-v10.bin", "waist-v11.bin",
                           "waist-v12.bin", "waist-v13.bin", "waist-v14.bin",
-                          "waist-v15.bin"}) {
+                          "waist-v15.bin", "waist-v16.bin"}) {
     const std::filesystem::path old_golden =
         std::filesystem::path(FUSE_TEST_GOLDEN_DIR) / name;
     ASSERT_TRUE(std::filesystem::exists(old_golden)) << old_golden;
@@ -802,7 +814,7 @@ TEST(Descriptor, PodBytesNoLongerDependOnHostByteOrderViaSwapStub) {
 TEST(Descriptor, MatchesTheFrozenWaistBytes) {
   const auto bytes = fuse::serialize(fuse::testing::freeze_fixture());
   const std::filesystem::path golden =
-      std::filesystem::path(FUSE_TEST_GOLDEN_DIR) / "waist-v16.bin";
+      std::filesystem::path(FUSE_TEST_GOLDEN_DIR) / "waist-v17.bin";
   ASSERT_TRUE(std::filesystem::exists(golden)) << golden;
 
   std::ifstream in(golden, std::ios::binary);

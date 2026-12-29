@@ -775,6 +775,7 @@ void bind_component(py::module_& m) {
       .def_readonly("windows_not_converged", &fuse::RunStats::windows_not_converged)
       .def_readonly("remap_weight_builds", &fuse::RunStats::remap_weight_builds)
       .def_readonly("remap_weight_nonzeros", &fuse::RunStats::remap_weight_nonzeros)
+      .def_readonly("remap_values_limited", &fuse::RunStats::remap_values_limited)
       .def_readonly("checkpoint_verifications", &fuse::RunStats::checkpoint_verifications)
       .def_readonly("epochs_reconciled", &fuse::RunStats::epochs_reconciled)
       .def("__repr__", [](const fuse::RunStats& s) {

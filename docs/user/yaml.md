@@ -392,7 +392,7 @@ does not scale.
 
 | Sub-key | Type | Notes |
 |---|---|---|
-| `flags` | list of `Conservative`, `Monotone`, `HighOrder` | `Conservative` is what `ChannelBuilder::conservative()` sets; there is no separate `conservative:` key |
+| `flags` | list of `Conservative`, `Monotone`, `HighOrder`, `Limited` | `Conservative` is what `ChannelBuilder::conservative()` sets; there is no separate `conservative:` key |
 | `method` | string | overrides the method FUSE would derive from the discretisation pair and conservation kinds, for example `intx`. The parser does not check it; `validate()` refuses a name no weight builder recognises with `E-CHANNEL-REMAP-METHOD` |
 | `remap_on` | component or coupler name | where the remap runs ([](placement.md)); unknown is `E-YAML-REF`, an illegal choice is `E-CHANNEL-REMAP-ON` from `validate()` |
 
@@ -840,7 +840,7 @@ Four strings are stored as written and checked only later, so a typo in them doe
 
 - Enum values are case-sensitive enumerator names: `Provides`/`Requires`/`Bidirectional`;
   `None`/`Extensive`/`Intensive`; `FV`/`cGLL`/`dGLL`/`PointCloud`; `Instant`/`Sum`/`Mean`/`Min`/
-  `Max`/`Integral`; `Conservative`/`Monotone`/`HighOrder`; `Relative`/`Absolute`/
+  `Max`/`Integral`; `Conservative`/`Monotone`/`HighOrder`/`Limited`; `Relative`/`Absolute`/
   `AbsoluteOrRelative`/`ResidualRelative`; `IQN_ILS` with an underscore; `QR2`; `Fixed`/`Adjustable`;
   `Jacobi`/`GaussSeidel`; `BT`/`CP`/`Basic`; `Native`/`Petsc`.
 - Lowercase, by contrast: launch modes (`mpmd`, `connect`, `plugin`, `lowfive`) and window kinds

@@ -136,6 +136,7 @@ void bind_model(py::module_& m) {
       .value("Conservative", fuse::RemapFlags::Conservative)
       .value("Monotone", fuse::RemapFlags::Monotone)
       .value("HighOrder", fuse::RemapFlags::HighOrder)
+      .value("Limited", fuse::RemapFlags::Limited)
       .def("__or__", [](fuse::RemapFlags a, fuse::RemapFlags b) { return a | b; })
       .def("__and__", [](fuse::RemapFlags a, fuse::RemapFlags b) { return a & b; })
       .def("__bool__", [](fuse::RemapFlags f) { return static_cast<std::uint32_t>(f) != 0; });

@@ -47,6 +47,7 @@ inline std::string attrs_string(OpKind kind, const OpAttrs& a) {
     if (has(a.remap_flags, RemapFlags::Conservative)) f += "C";
     if (has(a.remap_flags, RemapFlags::Monotone))     f += "M";
     if (has(a.remap_flags, RemapFlags::HighOrder))    f += "H";
+    if (has(a.remap_flags, RemapFlags::Limited))      f += "L";
     add("remap=" + f);
   }
   if (!a.method.empty()) add("method=" + a.method);

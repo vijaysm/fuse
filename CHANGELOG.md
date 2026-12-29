@@ -26,6 +26,8 @@ The first public release.
 - Conservative remap between non-matching meshes (exact supermesh intersection with r3d, or MOAB
   with TempestRemap), consistent interpolation and its conservative transpose, and moving
   least-squares remap for point clouds. Transfer maps can be persisted and reused.
+- `RemapFlags::Limited` clips a remapped field to the range of its source values and, on one rank,
+  keeps the integral of a conservative map.
 - Transports: in-process copy, MPI, and intercepted HDF5 (LowFive).
 
 **Iterating to convergence**

@@ -222,6 +222,7 @@ codes), so a graph that asks for more is stopped before anything is differentiat
 | `E-ADJ-SPACETIME` | a space-time Sample or Interpolate (a time history) |
 | `E-ADJ-TRANSPORT` | a Transport between processes whose backend has no `move_adjoint` (LowFive), or a Transport that resolved to no plan |
 | `E-ADJ-NODAL-DIST` | a distributed nodal Remap (its adjoint would be `apply_distributed_HT`, and `D H` for the consistent transpose; not verifiable here, see section 6) |
+| `E-ADJ-REMAP-LIMITED` | a Remap with `RemapFlags::Limited` (which entries were clipped depends on the forward values, which the coupler does not keep) |
 | `E-ADJ-FIELD-TYPE` | a field of an Arithmetic (dd, qd) or Storage (binary32, bfloat16, binary16, posit) value type |
 | `E-ADJ-SPACE` | an adjoint array in a different memory space than its field (a field in device memory is refused by `initialize()` itself under host execution, `E-RT-SPACE`) |
 | `E-ADJ-OP` | an instruction with no adjoint (Relax, Residual, ExternalDelivery, Accelerate, WindowAdvance, ...) or an Extrapolate above order 0 (the forward run applies order 0 whatever order is asked; an adjoint written for that would go wrong silently when it does not) |

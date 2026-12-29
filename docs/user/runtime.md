@@ -304,6 +304,7 @@ effects: `components_due_at_period_start()` and `next_real_advance_after(compone
 | `windows_not_converged` | region-periods that hit `max_iterations` without meeting their criterion; non-zero means some answer in this run is not converged |
 | `remap_weight_builds` | conservative remap matrices built at `initialize()`, one per distinct remap plan (0 when every remap is a proved-coincident identity) |
 | `remap_weight_nonzeros` | non-zeros summed over those matrices |
+| `remap_values_limited` | delivered values `RemapFlags::Limited` clipped, over the run |
 | `checkpoint_verifications` | times the runtime compared a component's registered storage against its checkpoint after `restore_state()` |
 | `epochs_reconciled` | rank-agreement points this rank took part in (0 on one rank) |
 | `device_dispatches` | instructions whose kernels ran on the device space (0 under `Host`) |

@@ -610,6 +610,7 @@ Result<std::string> to_yaml(const CouplingGraph& g) {
         if (has(c.remap.flags, RemapFlags::Conservative)) e << "Conservative";
         if (has(c.remap.flags, RemapFlags::Monotone))     e << "Monotone";
         if (has(c.remap.flags, RemapFlags::HighOrder))    e << "HighOrder";
+        if (has(c.remap.flags, RemapFlags::Limited))      e << "Limited";
         e << YAML::EndSeq;
       }
       if (!c.remap.method_override.empty()) {
@@ -1190,6 +1191,7 @@ Result<CouplingGraph> from_yaml_body(const YAML::Node& root) {
           if (s == "Conservative")   flags = flags | RemapFlags::Conservative;
           else if (s == "Monotone")  flags = flags | RemapFlags::Monotone;
           else if (s == "HighOrder") flags = flags | RemapFlags::HighOrder;
+          else if (s == "Limited")   flags = flags | RemapFlags::Limited;
           else return Failure{"E-YAML-PARSE", "unknown remap flag '" + s + "'"};
         }
         b.remap(flags);

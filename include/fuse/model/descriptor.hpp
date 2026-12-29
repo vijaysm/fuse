@@ -17,6 +17,11 @@
 namespace fuse {
 
 inline constexpr std::uint32_t kGraphMagic   = 0x46555345u;  // "FUSE"
+/// 17: `RemapFlags::Limited`. No field moves, but a v16 reader stores the
+///     channel's flag word unchecked and knows no such bit, so it would run
+///     the map without the limiter the graph asks for and say nothing; v16 is
+///     refused for that. From v17 an unknown bit is `E-DESC-ENUM`.
+///
 /// 16: the predictor declaration. `IterationRegionDecl` (fuse/model/
 ///     coupling_graph.hpp) gains two more fields at its own declared END,
 ///     after `newton_config`: `predictor` (`fuse::IterationPredictor`,
@@ -201,7 +206,7 @@ inline constexpr std::uint32_t kGraphMagic   = 0x46555345u;  // "FUSE"
 /// the iteration regions and never see the merge rules, so it would read a
 /// graph that says "one writer per field" from bytes that say otherwise -- and
 /// it would read it successfully. The version check turns that into a refusal.
-inline constexpr std::uint32_t kGraphVersion = 16u;
+inline constexpr std::uint32_t kGraphVersion = 17u;
 
 namespace detail {
 
@@ -756,7 +761,11 @@ class Reader {
     }
     const Window aw = r.window(static_cast<Window::Kind>(accum_window_kind_byte));
     b.accumulate(op, aw);
-    b.remap(static_cast<RemapFlags>(r.pod<std::uint32_t>()));
+    const auto remap_flags = r.pod<std::uint32_t>();
+    if ((remap_flags & ~kKnownRemapFlags) != 0u) {
+      return Failure{"E-DESC-ENUM", "unknown remap flags " + std::to_string(remap_flags)};
+    }
+    b.remap(static_cast<RemapFlags>(remap_flags));
     b.remap_method(r.str());
     b.remap_on(ComponentId{r.pod<std::uint32_t>()});
     // TemporalBasis gets the same enumerator check.

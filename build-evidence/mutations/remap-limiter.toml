@@ -1,0 +1,61 @@
+# Mutations for RemapFlags::Limited and num::limit_remap.
+
+[[mutation]]
+id = "remap-limiter-mass-not-put-back"
+area = "remap-limiter"
+describes = "The clipped mass is measured and dropped, so a conservative channel delivers bounded values with the wrong integral."
+file = "src/num/remap_limiter.cpp"
+old = "    if (removed == 0.0) continue;"
+new = "    if (true) continue;"
+target = "fuse_num_remap_limiter_test"
+test = "num.remap_limiter"
+
+[[mutation]]
+id = "remap-limiter-nan-spreads"
+area = "remap-limiter"
+describes = "One NaN among the target values makes the room NaN, and the redistribution then sets every sound value to its bound."
+file = "src/num/remap_limiter.cpp"
+old = "    if (!(room > 0.0)) continue;"
+new = "    if (room <= 0.0) continue;"
+target = "fuse_num_remap_limiter_test"
+test = "num.remap_limiter"
+
+[[mutation]]
+id = "remap-limiter-mass-put-back-the-wrong-way"
+area = "remap-limiter"
+describes = "Mass clipped off the top is spread towards the lower bounds: the values stay bounded and the integral error doubles instead of closing."
+file = "src/num/remap_limiter.cpp"
+old = "      const double limit = removed > 0.0 ? b.hi : b.lo;"
+new = "      const double limit = removed > 0.0 ? b.lo : b.hi;"
+target = "fuse_num_remap_limiter_test"
+test = "num.remap_limiter"
+
+[[mutation]]
+id = "remap-limiter-shortage-of-room-accepted"
+area = "remap-limiter"
+describes = "Where the targets have no room for the clipped mass, the call returns success with the integral short."
+file = "src/num/remap_limiter.cpp"
+old = "    if (std::abs(removed) > room + kRounding * scale) {"
+new = "    if (false) {"
+target = "fuse_num_remap_limiter_test"
+test = "num.remap_limiter"
+
+[[mutation]]
+id = "remap-limited-flag-not-applied"
+area = "remap-limiter"
+describes = "The Runner resolves the limiter and never runs it, so a channel that asks for bounded values gets the map's overshoot."
+file = "src/runtime/runner.cpp"
+old = "          if (r.limit) {"
+new = "          if (false) {"
+target = "fuse_verification_remap_limited_test"
+test = "verification.remap_limited"
+
+[[mutation]]
+id = "remap-limited-partial-sum-on-several-ranks"
+area = "remap-limiter"
+describes = "The assured sum is accepted on a placement of several ranks, where each would balance its own share only and the result would depend on the partition."
+file = "src/runtime/runner.cpp"
+old = "      graph.component(ComponentId{static_cast<std::uint32_t>(type.rank_set)}).ranks.size() > 1) {"
+new = "      graph.component(ComponentId{static_cast<std::uint32_t>(type.rank_set)}).ranks.size() > 1000000) {"
+target = "fuse_verification_remap_limited_test"
+test = "verification.remap_limited"
