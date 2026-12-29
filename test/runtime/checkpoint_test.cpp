@@ -431,6 +431,21 @@ TEST(Checkpoint, ARegionThatWouldNeverRunIsRejected) {
   EXPECT_TRUE(has_code(diags, "E-ITER-MAXITER")) << diags.to_string();
 }
 
+TEST(Checkpoint, ANewtonRegionRefusesMinIterations) {
+  const CouplingGraph g = iterated_two_way(true);
+  const auto lowered = lower(g);
+  const auto region = lowered.dag.region_at(fuse::RegionIdx{0});
+  const ComponentSet cs = make_set(true, true);
+  const auto check = [&](fuse::AccelKind kind, int n) {
+    return verify_iteration_region(g, lowered.dag, region, one_measure(), cs, false, false, kind,
+                                   fuse::IterationPredictor::AdvanceOnce,
+                                   fuse::NewtonResidualPath::Advance, false, n);
+  };
+  EXPECT_TRUE(has_code(check(fuse::AccelKind::Newton, 2), "E-ITER-MINITER"));
+  EXPECT_FALSE(has_code(check(fuse::AccelKind::Newton, 1), "E-ITER-MINITER"));
+  EXPECT_FALSE(has_code(check(fuse::AccelKind::Aitken, 2), "E-ITER-MINITER"));
+}
+
 TEST(Checkpoint, NoRegionMeansNoCheckpoints) {
   CouplingGraph g;
   const auto m = g.add_mesh(fuse::MeshDecl{.name = "m"});

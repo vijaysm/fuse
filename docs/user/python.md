@@ -293,7 +293,7 @@ warning W-MISMATCH-OK: time-level mismatch permitted: resolved by the iteration 
 | `add_field(owner, name, region, disc=FV, order=0, components=1, units=Units(), conservation=None_, intent=Provides)` | `FieldId` | `components > 1` makes a vector field |
 | `add_channel(name, source, target)` | `ChannelId` | from a `Provides` field to a `Requires` one |
 | `channel(id)` | `ChannelBuilder` | chain the treatments below |
-| `iterate([channel ids])` | `IterationBuilder` | chain `.name`, `.until`, `.max_iterations`, `.accelerate`, `.initial_relaxation`, `.newton`, `.requires_residual`, `.requires_linearization`; `.id()` gives the `IterationRegionIdx` |
+| `iterate([channel ids])` | `IterationBuilder` | chain `.name`, `.until`, `.max_iterations`, `.min_iterations`, `.accelerate`, `.initial_relaxation`, `.newton`, `.requires_residual`, `.requires_linearization`; `.id()` gives the `IterationRegionIdx` |
 
 `RankSet(first, count)` is a contiguous set, `RankSet([0, 2, 3])` an explicit one; it exposes
 `ranks`, `size`, `min_rank`, `max_rank`, `is_contiguous`, `contains(r)`, `overlaps(other)` and
@@ -545,7 +545,7 @@ script checks what it built:
 | `g.component(id)` | `ComponentDecl`: `name`, `ranks`, `interval`, `fields` (list of `FieldId`), `kind` |
 | `g.field(id)` | `FieldSpec`: `name`, `region`, `disc`, `order`, `components`, `units`, `conservation`, `intent` |
 | `g.channel_at(id)` | `Channel`: `name`, `source`, `target`, `accumulate`, `remap`, `spacetime`, `relax`, `extrapolate`, `lag`, `time_level_mismatch_reason` |
-| `g.iteration_region(idx)` | `IterationRegionDecl`: `name`, `channels`, `max_iterations`, `convergence`, `acceleration`, `requires_residual_capability`, `requires_linearization_capability`, `newton_config` |
+| `g.iteration_region(idx)` | `IterationRegionDecl`: `name`, `channels`, `max_iterations`, `min_iterations`, `convergence`, `acceleration`, `requires_residual_capability`, `requires_linearization_capability`, `newton_config` |
 | `g.owner_of(field)` | the owning `ComponentId` |
 | `g.find_component(name)`, `g.find_field(owner, name)` | the id; raise `InvalidArgument` when there is no such name |
 | `g.mesh_count`, `region_count`, `component_count`, `field_count`, `channel_count`, `iteration_region_count` | counts |

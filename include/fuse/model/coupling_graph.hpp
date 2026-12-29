@@ -132,6 +132,24 @@ struct IterationRegionDecl {
   /// value()`'s own `order` parameter, fuse/runtime/window_coupler.hpp).
   /// Read only then. Must be >= 1.
   int predictor_extrapolation_order = 1;
+
+  /// The region is not declared converged before this many sweeps have run.
+  /// Must be in [1, max_iterations] (`E-ITER-MINITER`), and 1, the default,
+  /// for `AccelKind::Newton`, whose solve ends on its own residual test.
+  ///
+  /// The convergence test compares what a sweep returned with what it was
+  /// fed. A member that returns a predicted output in sweep 0 without solving
+  /// (a surrogate, or a solver that skips its first solve) can make that
+  /// difference small when nothing has been solved, and the region then ends
+  /// with its state never advanced. `min_iterations(2)` makes the test wait
+  /// for a sweep in which every member has solved.
+  ///
+  /// The accelerator treats each of the first `min_iterations - 1` sweeps as
+  /// a first sweep (its initial relaxation, no history kept), because a
+  /// secant pair across a predicted and a solved sweep records a response the
+  /// members do not have. `MeasureKind::ResidualRelative` takes its reference
+  /// from sweep `min_iterations - 1` for the same reason.
+  int min_iterations = 1;
 };
 
 class CouplingGraph;
@@ -154,6 +172,8 @@ class IterationBuilder {
   /// `ConvergenceMeasure`, and spec Section 5.3's example passes one directly.
   IterationBuilder& until(ConvergenceMeasure m);
   IterationBuilder& max_iterations(int n);
+  /// Sets `IterationRegionDecl::min_iterations`.
+  IterationBuilder& min_iterations(int n);
   /// Sets `acceleration` to `cfg`. When
   /// `cfg.kind == AccelKind::Newton`, this ALSO sets
   /// `requires_residual_capability = true` (and, when
@@ -732,6 +752,11 @@ inline IterationBuilder& IterationBuilder::until(ConvergenceMeasure m) {
 
 inline IterationBuilder& IterationBuilder::max_iterations(int n) {
   target().max_iterations = n;
+  return *this;
+}
+
+inline IterationBuilder& IterationBuilder::min_iterations(int n) {
+  target().min_iterations = n;
   return *this;
 }
 

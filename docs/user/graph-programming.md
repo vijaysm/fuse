@@ -355,7 +355,8 @@ not required.
 
 A region's own consistency is not checked by `validate()`. `lower()` refuses a region that covers no
 nodes (`E-IR-REGION-EMPTY`); `Runner::initialize()` refuses an empty criterion
-(`E-ITER-NOCONVERGE`), `max_iterations < 1` (`E-ITER-MAXITER`), an unmeasured or ambiguously
+(`E-ITER-NOCONVERGE`), `max_iterations < 1` (`E-ITER-MAXITER`), `min_iterations` outside
+1 to `max_iterations` (`E-ITER-MINITER`), an unmeasured or ambiguously
 measured channel (`E-ITER-MEASURE`), a member without rollback when one is required
 (`E-ITER-NOROLLBACK`) or with undeclared determinism (`E-ITER-NONDETERMINISTIC`), a predictor other
 than `AdvanceOnce` outside an ordinary Newton-accelerated region (`E-ITER-PREDICTOR-UNSUPPORTED`),

@@ -397,6 +397,7 @@ void bind_model(py::module_& m) {
       .def_readonly("name", &fuse::IterationRegionDecl::name)
       .def_readonly("channels", &fuse::IterationRegionDecl::channels)
       .def_readonly("max_iterations", &fuse::IterationRegionDecl::max_iterations)
+      .def_readonly("min_iterations", &fuse::IterationRegionDecl::min_iterations)
       .def_readonly("convergence", &fuse::IterationRegionDecl::convergence)
       .def_readonly("acceleration", &fuse::IterationRegionDecl::acceleration)
       .def_readonly("requires_residual_capability",
@@ -415,6 +416,8 @@ void bind_model(py::module_& m) {
           },
           py::arg("criterion_or_measure"), py::return_value_policy::reference_internal)
       .def("max_iterations", &fuse::IterationBuilder::max_iterations, py::arg("n"),
+          py::return_value_policy::reference_internal)
+      .def("min_iterations", &fuse::IterationBuilder::min_iterations, py::arg("n"),
           py::return_value_policy::reference_internal)
       .def("accelerate", &fuse::IterationBuilder::accelerate, py::arg("config"),
           py::return_value_policy::reference_internal)

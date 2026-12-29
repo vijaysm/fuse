@@ -693,6 +693,9 @@ Result<std::string> to_yaml(const CouplingGraph& g) {
     }
     e << YAML::EndSeq
       << YAML::Key << "max_iterations" << YAML::Value << r.max_iterations;
+    if (r.min_iterations != 1) {
+      e << YAML::Key << "min_iterations" << YAML::Value << r.min_iterations;
+    }
     // Emitted unconditionally, empty sequence and all. An omitted
     // `convergence` reads back as an empty criterion, which is exactly the
     // state E-ITER-NOCONVERGE exists to refuse; making the emitter silent
@@ -1281,7 +1284,7 @@ Result<CouplingGraph> from_yaml_body(const YAML::Node& root) {
 
   for (const auto& n : root["iteration_regions"]) {
     if (auto e = check_unknown_keys(
-            n, {"name", "channels", "max_iterations", "convergence",
+            n, {"name", "channels", "max_iterations", "min_iterations", "convergence",
                 "acceleration", "window_scope",
                 // The capability seam.
                 "requires_residual_capability",
@@ -1312,6 +1315,16 @@ Result<CouplingGraph> from_yaml_body(const YAML::Node& root) {
                      "iteration region '" + d.name +
                          "': max_iterations must be at least 1, got " +
                          std::to_string(d.max_iterations)};
+      }
+    }
+    if (n["min_iterations"]) {
+      d.min_iterations = n["min_iterations"].as<int>();
+      if (d.min_iterations < 1 || d.min_iterations > d.max_iterations) {
+        return Failure{"E-YAML-PARSE",
+                       "iteration region '" + d.name +
+                           "': min_iterations must be between 1 and max_iterations (" +
+                           std::to_string(d.max_iterations) + "), got " +
+                           std::to_string(d.min_iterations)};
       }
     }
     for (const auto& mn : n["convergence"]) {

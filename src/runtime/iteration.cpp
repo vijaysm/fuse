@@ -587,6 +587,7 @@ Result<void> Runner::Impl::resolve_regions(ComponentSet& components,
     R.index = ri;
     R.name = reg.name;
     R.max_iterations = reg.max_iterations;
+    R.min_iterations = decl.min_iterations;
     R.convergence = decl.convergence;
     R.predictor = decl.predictor;
     R.predictor_extrapolation_order = decl.predictor_extrapolation_order;
@@ -614,7 +615,8 @@ Result<void> Runner::Impl::resolve_regions(ComponentSet& components,
         decl.requires_residual_capability,
         decl.requires_linearization_capability,
         decl.acceleration.kind, decl.predictor,
-        decl.newton_config.residual_path, decl.window_scope.has_value());
+        decl.newton_config.residual_path, decl.window_scope.has_value(),
+        decl.min_iterations);
     if (gate.has_errors()) return first_error(gate, "E-ITER-REGION");
 
     const CheckpointSet cp = derive_checkpoint_set(graph, dag, reg);
@@ -3432,6 +3434,13 @@ detail::Task<Result<void>> Runner::Impl::run_region(
   }
 
   for (int k = 0; k < R.max_iterations; ++k) {
+    // The sweep's index for the convergence test and the accelerator. Stays 0
+    // up to sweep `min_iterations - 1`: those before it may hold predictions
+    // rather than solves, so their residual is no reference for
+    // MeasureKind::ResidualRelative, and a secant pair across a predicted and
+    // a solved sweep records a response the members do not have. Index 0
+    // means "no history" to Accelerator::update().
+    const int counted = std::max(0, k + 1 - R.min_iterations);
     // Snapshot every LAGGED window_import arc BEFORE
     // this sweep's own body runs -- R.window_lagged_import_arcs' own
     // comment (runner_impl.hpp). advance_window() reads `previous[arc]`
@@ -3843,7 +3852,7 @@ detail::Task<Result<void>> Runner::Impl::run_region(
         // bit-identical to the local decision.
         const WindowConvergenceResult wc = decide_window_convergence(
             gathered, R.convergence, R.measure_block, R.block_first,
-            k == 0, R.residual_norms, R.reference_norms);
+            counted == 0, R.residual_norms, R.reference_norms);
         if (wc.unmeasured_block >= 0) {
           // Recorded, not an immediate
           // co_return -- see the broadcast below, which this rank (a
@@ -4015,12 +4024,12 @@ detail::Task<Result<void>> Runner::Impl::run_region(
         total += R.block_residual[bi] * R.block_residual[bi];
       }
       st.residual_history.push_back(std::sqrt(total));
-      if (window_converged) {
+      if (window_converged && k + 1 >= R.min_iterations) {
         st.converged = true;
         break;
       }
     } else {
-      if (k == 0) {
+      if (counted == 0) {
         for (std::size_t bi = 0; bi < R.blocks.size(); ++bi) {
           R.block_first[bi] = R.block_residual[bi];
         }
@@ -4068,7 +4077,7 @@ detail::Task<Result<void>> Runner::Impl::run_region(
         if (!bc.ok()) co_return bc.error();
         region_converged = agreed_converged;
       }
-      if (region_converged) {
+      if (region_converged && k + 1 >= R.min_iterations) {
         st.converged = true;
         break;
       }
@@ -4122,7 +4131,8 @@ detail::Task<Result<void>> Runner::Impl::run_region(
 
     Result<void> a = Result<void>::success();
     if (!any_excluded) {
-      a = R.accel->update(R.x_old.data(), R.x_new.data(), R.x_out.data(), R.n, k);
+      a = R.accel->update(R.x_old.data(), R.x_new.data(), R.x_out.data(), R.n,
+                           counted);
     } else {
       // Project the lagged blocks' own slices into a smaller vector (in
       // ASCENDING full-vector-offset order, the SAME order resolve_
@@ -4181,7 +4191,7 @@ detail::Task<Result<void>> Runner::Impl::run_region(
       R.accel->set_field_partition(partition_offsets.size() > 1 ? partition_offsets
                                                                 : std::vector<std::size_t>{});
       a = R.accel->update(x_old_proj.data(), x_new_proj.data(), x_out_proj.data(),
-                         accel_n, k);
+                         accel_n, counted);
       R.accel->set_field_partition(saved_partition);
       if (a.ok()) {
         R.x_out = R.x_new;  // default: excluded blocks pass straight through

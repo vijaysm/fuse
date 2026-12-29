@@ -176,9 +176,25 @@ Diagnostics verify_iteration_region(const CouplingGraph& g,
                                     AccelKind acceleration_kind,
                                     IterationPredictor predictor,
                                     NewtonResidualPath residual_path,
-                                    bool window_scoped) {
+                                    bool window_scoped,
+                                    int min_iterations) {
   Diagnostics diags = verify_iteration_declaration(
       region.name, region.max_iterations, convergence);
+
+  // Above max_iterations the region could never be declared converged; a
+  // Newton solve ends on its own residual test and has no sweep to count, so
+  // a value there would be ignored.
+  const bool newton = acceleration_kind == AccelKind::Newton;
+  if (min_iterations < 1 || min_iterations > region.max_iterations ||
+      (newton && min_iterations != 1)) {
+    diags.add(Severity::Error, "E-ITER-MINITER",
+              "iteration region '" + region.name + "' has min_iterations = " +
+                  std::to_string(min_iterations) +
+                  (newton ? std::string(", which a Newton-solved region does not read; leave it at 1")
+                          : ", which must be between 1 and max_iterations (" +
+                                std::to_string(region.max_iterations) + ")"),
+              "iteration region '" + region.name + "'");
+  }
 
   // The predictor declaration is implemented only for an ordinary
   // (non-window) Newton-accelerated region today -- this track's own

@@ -119,13 +119,15 @@ inline CouplingGraph freeze_fixture() {
       .lag(1);
 
   // An iteration region, at non-default values throughout -- this pins
-  // IterationRegionDecl's own members (max_iterations, convergence,
+  // IterationRegionDecl's own members (max_iterations, min_iterations
+  // (v17's reason for the descriptor version bump), convergence,
   // acceleration) in the golden bytes, as well as the `window_scope`
   // member (fuse::CouplingWindowScope, v7's reason for the descriptor
   // version bump).
   g.iterate({ch})
       .name("outer")
       .max_iterations(12)
+      .min_iterations(3)
       .until(Converged::Relative(1e-7, "heat_flux"))
       .accelerate(AccelConfig{.kind = AccelKind::Aitken,
                              .initial_relaxation = 0.2,

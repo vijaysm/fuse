@@ -331,6 +331,10 @@ class WindowChannelIO {
 struct WindowCouplerConfig {
   Rational              window_length{1};
   int                   max_iterations = 50;
+  /// A window is not declared converged before this many sweeps. In
+  /// [1, max_iterations]; `IterationRegionDecl::min_iterations`
+  /// (fuse/model/coupling_graph.hpp) says when to raise it.
+  int                   min_iterations = 1;
   ConvergenceCriterion  convergence;
   AccelConfig           acceleration{.kind = AccelKind::None};
   /// Which classical waveform-relaxation scheme `sweep_window()` runs
