@@ -264,15 +264,17 @@ TEST(Descriptor, RejectsCorruptedIterationRegionEnums) {
   // 2+120+20+16+1+1+2=162, plus the 2 capability bytes = 164). v16
   // appends 5 more bytes right after THAT (one enum byte for `predictor`,
   // one int32 for `predictor_extrapolation_order`), so the acceleration
-  // block now sits 32+164+5 = 201 bytes before the end of this region's
-  // record (merge_count == 0, the last thing written).
+  // block would sit 32+164+5 = 201 bytes before the end of this region's
+  // record (merge_count == 0, the last thing written). v17 appends 4 more
+  // (the count of `bounds`, zero here), so every distance from the end below
+  // is the one the comment beside it derives for v16, plus 4.
   auto accel_kind = bytes;
-  accel_kind[bytes.size() - 201] = std::byte{200};
+  accel_kind[bytes.size() - 205] = std::byte{200};
   EXPECT_EQ(deserialize(accel_kind).error().code, "E-DESC-ENUM")
       << "corrupted acceleration kind byte was not refused";
 
   auto accel_filter = bytes;
-  accel_filter[bytes.size() - 180] = std::byte{200};
+  accel_filter[bytes.size() - 184] = std::byte{200};
   EXPECT_EQ(deserialize(accel_filter).error().code, "E-DESC-ENUM")
       << "corrupted acceleration filter byte was not refused";
 
@@ -282,7 +284,7 @@ TEST(Descriptor, RejectsCorruptedIterationRegionEnums) {
   // bytes after it (the same "+1" the pre-v16 comment's own 209 carried
   // against its own 210 offset).
   auto measure_kind = bytes;
-  measure_kind[bytes.size() - 215] = std::byte{200};
+  measure_kind[bytes.size() - 219] = std::byte{200};
   EXPECT_EQ(deserialize(measure_kind).error().code, "E-DESC-ENUM")
       << "corrupted convergence measure kind byte was not refused";
 
@@ -291,7 +293,7 @@ TEST(Descriptor, RejectsCorruptedIterationRegionEnums) {
   // Neither v13 nor v14 nor v16 moved this byte (none changed AccelKind
   // at all).
   auto newton_kind_out_of_range = bytes;
-  newton_kind_out_of_range[bytes.size() - 201] = std::byte{8};
+  newton_kind_out_of_range[bytes.size() - 205] = std::byte{8};
   EXPECT_EQ(deserialize(newton_kind_out_of_range).error().code, "E-DESC-ENUM")
       << "an accelerator kind one past AccelKind::Newton was not refused";
 
@@ -302,7 +304,7 @@ TEST(Descriptor, RejectsCorruptedIterationRegionEnums) {
   // (merge_count == 0 here). Ordinal 2 is one past NewtonSubstrate::Petsc
   // (1).
   auto newton_substrate_out_of_range = bytes;
-  newton_substrate_out_of_range[bytes.size() - 8] = std::byte{2};
+  newton_substrate_out_of_range[bytes.size() - 12] = std::byte{2};
   EXPECT_EQ(deserialize(newton_substrate_out_of_range).error().code, "E-DESC-ENUM")
       << "a newton_config.substrate one past NewtonSubstrate::Petsc was not refused";
 
@@ -311,12 +313,12 @@ TEST(Descriptor, RejectsCorruptedIterationRegionEnums) {
   // `residual_path` 6. Ordinal 2 is one past NewtonNorm::MeasureWeighted
   // (1) / NewtonResidualPath::Direct (1).
   auto newton_norm_out_of_range = bytes;
-  newton_norm_out_of_range[bytes.size() - 7] = std::byte{2};
+  newton_norm_out_of_range[bytes.size() - 11] = std::byte{2};
   EXPECT_EQ(deserialize(newton_norm_out_of_range).error().code, "E-DESC-ENUM")
       << "a newton_config.norm one past NewtonNorm::MeasureWeighted was not refused";
 
   auto newton_residual_path_out_of_range = bytes;
-  newton_residual_path_out_of_range[bytes.size() - 6] = std::byte{2};
+  newton_residual_path_out_of_range[bytes.size() - 10] = std::byte{2};
   EXPECT_EQ(deserialize(newton_residual_path_out_of_range).error().code, "E-DESC-ENUM")
       << "a newton_config.residual_path one past NewtonResidualPath::Direct was not refused";
 
@@ -326,7 +328,7 @@ TEST(Descriptor, RejectsCorruptedIterationRegionEnums) {
   // `predictor` sits exactly 5 bytes from the end. Ordinal 3 is one past
   // IterationPredictor::Extrapolate (2).
   auto predictor_out_of_range = bytes;
-  predictor_out_of_range[bytes.size() - 5] = std::byte{3};
+  predictor_out_of_range[bytes.size() - 9] = std::byte{3};
   EXPECT_EQ(deserialize(predictor_out_of_range).error().code, "E-DESC-ENUM")
       << "a predictor one past IterationPredictor::Extrapolate was not refused";
 
@@ -386,6 +388,10 @@ TEST(Descriptor, RoundTripPreservesEveryNonDefaultMember) {
   const auto& region =
       read_back.value().iteration_region(fuse::IterationRegionIdx{0});
   EXPECT_EQ(region.max_iterations, 12);
+  ASSERT_EQ(region.bounds.size(), 1u);
+  EXPECT_EQ(region.bounds[0].field, "heat_flux");
+  EXPECT_EQ(region.bounds[0].lower, -2.5);
+  EXPECT_EQ(region.bounds[0].upper, 1e4);
   ASSERT_TRUE(region.window_scope.has_value());
   const auto& scope = *region.window_scope;
   EXPECT_FALSE(scope.window_component.has_value());
@@ -550,7 +556,7 @@ TEST(Descriptor, SupersededFrozenBytesAreRefusedByThisReader) {
                           "waist-v6.bin", "waist-v7.bin", "waist-v8.bin",
                           "waist-v9.bin", "waist-v10.bin", "waist-v11.bin",
                           "waist-v12.bin", "waist-v13.bin", "waist-v14.bin",
-                          "waist-v15.bin"}) {
+                          "waist-v15.bin", "waist-v16.bin"}) {
     const std::filesystem::path old_golden =
         std::filesystem::path(FUSE_TEST_GOLDEN_DIR) / name;
     ASSERT_TRUE(std::filesystem::exists(old_golden)) << old_golden;
@@ -802,7 +808,7 @@ TEST(Descriptor, PodBytesNoLongerDependOnHostByteOrderViaSwapStub) {
 TEST(Descriptor, MatchesTheFrozenWaistBytes) {
   const auto bytes = fuse::serialize(fuse::testing::freeze_fixture());
   const std::filesystem::path golden =
-      std::filesystem::path(FUSE_TEST_GOLDEN_DIR) / "waist-v16.bin";
+      std::filesystem::path(FUSE_TEST_GOLDEN_DIR) / "waist-v17.bin";
   ASSERT_TRUE(std::filesystem::exists(golden)) << golden;
 
   std::ifstream in(golden, std::ios::binary);

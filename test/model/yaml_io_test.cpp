@@ -853,6 +853,27 @@ TEST(YamlIo, NonPositiveMaxIterationsIsRefused) {
   EXPECT_EQ(restored.error().code, "E-YAML-PARSE");
 }
 
+TEST(YamlIo, IterationBoundsRoundTripAndAnAbsentSideIsUnbounded) {
+  std::string text = drop_line(kMinimalYaml, "iteration_regions: []");
+  text += "iteration_regions:\n  - channels: []\n    name: outer\n    bounds:\n"
+          "      - {field: c, lower: 0}\n      - {field: s, lower: 0.1, upper: 1}\n";
+  const auto g = from_yaml(text);
+  ASSERT_TRUE(g.ok()) << g.error().message;
+  const auto again = to_yaml(g.value());
+  ASSERT_TRUE(again.ok());
+  const auto g2 = from_yaml(again.value());
+  ASSERT_TRUE(g2.ok()) << g2.error().message;
+  for (const CouplingGraph* graph : {&g.value(), &g2.value()}) {
+    const auto& b = graph->iteration_region(fuse::IterationRegionIdx{0}).bounds;
+    ASSERT_EQ(b.size(), 2u);
+    EXPECT_EQ(b[0].field, "c");
+    EXPECT_EQ(b[0].lower, 0.0);
+    EXPECT_TRUE(std::isinf(b[0].upper));
+    EXPECT_EQ(b[1].lower, 0.1);
+    EXPECT_EQ(b[1].upper, 1.0);
+  }
+}
+
 // parse_units()'s scalar branch uses the real unit-expression parser
 // semantics.hpp documents as "how a YAML ... caller states units at all",
 // not a private table that would refuse the parser's other symbols with

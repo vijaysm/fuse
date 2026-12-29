@@ -259,6 +259,73 @@ resolve_newton_block_endpoints(const CouplingGraph& graph,
   };
 }
 
+/// Matches each declared bound to the region's blocks (`E-ITER-BOUNDS`).
+[[nodiscard]] Result<std::vector<detail::RegionRuntime::BoundedBlock>> resolve_bounds(
+    const IterationRegionDecl& decl, const detail::RegionRuntime& R) {
+  std::vector<detail::RegionRuntime::BoundedBlock> out;
+  if (decl.bounds.empty()) return out;
+  const std::string where = "iteration region '" + R.name + "': ";
+  for (const FieldBounds& fb : decl.bounds) {
+    const std::string which = where + "the bounds on '" + fb.field + "' ";
+    if (!(fb.lower <= fb.upper) || (std::isinf(fb.lower) && std::isinf(fb.upper))) {
+      return Failure{"E-ITER-BOUNDS",
+                     which + "are not an interval with at least one finite end: [" +
+                         std::to_string(fb.lower) + ", " + std::to_string(fb.upper) + "]"};
+    }
+    bool found = false;
+    for (std::size_t bi = 0; bi < R.blocks.size(); ++bi) {
+      const detail::RegionBlock& b = R.blocks[bi];
+      if (fb.field != b.channel_name && fb.field != b.source_field &&
+          fb.field != b.target_field) {
+        continue;
+      }
+      found = true;
+      for (const auto& other : out) {
+        if (other.block == bi) {
+          return Failure{"E-ITER-BOUNDS",
+                         which + "bound channel '" + b.channel_name +
+                             "', which an earlier entry already bounds"};
+        }
+      }
+      out.push_back({bi, fb.lower, fb.upper});
+    }
+    if (!found) {
+      std::string known;
+      for (const detail::RegionBlock& b : R.blocks) {
+        if (!known.empty()) known += ", ";
+        known += "channel '" + b.channel_name + "' (" + b.source_field + " -> " +
+                 b.target_field + ")";
+      }
+      return Failure{"E-ITER-BOUNDS",
+                     which + "name no channel of the region, nor a field one of them "
+                             "connects. The region has " + known};
+    }
+  }
+  return out;
+}
+
+/// Clips `R.x_out` to the declared bounds widened to what `R.x_new` has held
+/// this window (`FieldBounds`, fuse/model/iteration.hpp), and returns how
+/// many entries moved. Allocates nothing.
+[[nodiscard]] std::size_t clip_to_bounds(detail::RegionRuntime& R, bool first_sweep) {
+  std::size_t moved = 0;
+  for (const auto& bb : R.bounded) {
+    const detail::RegionBlock& b = R.blocks[bb.block];
+    for (std::size_t i = b.offset; i < b.offset + b.length; ++i) {
+      if (first_sweep) {
+        R.seen_lo[i] = bb.lower;
+        R.seen_hi[i] = bb.upper;
+      }
+      R.seen_lo[i] = std::min(R.seen_lo[i], R.x_new[i]);
+      R.seen_hi[i] = std::max(R.seen_hi[i], R.x_new[i]);
+      const double v = std::clamp(R.x_out[i], R.seen_lo[i], R.seen_hi[i]);
+      if (v != R.x_out[i]) ++moved;
+      R.x_out[i] = v;
+    }
+  }
+  return moved;
+}
+
 }  // namespace
 
 // ---------------------------------------------------------------------------
@@ -588,6 +655,12 @@ Result<void> Runner::Impl::resolve_regions(ComponentSet& components,
     R.name = reg.name;
     R.max_iterations = reg.max_iterations;
     R.convergence = decl.convergence;
+    if (!decl.bounds.empty() && decl.acceleration.kind == AccelKind::Newton) {
+      return Failure{"E-ITER-BOUNDS",
+                     "iteration region '" + R.name +
+                         "': bounds are declared on a Newton-solved region, whose line "
+                         "search does not know them, so they would be ignored"};
+    }
     R.predictor = decl.predictor;
     R.predictor_extrapolation_order = decl.predictor_extrapolation_order;
     // Advance always re-advances every checkpointed member on every call
@@ -2051,6 +2124,14 @@ Result<void> Runner::Impl::resolve_regions(ComponentSet& components,
     // region_stats[ri].residual_history too -- run_region_newton()'s own
     // verification-sweep bookkeeping -- so this sizing is shared, not
     // skipped for them.)
+    Result<std::vector<detail::RegionRuntime::BoundedBlock>> bounded =
+        resolve_bounds(decl, R);
+    if (!bounded.ok()) return bounded.error();
+    R.bounded = std::move(bounded).value();
+    if (!R.bounded.empty()) {
+      R.seen_lo.assign(R.n, 0.0);
+      R.seen_hi.assign(R.n, 0.0);
+    }
     R.x_old.assign(R.n, 0.0);
     R.x_new.assign(R.n, 0.0);
     R.x_out.assign(R.n, 0.0);
@@ -3329,6 +3410,7 @@ detail::Task<Result<void>> Runner::Impl::run_region(
   st.iterations = 0;
   st.converged = false;
   st.residual_history.clear();  // keeps the capacity reserved at setup
+  st.clipped_entries = 0;
 
 
   const std::vector<Instruction>& stream = plan.instructions();
@@ -4210,6 +4292,7 @@ detail::Task<Result<void>> Runner::Impl::run_region(
       if (!step_failure.has_value()) step_failure = a.error();
       break;
     }
+    st.clipped_entries += clip_to_bounds(R, k == 0);
 
     // Roll the components back. The loop-carried coupler buffers are NOT rolled
     // back; see the long note in resolve_regions(). Restoring first and

@@ -42,7 +42,7 @@ g.channel(ch).conservative().accumulate(fuse::AccumOp::Mean);
 `ChannelBuilder` methods (`conservative()`, `remap()`, `remap_method()`, `remap_on()`,
 `accumulate()`, `spacetime()`, `relax()`, `extrapolate()`, `lag()`,
 `allow_time_level_mismatch()`) and `IterationBuilder` methods (`until()`, `max_iterations()`,
-`accelerate()`, `newton()`, `initial_relaxation()`, `name()`, `requires_residual()`,
+`bounded()`, `accelerate()`, `newton()`, `initial_relaxation()`, `name()`, `requires_residual()`,
 `requires_linearization()`) return the builder by reference and never return a status. An
 instruction FUSE cannot honour is *recorded* and surfaces when the graph is checked, never as an
 exception mid-chain. The one exception to "nothing is checked while authoring" is an argument

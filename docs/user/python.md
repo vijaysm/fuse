@@ -293,7 +293,7 @@ warning W-MISMATCH-OK: time-level mismatch permitted: resolved by the iteration 
 | `add_field(owner, name, region, disc=FV, order=0, components=1, units=Units(), conservation=None_, intent=Provides)` | `FieldId` | `components > 1` makes a vector field |
 | `add_channel(name, source, target)` | `ChannelId` | from a `Provides` field to a `Requires` one |
 | `channel(id)` | `ChannelBuilder` | chain the treatments below |
-| `iterate([channel ids])` | `IterationBuilder` | chain `.name`, `.until`, `.max_iterations`, `.accelerate`, `.initial_relaxation`, `.newton`, `.requires_residual`, `.requires_linearization`; `.id()` gives the `IterationRegionIdx` |
+| `iterate([channel ids])` | `IterationBuilder` | chain `.name`, `.until`, `.max_iterations`, `.bounded`, `.accelerate`, `.initial_relaxation`, `.newton`, `.requires_residual`, `.requires_linearization`; `.id()` gives the `IterationRegionIdx` |
 
 `RankSet(first, count)` is a contiguous set, `RankSet([0, 2, 3])` an explicit one; it exposes
 `ranks`, `size`, `min_rank`, `max_rank`, `is_contiguous`, `contains(r)`, `overlaps(other)` and

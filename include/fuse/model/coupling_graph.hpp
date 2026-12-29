@@ -132,6 +132,14 @@ struct IterationRegionDecl {
   /// value()`'s own `order` parameter, fuse/runtime/window_coupler.hpp).
   /// Read only then. Must be >= 1.
   int predictor_extrapolation_order = 1;
+
+  /// The intervals the accelerated iterate is kept in, per exchanged field
+  /// (`fuse::FieldBounds`, fuse/model/iteration.hpp), in the units of the
+  /// receiving field. Empty, the default, changes nothing. Refused with
+  /// `E-ITER-BOUNDS` when an entry names no channel of the region, bounds a
+  /// channel a second time, is not an interval, or stands on a region with
+  /// `AccelKind::Newton`, whose line search does not know them.
+  std::vector<FieldBounds> bounds;
 };
 
 class CouplingGraph;
@@ -154,6 +162,10 @@ class IterationBuilder {
   /// `ConvergenceMeasure`, and spec Section 5.3's example passes one directly.
   IterationBuilder& until(ConvergenceMeasure m);
   IterationBuilder& max_iterations(int n);
+  /// Adds an entry to `IterationRegionDecl::bounds`: keeps the accelerated
+  /// iterate of `field` within `[lower, upper]`. Use an infinity for a side
+  /// that has no bound.
+  IterationBuilder& bounded(std::string field, double lower, double upper);
   /// Sets `acceleration` to `cfg`. When
   /// `cfg.kind == AccelKind::Newton`, this ALSO sets
   /// `requires_residual_capability = true` (and, when
@@ -732,6 +744,12 @@ inline IterationBuilder& IterationBuilder::until(ConvergenceMeasure m) {
 
 inline IterationBuilder& IterationBuilder::max_iterations(int n) {
   target().max_iterations = n;
+  return *this;
+}
+
+inline IterationBuilder& IterationBuilder::bounded(std::string field, double lower,
+                                                   double upper) {
+  target().bounds.push_back(FieldBounds{std::move(field), lower, upper});
   return *this;
 }
 
