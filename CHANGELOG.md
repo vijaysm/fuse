@@ -26,6 +26,8 @@ The first public release.
 - Conservative remap between non-matching meshes (exact supermesh intersection with r3d, or MOAB
   with TempestRemap), consistent interpolation and its conservative transpose, and moving
   least-squares remap for point clouds. Transfer maps can be persisted and reused.
+- `SupermeshUpdater` rebuilds only the rows or columns of a supermesh map whose cells changed when
+  one of the two meshes moves; the result is bitwise the full build's.
 - Transports: in-process copy, MPI, and intercepted HDF5 (LowFive).
 
 **Iterating to convergence**

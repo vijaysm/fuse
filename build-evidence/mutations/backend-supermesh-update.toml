@@ -1,0 +1,31 @@
+# Mutations for SupermeshUpdater (test/backend/supermesh_update_test.cpp).
+
+[[mutation]]
+id = "supermesh-update-trusts-the-global-id"
+area = "backend-supermesh_update"
+describes = "A cell is kept only when its simplices are bitwise the ones the map was built from. Matching on the global id alone keeps the row of a cell that moved, which is a plausible map for a mesh that no longer exists."
+file = "src/backend/supermesh.cpp"
+old = "                    ns * 12 * sizeof(double)) != 0) {"
+new = "                    ns * 12 * sizeof(double)) == 2) {"
+target = "fuse_backend_supermesh_update_test"
+test = "backend.supermesh_update"
+
+[[mutation]]
+id = "supermesh-update-source-keeps-the-moved-columns"
+area = "backend-supermesh_update"
+describes = "update_source drops the old entries of every source cell that changed before it adds the rebuilt ones. Keeping them counts the moved cell's overlap twice."
+file = "src/backend/supermesh.cpp"
+old = "      if (i != kNoCell) row.emplace_back(i, m.w.val[k]);"
+new = "      row.emplace_back(i != kNoCell ? i : static_cast<std::size_t>(m.w.col[k]), m.w.val[k]);"
+target = "fuse_backend_supermesh_update_test"
+test = "backend.supermesh_update"
+
+[[mutation]]
+id = "supermesh-update-keeps-a-renumbered-row-unsorted"
+area = "backend-supermesh_update"
+describes = "A renumbering of the source cells permutes a row's kept columns, and the full build lists them ascending. Without the sort the entries are the right ones in an order that changes the summation, so the applied field is no longer bitwise the full build's."
+file = "src/backend/supermesh.cpp"
+old = "    std::sort(row.begin(), row.end());"
+new = "    if (row.empty()) std::sort(row.begin(), row.end());"
+target = "fuse_backend_supermesh_update_test"
+test = "backend.supermesh_update"

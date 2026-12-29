@@ -6,10 +6,12 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdlib>
+#include <cstring>
 #include <map>
 #include <optional>
 #include <string>
 #include <type_traits>
+#include <unordered_map>
 #include <utility>
 #include <vector>
 
@@ -22,6 +24,7 @@
 #include "fuse/backend/native/geometry.hpp"
 #include "fuse/backend/supermesh_lift.hpp"
 #include "fuse/backend/supermesh_pair_sums.hpp"
+#include "fuse/backend/supermesh_update.hpp"
 #include "fuse/base/error.hpp"
 #include "fuse/search/box_index.hpp"
 #include "fuse/search/types.hpp"
@@ -477,10 +480,21 @@ template <class Space, class ArraySpace>
   return out;
 }
 
+/// An index over the boxes of a host-lifted mesh's simplices.
+[[nodiscard]] Result<search::BoxIndex> host_simplex_index(const LiftedMesh<Kokkos::HostSpace>& m,
+                                                          int dim) {
+  const auto b = fuse::device::simplex_boxes<Kokkos::HostSpace>(m.verts, dim);
+  return search::BoxIndex::build(std::vector<search::Box>(b.data(), b.data() + b.extent(0)),
+                                 search::ExecutionSpace::Host);
+}
+
+/// `kept_index`, when given, is an index already built over `s` on the host
+/// (`host_simplex_index`), used instead of building one.
 template <class Space>
 [[nodiscard]] Result<PairSumsHost> indexed_pair_sums(const LiftedMesh<Space>& t,
                                                      const LiftedMesh<Space>& s,
-                                                     std::size_t n_rows, int dim) {
+                                                     std::size_t n_rows, int dim,
+                                                     const search::BoxIndex* kept_index = nullptr) {
   constexpr bool kOnHost = std::is_same_v<Space, Kokkos::HostSpace>;
   using DeviceMem = Kokkos::DefaultExecutionSpace::memory_space;
   Kokkos::Profiling::ScopedRegion pairs_region("fuse::supermesh::pairs");
@@ -488,16 +502,17 @@ template <class Space>
 
   // Source side, once: the boxes and the index over them.
   std::optional<Kokkos::Profiling::ScopedRegion> source_region(std::in_place, "fuse::supermesh::source_index");
-  const auto s_boxes = fuse::device::simplex_boxes<Space>(s.verts, dim);
-  Result<search::BoxIndex> index = [&]() -> Result<search::BoxIndex> {
+  Result<search::BoxIndex> built = [&]() -> Result<search::BoxIndex> {
     if constexpr (kOnHost) {
-      std::vector<search::Box> boxes(s_boxes.data(), s_boxes.data() + s_boxes.extent(0));
-      return search::BoxIndex::build(std::move(boxes), search::ExecutionSpace::Host);
+      if (kept_index != nullptr) return search::BoxIndex{};
+      return host_simplex_index(s, dim);
     } else {
+      const auto s_boxes = fuse::device::simplex_boxes<Space>(s.verts, dim);
       return search::BoxIndex::build_device_resident(Kokkos::View<const search::Box*, DeviceMem>(s_boxes));
     }
   }();
-  if (!index.ok()) return index.error();
+  if (!built.ok()) return built.error();
+  const search::BoxIndex& index = kept_index != nullptr ? *kept_index : built.value();
   source_region.reset();
 
   const std::vector<std::size_t>& cell_first = t.cell_first;
@@ -528,7 +543,7 @@ template <class Space>
     SizeView indices;
     if constexpr (kOnHost) {
       const std::vector<search::Box> boxes(t_boxes.data(), t_boxes.data() + t_boxes.extent(0));
-      const Result<search::QueryResult> q = index.value().query_boxes(boxes);
+      const Result<search::QueryResult> q = index.query_boxes(boxes);
       if (!q.ok()) return q.error();
       offsets = SizeView(Kokkos::view_alloc("fuse::supermesh_offsets", Kokkos::WithoutInitializing),
                          q.value().offsets.size());
@@ -537,7 +552,7 @@ template <class Space>
       std::copy(q.value().offsets.begin(), q.value().offsets.end(), offsets.data());
       std::copy(q.value().indices.begin(), q.value().indices.end(), indices.data());
     } else {
-      const Result<search::QueryResultView> q = index.value().query_boxes_device_resident(
+      const Result<search::QueryResultView> q = index.query_boxes_device_resident(
           Kokkos::View<const search::Box*, DeviceMem>(t_boxes));
       if (!q.ok()) return q.error();
       offsets = q.value().offsets;
@@ -565,9 +580,61 @@ template <class Space>
 
 namespace {
 
-/// The weights from the per-(target cell, source cell) sums and the cells'
-/// measures: normalisation by the convention, the negligible-overlap floor,
-/// and the coverage audit. Shared by every lift and every pair search.
+/// Whether a weight divides an overlap by the source cell's measure
+/// (Extensive) rather than the target cell's.
+[[nodiscard]] bool divides_by_source(Conservation conservation) {
+  const bool extensive = conservation == Conservation::Extensive;
+  return extensive;
+}
+
+/// The negligible-overlap floor.
+///
+/// Two simplices that merely SHARE A FACE have an intersection of measure
+/// zero, but clipping one against the other's coplanar plane returns a
+/// rounding-level positive: measured at up to 1.1e-16 of a cell on an
+/// identity pair, where it produced 84 spurious off-diagonal entries beside
+/// the 27 real ones.
+///
+/// Those entries are not numerically harmful -- the diagonal was exactly 1
+/// and both residuals were at rounding -- but they are not free either. An
+/// entry in the matrix is a DATA DEPENDENCY: in parallel it makes the target
+/// rank wait on the source rank that owns that cell, for a contribution of
+/// 1e-16. Dropping them is about the communication graph, not about accuracy.
+///
+/// The floor is RELATIVE to the target cell's measure, because that is what
+/// the weight is divided by and because an absolute epsilon would mean
+/// something different on every mesh scale. A contribution below it cannot
+/// move a double-precision result. It is applied BEFORE the audit, so mass
+/// lost to the floor is reported in `max_col_defect` rather than concealed by
+/// computing the audit from entries that were then discarded.
+constexpr double kNegligible = 1e-12;
+
+/// Appends entry `(j, i)` to `w` from the pair's summed overlap `measure`,
+/// or leaves it out when it falls below the floor. Extensive divides by the
+/// SOURCE cell's own measure (so the column sums to 1, the amount fully
+/// redistributed); Intensive (and the default) divides by the TARGET cell's.
+[[nodiscard]] Result<void> append_weight(RemapWeights& w, std::size_t j, std::size_t i,
+                                         double measure, const std::vector<double>& src_m,
+                                         const std::vector<double>& tgt_m, bool extensive) {
+  const double divisor = extensive ? src_m[i] : tgt_m[j];
+  if (!(divisor > 0.0)) {
+    return Failure{"E-REMAP-MEASURE",
+                   std::string(extensive ? "source" : "target") + " entity " +
+                       std::to_string(extensive ? i : j) + " has measure " +
+                       std::to_string(divisor) +
+                       "; dividing by it would give an infinite weight"};
+  }
+  const double val = measure / divisor;
+  if (val < kNegligible) return Result<void>::success();
+  w.row.push_back(static_cast<std::int32_t>(j));
+  w.col.push_back(static_cast<std::int32_t>(i));
+  w.val.push_back(val);
+  return Result<void>::success();
+}
+
+/// Fills `w`'s audit fields from its triplets and the cells' measures, and
+/// refuses over-coverage. A function of the matrix alone, so a matrix updated
+/// in place of a full build (`SupermeshUpdater`) gets the same fields.
 /// `src_m`/`tgt_m` are the measures the supermesh itself used (the sums of
 /// each cell's simplex measures): the weights are divided by them and the
 /// coverage audit and `max_col_defect_native` are in them. `src_view`/
@@ -575,93 +642,29 @@ namespace {
 /// `src/tgt_measure_total` and `max_col_defect` are reported
 /// (remap_plan.hpp); they differ from the simplex sums for a cell the split
 /// does not reproduce exactly (a non-planar hexahedron face, say).
-[[nodiscard]] Result<RemapWeights> assemble_weights(const PairSumsHost& pairs,
-                                                    const std::vector<double>& src_m,
-                                                    const std::vector<double>& tgt_m,
-                                                    const std::vector<double>& src_view,
-                                                    const std::vector<double>& tgt_view,
-                                                    std::size_t n_rows, std::size_t n_cols,
-                                                    int dim, Conservation conservation) {
-  const bool extensive = conservation == Conservation::Extensive;
-  RemapWeights w;
-  w.n_rows = n_rows;
-  w.n_cols = n_cols;
-  w.order = 1;
-
-  // --- the negligible-overlap floor ----------------------------------------
-  //
-  // Two simplices that merely SHARE A FACE have an intersection of measure
-  // zero, but clipping one against the other's coplanar plane returns a
-  // rounding-level positive: measured at up to 1.1e-16 of a cell on an
-  // identity pair, where it produced 84 spurious off-diagonal entries beside
-  // the 27 real ones.
-  //
-  // Those entries are not numerically harmful -- the diagonal was exactly 1
-  // and both residuals were at rounding -- but they are not free either. An
-  // entry in the matrix is a DATA DEPENDENCY: in parallel it makes the target
-  // rank wait on the source rank that owns that cell, for a contribution of
-  // 1e-16. Dropping them is about the communication graph, not about accuracy.
-  //
-  // The floor is RELATIVE to the target cell's measure, because that is what
-  // the weight is divided by and because an absolute epsilon would mean
-  // something different on every mesh scale. A contribution below it cannot
-  // move a double-precision result. It is applied BEFORE the audit, so mass
-  // lost to the floor is reported in `max_col_defect` rather than concealed by
-  // computing the audit from entries that were then discarded.
-  constexpr double kNegligible = 1e-12;
+[[nodiscard]] Result<RemapWeights> audit_weights(RemapWeights w,
+                                                 const std::vector<double>& src_m,
+                                                 const std::vector<double>& tgt_m,
+                                                 const std::vector<double>& src_view,
+                                                 const std::vector<double>& tgt_view, int dim,
+                                                 bool extensive) {
   // The coverage tolerance itself, and the rejection it backs,
   // live in supermesh_detail::audit_coverage -- the same relative
   // tolerance intx_weights.cpp's MOAB path uses for its over_src/over_tgt
   // audit (`kCoverageTol` there), so the two paths reject on the same
   // threshold, and unit-testable directly (test/backend/supermesh_test.cpp).
-
-  Kokkos::Profiling::ScopedRegion assemble_region("fuse::supermesh::assemble_and_audit");
-
-  // --- assemble, and audit while assembling --------------------------------
-
-  w.row.reserve(pairs.cols.size());
-  w.col.reserve(pairs.cols.size());
-  w.val.reserve(pairs.cols.size());
   double min_w = 1.0;
   std::vector<double> row_sum(w.n_rows, 0.0);
   std::vector<double> col_sum(w.n_cols, 0.0);  // Extensive's own "amount preserved" check
-  std::size_t dropped = 0;
-  for (std::size_t j = 0; j < w.n_rows; ++j) {
-    for (std::size_t k = pairs.row_offsets[j]; k < pairs.row_offsets[j + 1]; ++k) {
-      const auto i = static_cast<std::size_t>(pairs.cols[k]);
-      const double measure = pairs.sums[k];
-      // Extensive divides by the SOURCE cell's own measure (so the column
-      // sums to 1, the amount fully redistributed); Intensive (and the
-      // unchanged default) divides by the TARGET cell's, as always.
-      const double divisor = extensive ? src_m[i] : tgt_m[j];
-      if (!(divisor > 0.0)) {
-        return Failure{"E-REMAP-MEASURE",
-                       std::string(extensive ? "source" : "target") + " entity " +
-                           std::to_string(extensive ? i : j) + " has measure " +
-                           std::to_string(divisor) +
-                           "; dividing by it would give an infinite weight"};
-      }
-      const double val = measure / divisor;
-      if (val < kNegligible) {
-        ++dropped;
-        continue;
-      }
-      w.row.push_back(static_cast<std::int32_t>(j));
-      w.col.push_back(static_cast<std::int32_t>(i));
-      w.val.push_back(val);
-      row_sum[j] += val;
-      col_sum[i] += val;
-      min_w = std::min(min_w, val);
-    }
+  for (std::size_t k = 0; k < w.val.size(); ++k) {
+    row_sum[static_cast<std::size_t>(w.row[k])] += w.val[k];
+    col_sum[static_cast<std::size_t>(w.col[k])] += w.val[k];
+    min_w = std::min(min_w, w.val[k]);
   }
-  // An empty `pairs` (no candidate pair overlapped at all) is
-  // not the only way `w.val` ends up empty -- every accumulated entry
-  // falling below `kNegligible` and being dropped does too, and the loop
-  // above only updates `min_w` for a KEPT entry, so an all-dropped `pairs`
-  // would otherwise leave `min_w` at its initial 1.0. `RemapWeights`
-  // documents zero for an empty matrix (`min_weight`'s own contract); key
-  // on `w.val`, the matrix actually returned, not on `pairs`, the
-  // pre-filter accumulator.
+  // The matrix is empty when no candidate pair overlapped at all, and also
+  // when every overlap fell below `kNegligible`; either would leave `min_w`
+  // at its initial 1.0. `RemapWeights` documents zero for an empty matrix
+  // (`min_weight`'s own contract).
   w.min_weight = w.val.empty() ? 0.0 : min_w;
 
   for (std::size_t i = 0; i < w.n_cols; ++i) {
@@ -758,8 +761,6 @@ namespace {
   w.max_col_defect = (&src_view == &src_m && &tgt_view == &tgt_m)
                          ? w.max_col_defect_native
                          : col_defect(src_view, tgt_view);
-  (void)dropped;  // counted for the comment above; not a field on RemapWeights
-
   // Bound preserving only if actually checked, never by assertion: every
   // weight non-negative AND every row summing to one. A partially covered
   // target cell fails the second and dilutes a constant downwards, so it is
@@ -772,6 +773,36 @@ namespace {
   // Extensive matrix should not expect it to mean "bound preserving" there.
   w.monotone = (w.min_weight >= 0.0) && (w.max_row_defect <= 1e-12);
   return w;
+}
+
+/// The weights from the per-(target cell, source cell) sums and the cells'
+/// measures: normalisation by the convention, the negligible-overlap floor,
+/// and the audit (`audit_weights`, which documents the four measure
+/// arguments). Shared by every lift and every pair search.
+[[nodiscard]] Result<RemapWeights> assemble_weights(const PairSumsHost& pairs,
+                                                    const std::vector<double>& src_m,
+                                                    const std::vector<double>& tgt_m,
+                                                    const std::vector<double>& src_view,
+                                                    const std::vector<double>& tgt_view,
+                                                    std::size_t n_rows, std::size_t n_cols,
+                                                    int dim, Conservation conservation) {
+  Kokkos::Profiling::ScopedRegion assemble_region("fuse::supermesh::assemble_and_audit");
+  const bool by_source = divides_by_source(conservation);
+  RemapWeights w;
+  w.n_rows = n_rows;
+  w.n_cols = n_cols;
+  w.order = 1;
+  w.row.reserve(pairs.cols.size());
+  w.col.reserve(pairs.cols.size());
+  w.val.reserve(pairs.cols.size());
+  for (std::size_t j = 0; j < n_rows; ++j) {
+    for (std::size_t k = pairs.row_offsets[j]; k < pairs.row_offsets[j + 1]; ++k) {
+      const Result<void> r = append_weight(w, j, static_cast<std::size_t>(pairs.cols[k]),
+                                           pairs.sums[k], src_m, tgt_m, by_source);
+      if (!r.ok()) return r.error();
+    }
+  }
+  return audit_weights(std::move(w), src_m, tgt_m, src_view, tgt_view, dim, by_source);
 }
 
 /// The nested O(n_t * n_s) reference loop with `std::map` accumulation, for
@@ -823,6 +854,24 @@ template <class Space>
   return pack_lifted<Space>(l.value());
 }
 
+/// The refusal for a 2D pair that leaves the xy-plane, or nothing.
+template <class Space>
+[[nodiscard]] std::optional<Failure> refuse_nonplanar(const LiftedMesh<Space>& s,
+                                                      const LiftedMesh<Space>& t, int dim) {
+  if (dim != 2) return std::nullopt;
+  const double spread = std::max(fuse::device::z_spread<Space>(s.verts),
+                                 fuse::device::z_spread<Space>(t.verts));
+  if (!(spread > 0.0)) return std::nullopt;
+  return Failure{
+      "E-REMAP-NONPLANAR",
+      "the 2D supermesh kernel clips in the xy-plane, and these surfaces "
+      "span " + std::to_string(spread) +
+          " in z. Projecting them would return the measure of their "
+          "shadow, which is a plausible wrong answer; a surface pair needs "
+          "a parameterisation (or great-circle geometry on the sphere, "
+          "which the TempestRemap tier provides)"};
+}
+
 /// The dim >= 2 supermesh from two lifted meshes on `Space`.
 template <class Space>
 [[nodiscard]] Result<RemapWeights> build_from_lifted(const LiftedMesh<Space>& s,
@@ -832,20 +881,7 @@ template <class Space>
                                                      bool brute_force,
                                                      const std::vector<double>* s_view = nullptr,
                                                      const std::vector<double>* t_view = nullptr) {
-  if (dim == 2) {
-    const double spread = std::max(fuse::device::z_spread<Space>(s.verts),
-                                   fuse::device::z_spread<Space>(t.verts));
-    if (spread > 0.0) {
-      return Failure{
-          "E-REMAP-NONPLANAR",
-          "the 2D supermesh kernel clips in the xy-plane, and these surfaces "
-          "span " + std::to_string(spread) +
-              " in z. Projecting them would return the measure of their "
-              "shadow, which is a plausible wrong answer; a surface pair needs "
-              "a parameterisation (or great-circle geometry on the sphere, "
-              "which the TempestRemap tier provides)"};
-    }
-  }
+  if (const auto bad = refuse_nonplanar(s, t, dim)) return *bad;
   PairSumsHost pairs;
   if (brute_force) {
     pairs = nested_pair_sums(unpack_lifted(t, dim), unpack_lifted(s, dim), n_rows, dim, 0);
@@ -1013,6 +1049,359 @@ Result<RemapWeights> build_supermesh_weights(const native::MeshArrays<Kokkos::Ho
   };
   return on_device ? run(Kokkos::DefaultExecutionSpace::memory_space{})
                    : run(Kokkos::HostSpace{});
+}
+
+// --- SupermeshUpdater (fuse/backend/supermesh_update.hpp) -------------------
+
+namespace {
+
+using HostLifted = LiftedMesh<Kokkos::HostSpace>;
+
+/// One of the two meshes as the updater keeps it.
+struct KeptMesh {
+  HostLifted lifted;
+  std::vector<std::size_t> gid;            ///< per cell
+  std::vector<double> view_measure;        ///< per cell, `MeshView::measure`
+  std::optional<search::BoxIndex> index;   ///< over the simplices; built when first needed
+};
+
+[[nodiscard]] Result<KeptMesh> keep_mesh(const MeshView& m, int dim, const char* which) {
+  Result<HostLifted> l = make_lifted<Kokkos::HostSpace>(m, dim, which);
+  if (!l.ok()) return l.error();
+  KeptMesh out;
+  out.lifted = std::move(l).value();
+  out.gid.resize(m.entity_count(dim));
+  for (std::size_t c = 0; c < out.gid.size(); ++c) out.gid[c] = m.global_id(dim, c);
+  out.view_measure = view_measures(m, dim);
+  return out;
+}
+
+[[nodiscard]] Result<const search::BoxIndex*> index_of(KeptMesh& m, int dim) {
+  if (!m.index) {
+    Result<search::BoxIndex> r = host_simplex_index(m.lifted, dim);
+    if (!r.ok()) return r.error();
+    m.index.emplace(std::move(r).value());
+  }
+  return &*m.index;
+}
+
+inline constexpr std::size_t kNoCell = static_cast<std::size_t>(-1);
+
+/// For each cell of `now`, the cell of `before` with the same global id and
+/// bitwise the same simplices, or `kNoCell` when there is none and the cell
+/// must be rebuilt. Each cell of `before` is matched at most once.
+[[nodiscard]] std::vector<std::size_t> unchanged_cells(const KeptMesh& before,
+                                                       const KeptMesh& now) {
+  const std::size_t n0 = before.gid.size();
+  const std::size_t n1 = now.gid.size();
+  // Local numbering usually survives a motion, so the map from global ids is
+  // built only when some cell is not where it was.
+  std::unordered_map<std::size_t, std::size_t> by_gid;
+  std::vector<char> taken(n0, 0);
+  std::vector<std::size_t> out(n1, kNoCell);
+  for (std::size_t c = 0; c < n1; ++c) {
+    std::size_t c0 = c;
+    if (c >= n0 || before.gid[c] != now.gid[c]) {
+      if (by_gid.empty()) {
+        by_gid.reserve(n0);
+        for (std::size_t k = 0; k < n0; ++k) by_gid.emplace(before.gid[k], k);
+      }
+      const auto it = by_gid.find(now.gid[c]);
+      if (it == by_gid.end()) continue;
+      c0 = it->second;
+    }
+    if (taken[c0] != 0) continue;
+    const std::size_t b0 = before.lifted.cell_first[c0];
+    const std::size_t b1 = now.lifted.cell_first[c];
+    const std::size_t ns = now.lifted.cell_first[c + 1] - b1;
+    if (before.lifted.cell_first[c0 + 1] - b0 != ns) continue;
+    if (std::memcmp(&before.lifted.verts(b0, 0, 0), &now.lifted.verts(b1, 0, 0),
+                    ns * 12 * sizeof(double)) != 0) {
+      continue;
+    }
+    taken[c0] = 1;
+    out[c] = c0;
+  }
+  return out;
+}
+
+/// The simplices of `cells` (ascending) as a mesh of its own, cell `k` being
+/// `cells[k]`.
+[[nodiscard]] HostLifted subset(const HostLifted& m, const std::vector<std::size_t>& cells) {
+  HostLifted out;
+  out.cell_first.assign(1, 0);
+  for (const std::size_t c : cells) {
+    out.cell_first.push_back(out.cell_first.back() + m.cell_first[c + 1] - m.cell_first[c]);
+    out.measure.push_back(m.measure[c]);
+  }
+  out.verts = Kokkos::View<double* [4][3], Kokkos::HostSpace>(
+      Kokkos::view_alloc("fuse::supermesh_subset_verts", Kokkos::WithoutInitializing),
+      out.cell_first.back());
+  out.parent = Kokkos::View<int*, Kokkos::HostSpace>(
+      Kokkos::view_alloc("fuse::supermesh_subset_parent", Kokkos::WithoutInitializing),
+      out.cell_first.back());
+  for (std::size_t k = 0; k < cells.size(); ++k) {
+    const std::size_t from = m.cell_first[cells[k]];
+    const std::size_t to = out.cell_first[k];
+    const std::size_t ns = out.cell_first[k + 1] - to;
+    std::memcpy(&out.verts(to, 0, 0), &m.verts(from, 0, 0), ns * 12 * sizeof(double));
+    for (std::size_t q = 0; q < ns; ++q) out.parent(to + q) = static_cast<int>(k);
+  }
+  return out;
+}
+
+/// `indexed_pair_sums` for a few source cells `s` against every target cell,
+/// from an index over the TARGET simplices. The candidates are found source
+/// by source and then regrouped by target simplex, each group's sources
+/// ascending, which is the CSR a query from the target side returns; the clip
+/// and the summation are the same calls, so the sums are the same bits.
+[[nodiscard]] Result<PairSumsHost> pair_sums_from_target_index(const HostLifted& t,
+                                                               const search::BoxIndex& t_index,
+                                                               const HostLifted& s,
+                                                               std::size_t n_rows, int dim) {
+  using Space = Kokkos::HostSpace;
+  const auto s_boxes = fuse::device::simplex_boxes<Space>(s.verts, dim);
+  const Result<search::QueryResult> q = t_index.query_boxes(
+      std::vector<search::Box>(s_boxes.data(), s_boxes.data() + s_boxes.extent(0)));
+  if (!q.ok()) return q.error();
+  const std::vector<std::size_t>& s_off = q.value().offsets;
+  const std::vector<std::size_t>& s_hit = q.value().indices;
+
+  const std::size_t nt = t.verts.extent(0);
+  Kokkos::View<std::size_t*, Space> offsets("fuse::supermesh_offsets", nt + 1);
+  Kokkos::View<std::size_t*, Space> indices(
+      Kokkos::view_alloc("fuse::supermesh_indices", Kokkos::WithoutInitializing), s_hit.size());
+  for (const std::size_t h : s_hit) ++offsets(h + 1);
+  for (std::size_t k = 0; k < nt; ++k) offsets(k + 1) += offsets(k);
+  std::vector<std::size_t> next(offsets.data(), offsets.data() + nt);
+  for (std::size_t k = 0; k + 1 < s_off.size(); ++k) {
+    for (std::size_t h = s_off[k]; h < s_off[k + 1]; ++h) indices(next[s_hit[h]]++) = k;
+  }
+
+  Kokkos::View<std::size_t*, Space> rows(
+      Kokkos::view_alloc("fuse::supermesh_row_simplices", Kokkos::WithoutInitializing), n_rows + 1);
+  std::copy(t.cell_first.begin(), t.cell_first.end(), rows.data());
+  const Kokkos::View<double*, Space> measures =
+      fuse::device::clip_measures<Space>(t.verts, s.verts, offsets, indices, dim);
+  const fuse::device::PairSums<Space> sums =
+      fuse::device::pair_sums<Space>(rows, offsets, indices, s.parent, measures);
+  PairSumsHost out;
+  out.row_offsets.assign(sums.row_offsets.data(), sums.row_offsets.data() + n_rows + 1);
+  out.cols.assign(sums.cols.data(), sums.cols.data() + sums.cols.extent(0));
+  out.sums.assign(sums.sums.data(), sums.sums.data() + sums.sums.extent(0));
+  return out;
+}
+
+/// First entry of each row, size n_rows + 1; the triplets are row-ascending.
+[[nodiscard]] std::vector<std::size_t> row_starts(const RemapWeights& w) {
+  std::vector<std::size_t> out(w.n_rows + 1, 0);
+  for (const std::int32_t r : w.row) ++out[static_cast<std::size_t>(r) + 1];
+  for (std::size_t j = 0; j < w.n_rows; ++j) out[j + 1] += out[j];
+  return out;
+}
+
+}  // namespace
+
+struct SupermeshUpdater::Impl {
+  int dim = 0;
+  Conservation conservation = Conservation::None;
+  KeptMesh src;
+  KeptMesh tgt;
+  RemapWeights w;
+};
+
+SupermeshUpdater::SupermeshUpdater(std::unique_ptr<Impl> impl) noexcept : impl_(std::move(impl)) {}
+SupermeshUpdater::SupermeshUpdater(SupermeshUpdater&&) noexcept = default;
+SupermeshUpdater& SupermeshUpdater::operator=(SupermeshUpdater&&) noexcept = default;
+SupermeshUpdater::~SupermeshUpdater() = default;
+
+const RemapWeights& SupermeshUpdater::weights() const noexcept { return impl_->w; }
+
+Result<SupermeshUpdater> SupermeshUpdater::build(const MeshView& src, const MeshView& tgt, int dim,
+                                                 Conservation conservation) {
+  if (dim < 2 || dim > 3) {
+    return Failure{"E-REMAP-DIM", "a supermesh map is updated for entity dimension 2 or 3, not " +
+                                      std::to_string(dim)};
+  }
+  auto impl = std::make_unique<Impl>();
+  impl->dim = dim;
+  impl->conservation = conservation;
+  Result<KeptMesh> s = keep_mesh(src, dim, "source");
+  if (!s.ok()) return s.error();
+  impl->src = std::move(s).value();
+  Result<KeptMesh> t = keep_mesh(tgt, dim, "target");
+  if (!t.ok()) return t.error();
+  impl->tgt = std::move(t).value();
+  if (const auto bad = refuse_nonplanar(impl->src.lifted, impl->tgt.lifted, dim)) return *bad;
+  const Result<const search::BoxIndex*> index = index_of(impl->src, dim);
+  if (!index.ok()) return index.error();
+  const Result<PairSumsHost> pairs = indexed_pair_sums<Kokkos::HostSpace>(
+      impl->tgt.lifted, impl->src.lifted, impl->tgt.gid.size(), dim, index.value());
+  if (!pairs.ok()) return pairs.error();
+  Result<RemapWeights> w = assemble_weights(
+      pairs.value(), impl->src.lifted.measure, impl->tgt.lifted.measure, impl->src.view_measure,
+      impl->tgt.view_measure, impl->tgt.gid.size(), impl->src.gid.size(), dim, conservation);
+  if (!w.ok()) return w.error();
+  impl->w = std::move(w).value();
+  return SupermeshUpdater{std::move(impl)};
+}
+
+Result<SupermeshUpdateStats> SupermeshUpdater::update_target(const MeshView& tgt) {
+  Kokkos::Profiling::ScopedRegion region("fuse::supermesh::update_target");
+  Impl& m = *impl_;
+  Result<KeptMesh> kept = keep_mesh(tgt, m.dim, "target");
+  if (!kept.ok()) return kept.error();
+  KeptMesh now = std::move(kept).value();
+  if (const auto bad = refuse_nonplanar(m.src.lifted, now.lifted, m.dim)) return *bad;
+
+  const std::size_t n_rows = now.gid.size();
+  const std::vector<std::size_t> from = unchanged_cells(m.tgt, now);
+  std::vector<std::size_t> changed;
+  for (std::size_t j = 0; j < n_rows; ++j) {
+    if (from[j] == kNoCell) changed.push_back(j);
+  }
+  SupermeshUpdateStats stats;
+  stats.cells_rebuilt = changed.size();
+  stats.cells_kept = n_rows - changed.size();
+
+  PairSumsHost pairs;
+  if (!changed.empty()) {
+    const Result<const search::BoxIndex*> index = index_of(m.src, m.dim);
+    if (!index.ok()) return index.error();
+    Result<PairSumsHost> r = indexed_pair_sums<Kokkos::HostSpace>(
+        subset(now.lifted, changed), m.src.lifted, changed.size(), m.dim, index.value());
+    if (!r.ok()) return r.error();
+    pairs = std::move(r).value();
+  }
+
+  const bool by_source = divides_by_source(m.conservation);
+  const std::vector<std::size_t> old_row = row_starts(m.w);
+  RemapWeights w;
+  w.n_rows = n_rows;
+  w.n_cols = m.src.gid.size();
+  w.order = 1;
+  w.row.reserve(m.w.val.size() + pairs.cols.size());
+  w.col.reserve(m.w.val.size() + pairs.cols.size());
+  w.val.reserve(m.w.val.size() + pairs.cols.size());
+  std::size_t c = 0;  // position in `changed`
+  for (std::size_t j = 0; j < n_rows; ++j) {
+    const std::size_t before = w.val.size();
+    if (from[j] == kNoCell) {
+      for (std::size_t k = pairs.row_offsets[c]; k < pairs.row_offsets[c + 1]; ++k) {
+        const Result<void> r =
+            append_weight(w, j, static_cast<std::size_t>(pairs.cols[k]), pairs.sums[k],
+                          m.src.lifted.measure, now.lifted.measure, by_source);
+        if (!r.ok()) return r.error();
+      }
+      ++c;
+      stats.entries_rebuilt += w.val.size() - before;
+      continue;
+    }
+    for (std::size_t k = old_row[from[j]]; k < old_row[from[j] + 1]; ++k) {
+      w.row.push_back(static_cast<std::int32_t>(j));
+      w.col.push_back(m.w.col[k]);
+      w.val.push_back(m.w.val[k]);
+    }
+    stats.entries_kept += w.val.size() - before;
+  }
+  Result<RemapWeights> audited =
+      audit_weights(std::move(w), m.src.lifted.measure, now.lifted.measure, m.src.view_measure,
+                    now.view_measure, m.dim, by_source);
+  if (!audited.ok()) return audited.error();
+  if (changed.empty() && n_rows == m.tgt.gid.size() && now.gid == m.tgt.gid) {
+    now.index = std::move(m.tgt.index);
+  }
+  m.w = std::move(audited).value();
+  m.tgt = std::move(now);
+  return stats;
+}
+
+Result<SupermeshUpdateStats> SupermeshUpdater::update_source(const MeshView& src) {
+  Kokkos::Profiling::ScopedRegion region("fuse::supermesh::update_source");
+  Impl& m = *impl_;
+  Result<KeptMesh> kept = keep_mesh(src, m.dim, "source");
+  if (!kept.ok()) return kept.error();
+  KeptMesh now = std::move(kept).value();
+  if (const auto bad = refuse_nonplanar(now.lifted, m.tgt.lifted, m.dim)) return *bad;
+
+  const std::size_t n_rows = m.tgt.gid.size();
+  const std::size_t n_cols = now.gid.size();
+  const std::vector<std::size_t> from = unchanged_cells(m.src, now);
+  std::vector<std::size_t> to(m.src.gid.size(), kNoCell);  // old column -> new column
+  std::vector<std::size_t> changed;
+  for (std::size_t i = 0; i < n_cols; ++i) {
+    if (from[i] == kNoCell) changed.push_back(i);
+    else to[from[i]] = i;
+  }
+  SupermeshUpdateStats stats;
+  stats.cells_rebuilt = changed.size();
+  stats.cells_kept = n_cols - changed.size();
+
+  PairSumsHost pairs;
+  pairs.row_offsets.assign(n_rows + 1, 0);
+  if (!changed.empty()) {
+    const Result<const search::BoxIndex*> index = index_of(m.tgt, m.dim);
+    if (!index.ok()) return index.error();
+    Result<PairSumsHost> r = pair_sums_from_target_index(
+        m.tgt.lifted, *index.value(), subset(now.lifted, changed), n_rows, m.dim);
+    if (!r.ok()) return r.error();
+    pairs = std::move(r).value();
+  }
+
+  const bool by_source = divides_by_source(m.conservation);
+  const std::vector<std::size_t> old_row = row_starts(m.w);
+  RemapWeights w;
+  w.n_rows = n_rows;
+  w.n_cols = n_cols;
+  w.order = 1;
+  w.row.reserve(m.w.val.size() + pairs.cols.size());
+  w.col.reserve(m.w.val.size() + pairs.cols.size());
+  w.val.reserve(m.w.val.size() + pairs.cols.size());
+  // One row's kept entries in the new numbering. A renumbering can permute
+  // them, and a row lists its columns ascending.
+  std::vector<std::pair<std::size_t, double>> row;
+  for (std::size_t j = 0; j < n_rows; ++j) {
+    row.clear();
+    for (std::size_t k = old_row[j]; k < old_row[j + 1]; ++k) {
+      const std::size_t i = to[static_cast<std::size_t>(m.w.col[k])];
+      if (i != kNoCell) row.emplace_back(i, m.w.val[k]);
+    }
+    std::sort(row.begin(), row.end());
+    stats.entries_kept += row.size();
+    std::size_t k = pairs.row_offsets[j];
+    const std::size_t end = pairs.row_offsets[j + 1];
+    const auto append_changed_below = [&](std::size_t limit) -> Result<void> {
+      for (; k < end; ++k) {
+        const std::size_t i = changed[static_cast<std::size_t>(pairs.cols[k])];
+        if (i >= limit) break;
+        const std::size_t before = w.val.size();
+        const Result<void> r = append_weight(w, j, i, pairs.sums[k], now.lifted.measure,
+                                             m.tgt.lifted.measure, by_source);
+        if (!r.ok()) return r;
+        stats.entries_rebuilt += w.val.size() - before;
+      }
+      return Result<void>::success();
+    };
+    for (const auto& [i, v] : row) {
+      const Result<void> r = append_changed_below(i);
+      if (!r.ok()) return r.error();
+      w.row.push_back(static_cast<std::int32_t>(j));
+      w.col.push_back(static_cast<std::int32_t>(i));
+      w.val.push_back(v);
+    }
+    const Result<void> r = append_changed_below(n_cols);
+    if (!r.ok()) return r.error();
+  }
+  Result<RemapWeights> audited =
+      audit_weights(std::move(w), now.lifted.measure, m.tgt.lifted.measure, now.view_measure,
+                    m.tgt.view_measure, m.dim, by_source);
+  if (!audited.ok()) return audited.error();
+  if (changed.empty() && n_cols == m.src.gid.size() && now.gid == m.src.gid) {
+    now.index = std::move(m.src.index);
+  }
+  m.w = std::move(audited).value();
+  m.src = std::move(now);
+  return stats;
 }
 
 }  // namespace fuse
