@@ -290,6 +290,19 @@ if(FUSE_LINALG_BACKEND_IS_EIGEN)
              COMMAND fuse_example_brusselator --accel no-such-method)
     set_tests_properties(example.brusselator.accel_refused PROPERTIES
       LABELS "example" PASS_REGULAR_EXPRESSION "E-EXAMPLE-ACCEL: unknown --accel 'no-such-method'")
+    # --window-order reaches both drivers: the default run's own check at
+    # order 5, and each driver's own refusal of an order below 2.
+    foreach(_driver window runner)
+      add_test(NAME example.brusselator.window_order.${_driver}
+               COMMAND fuse_example_brusselator --driver ${_driver} --window-order 5
+                       --end 0.5 --check)
+      set_tests_properties(example.brusselator.window_order.${_driver} PROPERTIES
+        LABELS "example")
+      add_test(NAME example.brusselator.window_order_refused.${_driver}
+               COMMAND fuse_example_brusselator --driver ${_driver} --window-order 1)
+      set_tests_properties(example.brusselator.window_order_refused.${_driver} PROPERTIES
+        LABELS "example" PASS_REGULAR_EXPRESSION "must be >= 2")
+    endforeach()
 
     # Kokkos::ScopeGuard is constructed before this example's own argument
     # parser runs (issue #28), so a --kokkos-* flag reaches Kokkos rather

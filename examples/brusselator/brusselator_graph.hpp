@@ -135,7 +135,9 @@ struct WindowGraphHandles {
     // appending it after every existing parameter, all of which already
     // have defaults, is the only placement that changes nothing for any
     // existing caller.
-    fuse::NewtonConfig newton_config = fuse::NewtonConfig{}) {
+    fuse::NewtonConfig newton_config = fuse::NewtonConfig{},
+    // `CouplingWindowScope::order`; after `newton_config` for the same reason.
+    int window_order = 2) {
   using fuse::ComponentDecl;
   using fuse::ComponentKind;
   using fuse::Conservation;
@@ -223,7 +225,7 @@ struct WindowGraphHandles {
 
   CouplingWindowScope scope;
   scope.explicit_interval = window;
-  scope.order = 2;
+  scope.order = window_order;
   scope.policies = {WindowMemberPolicy{"U", DtPolicy::Adjustable},
                     WindowMemberPolicy{"V", DtPolicy::Adjustable}};
   scope.iteration = iteration_mode;

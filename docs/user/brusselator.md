@@ -71,6 +71,7 @@ Outputs under `--out`: `u.csv` and `v.csv` (final fields, `time,x,y,value`) and 
 | `--accel none\|constant\|aitken\|secant\|steffensen\|iqn-ils\|iqn-imvj\|newton` | Sets `fuse::WindowCouplerConfig::acceleration`; default `none` (plain Picard). `iqn` is an alias of `iqn-ils`. An unknown name is refused with `E-EXAMPLE-ACCEL` before any setup. `constant`, `secant`, `steffensen` and `iqn-imvj` use the library's default settings for that kind |
 | `--driver window\|runner` | Use `fuse::WindowCoupler` (default) or `fuse::Runner` directly. Both pass `--check` for every `--accel` value that `--driver window` supports |
 | `--iteration-mode jacobi\|gauss-seidel`, `--no-block-jacobi` | Newton window iteration options (see [Newton acceleration](#newton-acceleration)) |
+| `--window-order` | Order of the window boundary interpolation and extrapolation, at least 2 (default); see [Window order and the first sweep](#window-order-and-the-first-sweep) |
 | `--substrate native\|petsc` | Newton solver substrate; read only with `--accel newton` |
 | `--save-history`, `--out`, `--check` | Output controls and the pass/fail check below |
 
@@ -294,6 +295,29 @@ absolute difference from the reference at `--end 11.5` (about 0.03 in `mean_u`, 
 expected: two first-order schemes on a stiff nonlinear problem need not stay close in absolute terms
 over 575 windows and the forcing switch, even though each converges. The convergence-order study is
 therefore reported at `--end 0.1`.
+
+### Window order and the first sweep
+
+Each window's first sweep starts from an extrapolation of the previous window end values, a
+polynomial of degree `--window-order` minus 1 (see [](coupling-windows.md)). The window iterates to
+the same tolerance whatever the order, so the order changes the number of sweeps and not the answer.
+Total sweeps over the 575 windows of the default run (`--end 11.5`, tolerance 1e-11):
+
+| `--iteration-mode` | `--accel` | order 2 (default) | order 3 | order 4 | order 5 | order 6 | order 2 / order 5 |
+|---|---|---:|---:|---:|---:|---:|---:|
+| `jacobi` | `none` | 4659 | 4016 | 3527 | 3241 | 3197 | 1.44 |
+| `jacobi` | `iqn-ils` | 4249 | 3768 | 3274 | 3154 | 3183 | 1.35 |
+| `gauss-seidel` | `none` | 3122 | 2806 | 2490 | 2279 | 2174 | 1.37 |
+| `gauss-seidel` | `aitken` | 3593 | 3275 | 2954 | 2743 | 2669 | 1.31 |
+| `gauss-seidel` | `iqn-ils` | 2922 | 2689 | 2584 | 2509 | 2476 | 1.16 |
+
+The final means of U and V agree to 8e-11 relative across the ten `jacobi` runs and to 4e-13 across
+the fifteen `gauss-seidel` runs, and every run passes `--check`. `--accel aitken` with `jacobi` is
+not in the table: it does not converge within 60 sweeps near `t = 5` at any of these orders.
+
+The gain rests on a solution that is smooth in time across several windows. A high order amplifies
+whatever is not: a forcing that switches more often than every few windows, or noise in the window
+end values.
 
 ## Limitations
 
