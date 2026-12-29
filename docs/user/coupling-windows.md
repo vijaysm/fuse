@@ -317,6 +317,58 @@ element for element (clamped to the provider's length). Use the Runner path when
 on different meshes or different ranks. `examples/gray_scott` and `examples/brusselator` (with the
 default `--driver window`) use the direct driver.
 
+### With `ExchangeWindow`: polynomials in time and exact flux totals
+
+`WindowCoupler` hands `advance()` one mean per step, which limits the exchange to second order.
+`fuse::ExchangeWindow` (`fuse/runtime/exchange_window.hpp`) is a second direct driver, for any number
+of components. It fills a `fuse::SlabInput` that the consumer evaluates at its own stages, a
+polynomial in time over exactly the step being taken.
+
+A flux conserves when its provider reports the time integral of the flux over each of its steps,
+computed with the weights it used for its own state (`ExchangeData::Integrals`). The coupler fits a
+spline to the running total and hands the consumer its projection on each consumer step. What the
+consumer integrates then sums to what the provider reported, whatever the ratio of the two steps.
+
+```cpp
+fuse::ExchangeChannel flux;
+flux.name = "flux"; flux.provider = 0; flux.consumer = 1;
+flux.data = fuse::ExchangeData::Integrals;
+flux.source = A.flux_integral(); flux.source_size = nA;   // written by A's advance()
+flux.input = &B.flux_in;                                  // a fuse::SlabInput of nB values
+flux.map = conservative_map;                              // void(const double*, double*), linear
+flux.delivered_degree = 1;                                // the total and the first moment
+
+fuse::ExchangeChannel state;
+state.name = "state"; state.provider = 1; state.consumer = 0; state.lagged = true;
+state.source = B.surface(); state.source_size = nB;
+state.input = &A.surface_in; state.map = interpolation;
+
+auto w = fuse::ExchangeWindow::create({{&A, "A", dtA}, {&B, "B", dtB}}, {flux, state}, cfg);
+```
+
+| `delivery` | What a step receives | Flux total |
+|---|---|---|
+| `Projected` (default) | the spline projected on the step | exact |
+| `Window` | the spline projected on the whole window | exact |
+| `Mean` | the mean over the step | exact, second order |
+| `Sampled` | the spline itself | not exact when a step spans several provider steps |
+
+"Exact" holds to rounding for a linear, conservative `map` and under two conditions that the coupler
+cannot check:
+
+- `delivered_degree` is at most q - 1 for a consumer that integrates with a Runge-Kutta method of
+  order q. The default 3 suits order 4.
+- The flux channel is not lagged, or the window has converged. A flux whose provider runs before its
+  consumer conserves after any number of sweeps. The channels that are not lagged fix the order in
+  which the members run, and may not close a loop (`E-RT-XWINDOW-CYCLE`).
+
+When a flux has to be lagged and the sweeps are few, `applied` carries what one window failed to
+deliver into the next.
+
+Limitations: no graph, YAML or `Runner` path, one process, host memory, `Adjustable` steps only, and
+every member must support rollback. `test/runtime/exchange_window_test.cpp` couples three bodies in a
+closed loop at three step sizes and checks order 4 and a flux mismatch below 2e-14.
+
 ## Straddling steps and limitations
 
 - `WindowCoupler` accepts any number of simultaneously straddling Fixed members, and a Fixed step
@@ -389,6 +441,10 @@ Schedule time (`validate_coupling_window`, `window_length`, `schedule()`):
 | `E-RT-WINDOW-GAUSSSEIDEL-MIXED-LAG` | one member provides both a lagged and an unlagged channel |
 | `E-RT-WINDOW-CONVERGENCE-FIELD` | a measure names no channel |
 | `E-RT-WINDOW-NOCONVERGE` | `run_window()` exhausted `max_iterations` with `abort_on_nonconvergence` set |
+| `E-RT-XWINDOW-EMPTY`, `-NULL`, `-CHANNEL`, `-INTERVAL`, `-DEGREE` | `ExchangeWindow::create()` was given no member or channel, a missing pointer, a channel that names no member, a bad interval or count, or an unusable degree |
+| `E-RT-XWINDOW-ROLLBACK` | an `ExchangeWindow` member does not support rollback |
+| `E-RT-XWINDOW-CYCLE` | the `ExchangeWindow` channels that are not lagged close a loop |
+| `E-RT-XWINDOW-NOCONVERGE` | `ExchangeWindow::run_window()` exhausted `max_iterations` with `abort_on_nonconvergence` set |
 
 Runner (`initialize()` and the period loop):
 

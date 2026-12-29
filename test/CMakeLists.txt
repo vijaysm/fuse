@@ -480,7 +480,7 @@ target_include_directories(fuse_schedule_constrain_sequence_test PRIVATE
 foreach(t kernels waveform_order residual_norm)
   fuse_add_gtest(num ${t})
 endforeach()
-foreach(t temporal_basis waveform accelerator)
+foreach(t temporal_basis waveform accelerator knot_spline)
   fuse_add_gtest(num ${t} THROWS)
 endforeach()
 # Integrators (docs/dev/integrators-design.md):
@@ -919,7 +919,7 @@ if(FUSE_ENABLE_MOAB)
 endif()
 
 # ---------------------------------------------------------------- runtime
-foreach(t runner checkpoint epoch_schedule window_convergence window_coupler
+foreach(t runner checkpoint epoch_schedule window_convergence window_coupler exchange_window
          window_runner window_runner_multirate window_runner_straddle
          window_runner_mismatched_length window_hosting window_newton_hosting
          collective_trace)
