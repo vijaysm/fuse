@@ -606,6 +606,7 @@ add_library(fuse-coupler-runtime
   runtime/iteration.cpp
   runtime/checkpoint_support.cpp
   runtime/window_coupler.cpp
+  runtime/exchange_window.cpp
   runtime/fixed_point_residual.cpp
   # Restart (docs/dev/restart.md): the Runner-level
   # orchestration (time/period_index + component/accelerator field

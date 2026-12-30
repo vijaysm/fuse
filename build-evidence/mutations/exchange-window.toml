@@ -1,0 +1,61 @@
+# Mutations for ExchangeWindow (test/runtime/exchange_window_test.cpp).
+
+[[mutation]]
+id = "exchange-window-fresh-flux-read-one-sweep-late"
+area = "runtime-exchange_window"
+describes = "A channel that is not lagged is read by its consumer in the same sweep. Leaving the previous sweep's data in place still converges, but the flux then conserves only at convergence."
+file = "src/runtime/exchange_window.cpp"
+old = "        if (channels_[c].provider == i && !channels_[c].lagged) track_[c].rows = track_[c].fresh;"
+new = "        (void)c;"
+target = "fuse_runtime_exchange_window_test"
+test = "runtime.exchange_window"
+
+[[mutation]]
+id = "exchange-window-interval-weights-shifted"
+area = "runtime-exchange_window"
+describes = "The spline is fitted to running totals, so an interval's weight is the sum over the totals after it. Starting the sum one total early hands over a different flux."
+file = "src/runtime/exchange_window.cpp"
+old = "      tail += w[k * knots + i + 1];"
+new = "      tail += w[k * knots + i];"
+target = "fuse_runtime_exchange_window_test"
+test = "runtime.exchange_window"
+
+[[mutation]]
+id = "exchange-window-delivers-one-degree-less"
+area = "runtime-exchange_window"
+describes = "A line per consumer step is the least that gives fourth order. One degree less is the mean, which still conserves and is second order."
+file = "src/runtime/exchange_window.cpp"
+old = "ch.delivered_degree : 0;"
+new = "std::max(0, ch.delivered_degree - 1) : 0;"
+target = "fuse_runtime_exchange_window_test"
+test = "runtime.exchange_window"
+
+[[mutation]]
+id = "exchange-window-spline-one-degree-less"
+area = "runtime-exchange_window"
+describes = "The totals of a flux of degree p need a spline of degree p + 1."
+file = "src/runtime/exchange_window.cpp"
+old = "integrals ? ch.degree + 1 : ch.degree);"
+new = "ch.degree);"
+target = "fuse_runtime_exchange_window_test"
+test = "runtime.exchange_window"
+
+[[mutation]]
+id = "exchange-window-carry-sign"
+area = "runtime-exchange_window"
+describes = "The defect carried into the next window is what was sent minus what was applied."
+file = "src/runtime/exchange_window.cpp"
+old = "tr.carry[e] -= tr.applied_sum[e];"
+new = "tr.carry[e] += tr.applied_sum[e];"
+target = "fuse_runtime_exchange_window_test"
+test = "runtime.exchange_window"
+
+[[mutation]]
+id = "exchange-window-rows-not-reserved"
+area = "runtime-exchange_window"
+describes = "run_window() allocates nothing because create() sizes every buffer. Without the reserve the results are the same and the first windows allocate."
+file = "src/runtime/exchange_window.cpp"
+old = "  tr.rows.reserve(most * nt);"
+new = "  tr.rows.reserve(nt);"
+target = "fuse_runtime_exchange_window_test"
+test = "runtime.exchange_window"

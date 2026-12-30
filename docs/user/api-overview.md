@@ -127,7 +127,8 @@ Maturity: covered by the automated test suite, including multi-rank runs of the 
 optionally `save_state()`/`restore_state()` and the restart hooks); `fuse::ImplicitComponent` adds
 `evaluate_residual()` and `linearization()` for Newton. Rank agreement at a synchronisation point
 is `Epoch` (`runtime/epoch_schedule.hpp`). `fuse::WindowCoupler` is the standalone driver for a
-time-window iteration outside the compiled path. Restart writing and restoring is
+time-window iteration outside the compiled path, and `fuse::ExchangeWindow` is the one that hands
+over polynomials in time and conserves flux integrals ([](coupling-windows.md)). Restart writing and restoring is
 `runtime/restart.hpp`.
 
 ```cpp

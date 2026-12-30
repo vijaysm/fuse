@@ -32,6 +32,8 @@ The first public release.
 - Implicit coupling groups with fixed-point iteration, Aitken relaxation, IQN-ILS, IQN-IMVJ and a
   Jacobian-free Newton-Krylov solver (native, with an optional PETSc substrate).
 - Waveform iteration over coupling windows, including subcycling.
+- `ExchangeWindow`, a direct driver that exchanges polynomials in time between any number of
+  components and conserves flux integrals at any ratio of their steps.
 - In-memory rollback, and HDF5 restart that resumes on a different number of ranks.
 
 **Numerics**
