@@ -12,28 +12,43 @@
 namespace fuse {
 
 void SlabInput::evaluate(double theta, double* out) const {
-  if (sampled_) {
-    sampled_(theta, out);
+  if (sampler_ != nullptr) {
+    sampler_->sample(channel_, step_, theta, out);
     return;
   }
-  std::vector<double> p(n_ == 0 ? 1 : coef_.size() / n_);
-  num::KnotSpline::legendre(2.0 * theta - 1.0, p);
   std::fill(out, out + n_, 0.0);
-  for (std::size_t k = 0; k < p.size(); ++k) {
+  const std::size_t rows = n_ == 0 ? 0 : coef_.size() / n_;
+  const double xi = 2.0 * theta - 1.0;
+  double p = 1.0, before = 0.0;  // P_k and P_{k-1}
+  for (std::size_t k = 0; k < rows; ++k) {
     const double* c = coef_.data() + k * n_;
-    for (std::size_t e = 0; e < n_; ++e) out[e] += p[k] * c[e];
+    for (std::size_t e = 0; e < n_; ++e) out[e] += p * c[e];
+    const double kk = static_cast<double>(k + 1);
+    const double next = k == 0 ? xi : ((2 * kk - 1) * xi * p - (kk - 1) * before) / kk;
+    before = p;
+    p = next;
   }
 }
 
 /// One channel's data in time, already on the target mesh. `rows` holds one row per knot
-/// (Samples) or per interval between knots (Integrals), oldest first; the first `kept` rows come
-/// from earlier windows and are never iterated on.
+/// (Samples) or per interval between knots (Integrals), oldest first; the first rows, `kept` of
+/// them, come from earlier windows and are never iterated on.
 struct ExchangeWindow::Track {
-  std::vector<Rational>           knots;
-  std::size_t                     kept = 0;
-  std::vector<double>             rows, fresh;
-  std::optional<num::KnotSpline>  spline;
-  std::vector<double>             carry, applied_sum;
+  /// What depends only on how many earlier intervals are kept. Every window has the same steps, so
+  /// this grows for the first few windows and is then the same for the rest of the run.
+  struct Plan {
+    std::size_t         kept = 0;    ///< rows
+    std::size_t         points = 0;  ///< knots
+    std::vector<double> begin, end;  ///< the consumer's steps on the spline's axis
+    std::vector<double> weights;     ///< per consumer step, delivered row and data row
+    std::optional<num::KnotSpline> spline;  ///< kept for ExchangeDelivery::Sampled only
+  };
+  std::vector<Plan>   plans;
+  std::size_t         now = 0;           ///< the plan of the current window
+  std::size_t         delivered = 1;     ///< rows handed over
+  std::vector<double> interval;          ///< length of each provider step; 1 for Samples
+  double              last_step = 1.0;
+  std::vector<double> rows, fresh, rate, carry, applied_sum, work;
 };
 
 namespace {
@@ -57,10 +72,8 @@ std::optional<std::vector<std::size_t>> sweep_order(std::size_t n,
 }
 
 /// Weights on running totals -> weights on the interval integrals they are sums of.
-void totals_to_intervals(const std::vector<double>& w, std::size_t rows, std::size_t knots,
-                         std::vector<double>& out) {
+void totals_to_intervals(const double* w, std::size_t rows, std::size_t knots, double* out) {
   const std::size_t m = knots - 1;
-  out.assign(rows * m, 0.0);
   for (std::size_t k = 0; k < rows; ++k) {
     double tail = 0.0;
     for (std::size_t i = m; i-- > 0;) {
@@ -103,22 +116,100 @@ void window_weights(const num::KnotSpline& s, double t0, double t1, double a, do
 }  // namespace
 
 ExchangeWindow::ExchangeWindow(std::vector<ExchangeMember> m, std::vector<ExchangeChannel> c,
-                               ExchangeWindowConfig cfg, std::vector<std::size_t> order)
+                               ExchangeWindowConfig cfg, std::vector<std::size_t> order,
+                               std::unique_ptr<Accelerator> accel)
     : members_(std::move(m)), channels_(std::move(c)), cfg_(std::move(cfg)),
-      order_(std::move(order)), track_(channels_.size()) {
+      order_(std::move(order)), track_(channels_.size()), accel_(std::move(accel)) {
+  for (const auto& mem : members_) {
+    steps_.emplace_back();
+    const auto plan = detail::plan_substeps(Rational{0}, mem.interval, cfg_.window_length,
+                                            DtPolicy::Adjustable);
+    for (const auto& s : plan.first) steps_.back().emplace_back(s.t0, s.t1);
+  }
+  std::size_t lagged = 0;
   for (std::size_t i = 0; i < channels_.size(); ++i) {
-    const ExchangeChannel& ch = channels_[i];
-    Track& tr = track_[i];
-    const std::size_t nt = ch.input->size();
-    tr.knots = {Rational{0}};
-    tr.carry.assign(nt, 0.0);
-    tr.applied_sum.assign(nt, 0.0);
-    if (ch.data == ExchangeData::Samples) {
-      tr.rows.assign(nt, 0.0);
-      if (ch.map) ch.map(ch.source, tr.rows.data());
-      else std::copy(ch.source, ch.source + nt, tr.rows.begin());
+    plan_channel(i);
+    if (channels_[i].lagged) {
+      lagged += steps_[channels_[i].provider].size() * channels_[i].input->size();
     }
   }
+  x_old_.resize(lagged);
+  x_new_.resize(lagged);
+  x_out_.resize(lagged);
+  stats_.residual_history.reserve(
+      static_cast<std::size_t>(std::min(cfg_.max_iterations, 1024)));
+}
+
+void ExchangeWindow::plan_channel(std::size_t c) {
+  const ExchangeChannel& ch = channels_[c];
+  Track& tr = track_[c];
+  SlabInput& in = *ch.input;
+  const std::size_t nt = in.size();
+  const bool integrals = ch.data == ExchangeData::Integrals;
+  const bool window = ch.delivery == ExchangeDelivery::Window;
+  const auto& st = steps_[ch.provider];
+  const auto& to = steps_[ch.consumer];
+  const int der = integrals ? 1 : 0;
+  const int deg = window || ch.delivery == ExchangeDelivery::Projected ? ch.delivered_degree : 0;
+  const auto history = static_cast<std::size_t>(cfg_.history);
+  tr.delivered = static_cast<std::size_t>(deg) + 1;
+  for (const auto& s : st) tr.interval.push_back(integrals ? (s.second - s.first).to_double() : 1.0);
+  tr.last_step = (st.back().second - st.back().first).to_double();
+
+  std::vector<Rational> knots{Rational{0}};  // from the window start
+  std::vector<double> x, w, wi;
+  std::size_t most = 0;
+  for (bool more = true; more;) {
+    const std::size_t keep = std::min(history, knots.size() - 1);
+    knots.erase(knots.begin(), knots.end() - static_cast<std::ptrdiff_t>(keep + 1));
+    for (const auto& s : st) knots.push_back(s.second);
+    const std::size_t m = knots.size(), n_rows = integrals ? m - 1 : m;
+    const Rational origin = knots.front();
+    x.clear();
+    for (const Rational& k : knots) x.push_back((k - origin).to_double());
+    const num::KnotSpline spline(x, integrals ? ch.degree + 1 : ch.degree);
+    Track::Plan plan;
+    plan.kept = integrals ? keep : keep + 1;
+    plan.points = m;
+    if (ch.delivery == ExchangeDelivery::Sampled) plan.spline = spline;
+    w.resize(tr.delivered * m);
+    for (const auto& s : to) {
+      const double ta = (s.first - origin).to_double(), tb = (s.second - origin).to_double();
+      plan.begin.push_back(ta);
+      plan.end.push_back(tb);
+      if (window) {
+        window_weights(spline, (Rational{0} - origin).to_double(),
+                       (cfg_.window_length - origin).to_double(), ta, tb, der, deg, w.data());
+      } else {
+        spline.moment_weights(ta, tb, der, deg, w.data());
+      }
+      wi.resize(tr.delivered * n_rows);
+      if (integrals) totals_to_intervals(w.data(), tr.delivered, m, wi.data());
+      const std::vector<double>& row = integrals ? wi : w;
+      plan.weights.insert(plan.weights.end(), row.begin(),
+                          row.begin() + static_cast<std::ptrdiff_t>(tr.delivered * n_rows));
+    }
+    tr.plans.push_back(std::move(plan));
+    most = std::max(most, m);
+    more = keep < history;
+    for (Rational& k : knots) k = k - cfg_.window_length;
+  }
+
+  tr.rows.reserve(most * nt);
+  tr.fresh.reserve(most * nt);
+  tr.rate.assign(nt, 0.0);
+  tr.carry.assign(nt, 0.0);
+  tr.applied_sum.assign(nt, 0.0);
+  if (!integrals) {
+    tr.rows.assign(nt, 0.0);
+    if (ch.map) ch.map(ch.source, tr.rows.data());
+    else std::copy(ch.source, ch.source + nt, tr.rows.begin());
+  }
+  in.coef_.assign(tr.delivered * nt, 0.0);
+  const bool sampled = ch.delivery == ExchangeDelivery::Sampled;
+  in.sampler_ = sampled ? this : nullptr;
+  in.channel_ = c;
+  if (sampled) tr.work.resize(2 * most);
 }
 ExchangeWindow::~ExchangeWindow() = default;
 
@@ -158,7 +249,8 @@ Result<std::unique_ptr<ExchangeWindow>> ExchangeWindow::create(
                      "needs a map between two sizes"};
     }
     const bool integrals = c.data == ExchangeData::Integrals;
-    if (c.degree < (integrals ? 0 : 1) || c.delivered_degree < 0) {
+    if (c.degree < (integrals ? 0 : 1) || c.degree >= num::KnotSpline::kMaxDegree ||
+        c.delivered_degree < 0) {
       return Failure{"E-RT-XWINDOW-DEGREE",
                      std::string(kPrefix) + "channel '" + c.name + "' has an unusable degree"};
     }
@@ -173,130 +265,99 @@ Result<std::unique_ptr<ExchangeWindow>> ExchangeWindow::create(
     return Failure{"E-RT-XWINDOW-CYCLE",
                    std::string(kPrefix) + "the channels that are not lagged close a loop"};
   }
-  return std::unique_ptr<ExchangeWindow>(new ExchangeWindow(
-      std::move(members), std::move(channels), std::move(cfg), std::move(*order)));
+  auto accel = make_accelerator(cfg.acceleration);
+  if (!accel.ok()) return accel.error();
+  return std::unique_ptr<ExchangeWindow>(
+      new ExchangeWindow(std::move(members), std::move(channels), std::move(cfg),
+                         std::move(*order), std::move(accel.value())));
 }
 
-void ExchangeWindow::fill_input(std::size_t c, Rational a, Rational b) {
-  const ExchangeChannel& ch = channels_[c];
-  Track& tr = track_[c];
-  SlabInput& in = *ch.input;
-  const std::size_t nt = in.size();
-  const std::size_t m = tr.spline->size();
-  const bool integrals = ch.data == ExchangeData::Integrals;
-  const std::size_t n_rows = integrals ? m - 1 : m;
-  const int der = integrals ? 1 : 0;
-  const Rational origin = tr.knots.front();
-  const double ta = (a - origin).to_double(), tb = (b - origin).to_double();
-  const double carry_rate = 1.0 / cfg_.window_length.to_double();
+namespace {
+void combine(const double* w, std::size_t n_rows, const double* rows, std::size_t nt, double* out) {
+  std::fill(out, out + nt, 0.0);
+  for (std::size_t r = 0; r < n_rows; ++r) {
+    if (w[r] == 0.0) continue;
+    const double* row = rows + r * nt;
+    for (std::size_t e = 0; e < nt; ++e) out[e] += w[r] * row[e];
+  }
+}
+}  // namespace
 
-  const auto combine = [&tr, nt, n_rows](const double* w, double* out) {
-    std::fill(out, out + nt, 0.0);
-    for (std::size_t r = 0; r < n_rows; ++r) {
-      if (w[r] == 0.0) continue;
-      const double* row = tr.rows.data() + r * nt;
-      for (std::size_t e = 0; e < nt; ++e) out[e] += w[r] * row[e];
-    }
-  };
-  if (ch.delivery == ExchangeDelivery::Sampled) {
-    in.sampled_ = [&tr, combine, ta, tb, m, integrals, der, nt, carry_rate](double th, double* out) {
-      std::vector<double> w(m), wi;
-      tr.spline->value_weights(ta + th * (tb - ta), der, w.data());
-      if (integrals) totals_to_intervals(w, 1, m, wi);
-      combine(integrals ? wi.data() : w.data(), out);
-      for (std::size_t e = 0; e < nt; ++e) out[e] += tr.carry[e] * carry_rate;
-    };
-  }
-  const bool window = ch.delivery == ExchangeDelivery::Window;
-  const int deg = window || ch.delivery == ExchangeDelivery::Projected ? ch.delivered_degree : 0;
-  const std::size_t rows = static_cast<std::size_t>(deg) + 1;
-  std::vector<double> w(rows * m), wi;
-  if (window) {
-    const Rational T0 = cfg_.window_length * Rational{window_index_};
-    window_weights(*tr.spline, (T0 - origin).to_double(),
-                   (T0 + cfg_.window_length - origin).to_double(), ta, tb, der, deg, w.data());
-  } else {
-    tr.spline->moment_weights(ta, tb, der, deg, w.data());
-  }
-  if (integrals) totals_to_intervals(w, rows, m, wi);
-  in.coef_.assign(rows * nt, 0.0);
-  for (std::size_t k = 0; k < rows; ++k) {
-    combine((integrals ? wi.data() : w.data()) + k * n_rows, in.coef_.data() + k * nt);
+void ExchangeWindow::fill_input(std::size_t c, std::size_t step) {
+  Track& tr = track_[c];
+  SlabInput& in = *channels_[c].input;
+  const Track::Plan& plan = tr.plans[tr.now];
+  const std::size_t nt = in.size();
+  const std::size_t n_rows = plan.points - (channels_[c].data == ExchangeData::Integrals ? 1 : 0);
+  const double carry_rate = 1.0 / cfg_.window_length.to_double();
+  in.step_ = step;
+  const double* w = plan.weights.data() + step * tr.delivered * n_rows;
+  for (std::size_t k = 0; k < tr.delivered; ++k) {
+    combine(w + k * n_rows, n_rows, tr.rows.data(), nt, in.coef_.data() + k * nt);
   }
   for (std::size_t e = 0; e < nt; ++e) in.coef_[e] += tr.carry[e] * carry_rate;
 }
 
+void ExchangeWindow::sample(std::size_t c, std::size_t step, double theta, double* out) {
+  Track& tr = track_[c];
+  const Track::Plan& plan = tr.plans[tr.now];
+  const std::size_t nt = channels_[c].input->size(), m = plan.points;
+  const bool integrals = channels_[c].data == ExchangeData::Integrals;
+  const double carry_rate = 1.0 / cfg_.window_length.to_double();
+  double* w = tr.work.data();
+  plan.spline->value_weights(plan.begin[step] + theta * (plan.end[step] - plan.begin[step]),
+                            integrals ? 1 : 0, w);
+  if (integrals) totals_to_intervals(w, 1, m, w + m);
+  combine(integrals ? w + m : w, integrals ? m - 1 : m, tr.rows.data(), nt, out);
+  for (std::size_t e = 0; e < nt; ++e) out[e] += tr.carry[e] * carry_rate;
+}
+
 Result<void> ExchangeWindow::run_window() {
   const Rational T0 = cfg_.window_length * Rational{window_index_};
-  const Rational T1 = T0 + cfg_.window_length;
-  if (accel_ == nullptr) {
-    auto a = make_accelerator(cfg_.acceleration);
-    if (!a.ok()) return a.error();
-    accel_ = std::move(a.value());
-  }
   accel_->reset();
   stats_.sweeps = 0;
   stats_.converged = false;
   stats_.residual_history.clear();
   stats_.values_stored = 0;
-
-  std::vector<std::vector<detail::WindowSubstep>> steps(members_.size());
-  for (std::size_t i = 0; i < members_.size(); ++i) {
-    if (const auto s = members_[i].component->save_state(); !s.ok()) return s;
-    steps[i] = detail::plan_substeps(T0, members_[i].interval, T1, DtPolicy::Adjustable).first;
+  for (auto& m : members_) {
+    if (const auto s = m.component->save_state(); !s.ok()) return s;
   }
 
-  // Lay out this window's knots after the kept ones and guess the lagged data by persistence.
-  std::size_t lagged_total = 0;
+  // Lay out this window's rows after the kept ones and guess the lagged data by persistence.
   for (std::size_t c = 0; c < channels_.size(); ++c) {
-    const ExchangeChannel& ch = channels_[c];
     Track& tr = track_[c];
-    const std::size_t nt = ch.input->size();
-    const bool integrals = ch.data == ExchangeData::Integrals;
-    const auto& st = steps[ch.provider];
-    const std::size_t points = tr.knots.size();
-    const auto keep = std::min<std::size_t>(static_cast<std::size_t>(cfg_.history), points - 1);
-    const std::size_t old_rows = tr.rows.size() / std::max<std::size_t>(nt, 1);
-    const std::size_t keep_rows = integrals ? keep : keep + 1;
-    tr.rows.erase(tr.rows.begin(),
-                  tr.rows.begin() + static_cast<std::ptrdiff_t>((old_rows - keep_rows) * nt));
-    std::vector<double> rate(nt, 0.0);
-    if (!integrals) {
-      std::copy(tr.rows.end() - static_cast<std::ptrdiff_t>(nt), tr.rows.end(), rate.begin());
-    } else if (keep_rows > 0) {
-      const double dt = (tr.knots[points - 1] - tr.knots[points - 2]).to_double();
-      for (std::size_t e = 0; e < nt; ++e) rate[e] = tr.rows[(keep_rows - 1) * nt + e] / dt;
+    const std::size_t nt = channels_[c].input->size();
+    const bool integrals = channels_[c].data == ExchangeData::Integrals;
+    tr.now = std::min(static_cast<std::size_t>(window_index_), tr.plans.size() - 1);
+    const std::size_t kept = tr.plans[tr.now].kept;
+    tr.rows.erase(tr.rows.begin(), tr.rows.end() - static_cast<std::ptrdiff_t>(kept * nt));
+    std::fill(tr.rate.begin(), tr.rate.end(), 0.0);
+    if (kept > 0) {
+      for (std::size_t e = 0; e < nt; ++e) {
+        const double last = tr.rows[(kept - 1) * nt + e];
+        tr.rate[e] = integrals ? last / tr.last_step : last;
+      }
     }
-    tr.knots.erase(tr.knots.begin(), tr.knots.end() - static_cast<std::ptrdiff_t>(keep + 1));
-    tr.kept = keep_rows;
-    for (const auto& s : st) {
-      const double f = integrals ? (s.t1 - s.t0).to_double() : 1.0;
-      for (std::size_t e = 0; e < nt; ++e) tr.rows.push_back(rate[e] * f);
-      tr.knots.push_back(s.t1);
+    for (const double f : tr.interval) {
+      for (std::size_t e = 0; e < nt; ++e) tr.rows.push_back(tr.rate[e] * f);
     }
-    std::vector<double> x;
-    for (const Rational& k : tr.knots) x.push_back((k - tr.knots.front()).to_double());
-    tr.spline.emplace(std::move(x), integrals ? ch.degree + 1 : ch.degree);
     tr.fresh = tr.rows;
     stats_.values_stored += tr.rows.size();
-    if (ch.lagged) lagged_total += st.size() * nt;
   }
 
-  std::vector<double> x_old(lagged_total), x_new(lagged_total), x_out(lagged_total);
   for (int k = 0; k < cfg_.max_iterations; ++k) {
     for (auto& m : members_) {
       if (const auto r = m.component->restore_state(); !r.ok()) return r;
     }
     for (auto& tr : track_) std::fill(tr.applied_sum.begin(), tr.applied_sum.end(), 0.0);
     for (const std::size_t i : order_) {
-      for (std::size_t s = 0; s < steps[i].size(); ++s) {
-        const auto& sub = steps[i][s];
+      for (std::size_t s = 0; s < steps_[i].size(); ++s) {
         for (std::size_t c = 0; c < channels_.size(); ++c) {
-          if (channels_[c].consumer == i) fill_input(c, sub.t0, sub.t1);
+          if (channels_[c].consumer == i) fill_input(c, s);
         }
         StepContext ctx;
-        ctx.t_begin = sub.t0;
-        ctx.t_end = sub.t1;
+        ctx.t_begin = T0 + steps_[i][s].first;
+        ctx.t_end = T0 + steps_[i][s].second;
         ctx.step = window_index_;
         ctx.iteration = k;
         if (const auto r = members_[i].component->advance(ctx); !r.ok()) return r;
@@ -305,7 +366,7 @@ Result<void> ExchangeWindow::run_window() {
           Track& tr = track_[c];
           const std::size_t nt = ch.input->size();
           if (ch.provider == i) {
-            double* row = tr.fresh.data() + (tr.kept + s) * nt;
+            double* row = tr.fresh.data() + (tr.plans[tr.now].kept + s) * nt;
             if (ch.map) ch.map(ch.source, row);
             else std::copy(ch.source, ch.source + nt, row);
             ++stats_.map_applications;
@@ -327,9 +388,9 @@ Result<void> ExchangeWindow::run_window() {
       if (!channels_[c].lagged) continue;
       const Track& tr = track_[c];
       double d2 = 0.0, r2 = 0.0;
-      for (std::size_t j = tr.kept * channels_[c].input->size(); j < tr.rows.size(); ++j, ++at) {
-        x_old[at] = tr.rows[j];
-        x_new[at] = tr.fresh[j];
+      for (std::size_t j = tr.plans[tr.now].kept * channels_[c].input->size(); j < tr.rows.size(); ++j, ++at) {
+        x_old_[at] = tr.rows[j];
+        x_new_[at] = tr.fresh[j];
         d2 += (tr.fresh[j] - tr.rows[j]) * (tr.fresh[j] - tr.rows[j]);
         r2 += tr.fresh[j] * tr.fresh[j];
       }
@@ -343,7 +404,7 @@ Result<void> ExchangeWindow::run_window() {
       break;
     }
     if (k + 1 == cfg_.max_iterations) break;
-    if (const auto r = accel_->update(x_old.data(), x_new.data(), x_out.data(), lagged_total, k);
+    if (const auto r = accel_->update(x_old_.data(), x_new_.data(), x_out_.data(), x_old_.size(), k);
         !r.ok()) {
       return r.error();
     }
@@ -351,14 +412,14 @@ Result<void> ExchangeWindow::run_window() {
     for (std::size_t c = 0; c < channels_.size(); ++c) {
       if (!channels_[c].lagged) continue;
       Track& tr = track_[c];
-      for (std::size_t j = tr.kept * channels_[c].input->size(); j < tr.rows.size(); ++j) {
-        tr.rows[j] = x_out[at++];
+      for (std::size_t j = tr.plans[tr.now].kept * channels_[c].input->size(); j < tr.rows.size(); ++j) {
+        tr.rows[j] = x_out_[at++];
       }
     }
   }
   if (!stats_.converged && cfg_.abort_on_nonconvergence) {
     return Failure{"E-RT-XWINDOW-NOCONVERGE",
-                   "exchange window [" + T0.to_string() + ", " + T1.to_string() + ") ran " +
+                   "exchange window [" + T0.to_string() + ", " + (T0 + cfg_.window_length).to_string() + ") ran " +
                        std::to_string(stats_.sweeps) + " sweeps without converging"};
   }
 
@@ -369,7 +430,7 @@ Result<void> ExchangeWindow::run_window() {
     if (ch.applied == nullptr) continue;
     const std::size_t nt = ch.input->size();
     for (std::size_t e = 0; e < nt; ++e) tr.carry[e] -= tr.applied_sum[e];
-    for (std::size_t j = tr.kept * nt; j < tr.rows.size(); ++j) tr.carry[j % nt] += tr.rows[j];
+    for (std::size_t j = tr.plans[tr.now].kept * nt; j < tr.rows.size(); ++j) tr.carry[j % nt] += tr.rows[j];
   }
   ++window_index_;
   return Result<void>::success();

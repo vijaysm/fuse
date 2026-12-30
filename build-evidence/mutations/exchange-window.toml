@@ -49,3 +49,13 @@ old = "tr.carry[e] -= tr.applied_sum[e];"
 new = "tr.carry[e] += tr.applied_sum[e];"
 target = "fuse_runtime_exchange_window_test"
 test = "runtime.exchange_window"
+
+[[mutation]]
+id = "exchange-window-rows-not-reserved"
+area = "runtime-exchange_window"
+describes = "run_window() allocates nothing because create() sizes every buffer. Without the reserve the results are the same and the first windows allocate."
+file = "src/runtime/exchange_window.cpp"
+old = "  tr.rows.reserve(most * nt);"
+new = "  tr.rows.reserve(nt);"
+target = "fuse_runtime_exchange_window_test"
+test = "runtime.exchange_window"

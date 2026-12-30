@@ -1,6 +1,6 @@
 # Mutation evidence -- `runtime-exchange_window`
 
-Run 2026-12-29 against build `build-exp`. Regenerate with `tools/mutate.py --write-log`; do not edit.
+Run 2026-12-30 against build `build-exp`. Regenerate with `tools/mutate.py --write-log`; do not edit.
 
 | Mutation | File | Outcome | Killed by |
 |---|---|---|---|
@@ -9,5 +9,6 @@ Run 2026-12-29 against build `build-exp`. Regenerate with `tools/mutate.py --wri
 | `exchange-window-delivers-one-degree-less` -- A line per consumer step is the least that gives fourth order. One degree less is the mean, which still conserves and is second order. | `src/runtime/exchange_window.cpp` | **KILLED** (test fails) | `runtime.exchange_window` |
 | `exchange-window-spline-one-degree-less` -- The totals of a flux of degree p need a spline of degree p + 1. | `src/runtime/exchange_window.cpp` | **KILLED** (test fails) | `runtime.exchange_window` |
 | `exchange-window-carry-sign` -- The defect carried into the next window is what was sent minus what was applied. | `src/runtime/exchange_window.cpp` | **KILLED** (test fails) | `runtime.exchange_window` |
+| `exchange-window-rows-not-reserved` -- run_window() allocates nothing because create() sizes every buffer. Without the reserve the results are the same and the first windows allocate. | `src/runtime/exchange_window.cpp` | **KILLED** (test fails) | `runtime.exchange_window` |
 
-**5 killed / 5 total.**
+**6 killed / 6 total.**

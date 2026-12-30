@@ -25,12 +25,15 @@ namespace fuse::num {
 ///     adjoining slabs add up to the total to round-off WHATEVER the slabs are.
 ///
 /// The degree is lowered to the number of intervals when there is too little data; `degree()`
-/// reports what was built.
+/// reports what was built. `value_weights()` allocates nothing; the constructor and
+/// `moment_weights()` do, and belong in a caller's setup.
 class KnotSpline {
  public:
+  static constexpr int kMaxDegree = 15;
+
   KnotSpline(std::vector<double> x, int degree) : x_(std::move(x)) {
-    if (x_.size() < 2 || degree < 1) {
-      FUSE_THROW(InvalidArgument, "{}", "KnotSpline: needs two knots and degree >= 1");
+    if (x_.size() < 2 || degree < 1 || degree > kMaxDegree) {
+      FUSE_THROW(InvalidArgument, "{}", "KnotSpline: needs two knots and a degree in 1..15");
     }
     for (std::size_t j = 1; j < x_.size(); ++j) {
       if (!(x_[j] > x_[j - 1])) {
@@ -53,11 +56,11 @@ class KnotSpline {
   /// the end polynomial continues.
   void value_weights(double t, int der, double* w) const {
     const std::size_t m = size();
-    std::vector<double> b(m, 0.0);
-    basis(t, der, b);
+    double b[kMaxDegree + 1];
+    const std::size_t first = basis(t, der, b);
     for (std::size_t j = 0; j < m; ++j) {
       double s = 0.0;
-      for (std::size_t i = 0; i < m; ++i) s += b[i] * inv_[i * m + j];
+      for (std::size_t r = 0; r <= d_; ++r) s += b[r] * inv_[(first + r) * m + j];
       w[j] = s;
     }
   }
@@ -109,15 +112,15 @@ class KnotSpline {
                                         0.56888888888888888889, 0.47862867049936646804,
                                         0.23692688505618908751};
 
-  /// Nonzero B-splines (or their first derivatives) at t, scattered into b.
-  void basis(double t, int der, std::vector<double>& b) const {
+  /// The degree + 1 nonzero B-splines (or their first derivatives) at t; returns the first's index.
+  std::size_t basis(double t, int der, double* n) const {
     const std::size_t m = size();
     std::size_t s = d_;
     while (s + 1 < m && t >= t_[s + 1]) ++s;
-    std::vector<double> n(d_ + 1, 0.0), low;
+    double low[kMaxDegree];
     n[0] = 1.0;
     for (std::size_t q = 1; q <= d_; ++q) {
-      if (q == d_) low.assign(n.begin(), n.begin() + static_cast<std::ptrdiff_t>(d_));
+      if (q == d_) std::copy(n, n + d_, low);
       double saved = 0.0;
       for (std::size_t r = 0; r < q; ++r) {
         const double hi = t_[s + r + 1], lo = t_[s + 1 + r - q];
@@ -136,18 +139,18 @@ class KnotSpline {
         n[r] = v;
       }
     }
-    for (std::size_t r = 0; r <= d_; ++r) b[s - d_ + r] = n[r];
+    return s - d_;
   }
 
   /// inv_ = (B_i(x_j))^-1 by Gauss-Jordan with partial pivoting; the matrix is n+1 square, n being
   /// the substep count of a coupling window.
   void invert_collocation() {
     const std::size_t m = size();
-    std::vector<double> a(m * m, 0.0), row(m);
+    std::vector<double> a(m * m, 0.0);
+    double b[kMaxDegree + 1];
     for (std::size_t j = 0; j < m; ++j) {
-      std::fill(row.begin(), row.end(), 0.0);
-      basis(x_[j], 0, row);
-      std::copy(row.begin(), row.end(), a.begin() + static_cast<std::ptrdiff_t>(j * m));
+      const std::size_t first = basis(x_[j], 0, b);
+      std::copy(b, b + d_ + 1, a.begin() + static_cast<std::ptrdiff_t>(j * m + first));
     }
     inv_.assign(m * m, 0.0);
     for (std::size_t i = 0; i < m; ++i) inv_[i * m + i] = 1.0;

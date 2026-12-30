@@ -5,6 +5,7 @@
 #include <functional>
 #include <memory>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "fuse/base/rational.hpp"
@@ -27,8 +28,12 @@
 /// provider runs before its consumer; a lagged flux conserves only at convergence.
 ///
 /// Driven directly, like `WindowCoupler`: not reachable from a `CouplingGraph`, YAML or the
-/// `Runner`, one process, host memory. It allocates inside a window, so it does not meet I5
-/// (docs/dev/invariants.md).
+/// `Runner`, one process, host memory.
+///
+/// ALLOCATION: `create()` computes every weight and sizes every buffer, so `run_window()` allocates
+/// nothing (I5, docs/dev/invariants.md). Three things are outside that: the message of a failure,
+/// an accelerator that is still filling its history (`Accelerator::update()`), and the residual
+/// history of a window past its 1024th sweep.
 namespace fuse {
 
 /// What a provider reports at the end of each `advance()`.
@@ -46,20 +51,24 @@ enum class ExchangeDelivery {
               ///< limited by the window, not by the consumer's step
 };
 
+class ExchangeWindow;
+
 /// Owned by the consuming component, filled by `ExchangeWindow` before every `advance()`.
 class SlabInput {
  public:
   explicit SlabInput(std::size_t n = 0) : n_(n), coef_(n, 0.0) {}
   [[nodiscard]] std::size_t size() const noexcept { return n_; }
   [[nodiscard]] const double* mean() const noexcept { return coef_.data(); }
-  /// Value at t_begin + theta * dt.
+  /// Value at t_begin + theta * dt. Under ExchangeDelivery::Sampled it uses a buffer of the window
+  /// that filled this input: one caller at a time, and not after that window is gone.
   void evaluate(double theta, double* out) const;
 
  private:
   friend class ExchangeWindow;
-  std::size_t                               n_ = 0;
-  std::vector<double>                       coef_;     ///< Legendre rows on the step, n_ each
-  std::function<void(double, double*)>      sampled_;  ///< set for ExchangeDelivery::Sampled only
+  std::size_t         n_ = 0;
+  std::vector<double> coef_;               ///< Legendre rows on the step, n_ each
+  ExchangeWindow*     sampler_ = nullptr;  ///< set for ExchangeDelivery::Sampled only
+  std::size_t         channel_ = 0, step_ = 0;
 };
 
 struct ExchangeMember {
@@ -73,7 +82,7 @@ struct ExchangeChannel {
   std::size_t      provider = 0, consumer = 0;
   ExchangeData     data = ExchangeData::Samples;
   ExchangeDelivery delivery = ExchangeDelivery::Projected;
-  int              degree = 3;           ///< degree in time of the reconstruction
+  int              degree = 3;           ///< degree in time of the reconstruction, at most 14
   int              delivered_degree = 3; ///< degree handed over (Projected, Window); at most q - 1
   bool             lagged = false;       ///< read from the previous sweep
   const double*    source = nullptr;     ///< `source_size` doubles, valid after advance()
@@ -121,19 +130,25 @@ class ExchangeWindow {
   }
 
  private:
+  friend class SlabInput;
   struct Track;
   ExchangeWindow(std::vector<ExchangeMember> m, std::vector<ExchangeChannel> c,
-                 ExchangeWindowConfig cfg, std::vector<std::size_t> order);
+                 ExchangeWindowConfig cfg, std::vector<std::size_t> order,
+                 std::unique_ptr<Accelerator> accel);
  public:
   ~ExchangeWindow();
  private:
-  void fill_input(std::size_t c, Rational a, Rational b);
+  void plan_channel(std::size_t c);
+  void fill_input(std::size_t c, std::size_t step);
+  void sample(std::size_t c, std::size_t step, double theta, double* out);
 
   std::vector<ExchangeMember>  members_;
   std::vector<ExchangeChannel> channels_;
   ExchangeWindowConfig         cfg_;
   std::vector<std::size_t>     order_;
+  std::vector<std::vector<std::pair<Rational, Rational>>> steps_;  ///< per member, from the window start
   std::vector<Track>           track_;
+  std::vector<double>          x_old_, x_new_, x_out_;             ///< the lagged data, stacked
   std::unique_ptr<Accelerator> accel_;
   ExchangeWindowStats          stats_;
   std::int64_t                 window_index_ = 0;

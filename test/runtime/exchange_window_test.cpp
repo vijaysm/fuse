@@ -5,10 +5,51 @@
 
 #include <array>
 #include <cmath>
+#include <cstdlib>
+#include <new>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "fuse/num/explicit_integrator.hpp"
+
+// Allocation counting, as in test/num/accelerator_test.cpp.
+namespace {
+std::size_t g_allocations = 0;
+bool        g_counting    = false;
+}  // namespace
+
+void* operator new(std::size_t n) {
+  // The device guards are explained in test/num/accelerator_test.cpp.
+#ifndef __CUDA_ARCH__
+  if (g_counting) ++g_allocations;
+#endif
+  void* p = std::malloc(n == 0 ? 1 : n);
+#ifdef __CUDA_ARCH__
+  if (p == nullptr) __trap();  // the device pass cannot throw (and never runs this)
+#else
+  if (p == nullptr) throw std::bad_alloc();  // the standard contract, on the host
+#endif
+  return p;
+}
+void* operator new[](std::size_t n) { return ::operator new(n); }
+void* operator new(std::size_t n, const std::nothrow_t&) noexcept {
+#ifndef __CUDA_ARCH__
+  if (g_counting) ++g_allocations;
+#endif
+  return std::malloc(n == 0 ? 1 : n);
+}
+void* operator new[](std::size_t n, const std::nothrow_t& t) noexcept {
+  return ::operator new(n, t);
+}
+void operator delete(void* p) noexcept { std::free(p); }
+void operator delete[](void* p) noexcept { std::free(p); }
+void operator delete(void* p, std::size_t) noexcept { std::free(p); }
+void operator delete[](void* p, std::size_t) noexcept { std::free(p); }
+void operator delete(void* p, const std::nothrow_t&) noexcept { std::free(p); }
+void operator delete[](void* p, const std::nothrow_t&) noexcept {
+  std::free(p);
+}
 
 namespace {
 using namespace fuse;
@@ -28,6 +69,8 @@ class Body final : public Component {
     return Result<void>::success();
   }
   Result<void> advance(const StepContext& ctx) override {
+    // The integrator below allocates; only what the window and its inputs do is counted.
+    const bool counting = std::exchange(g_counting, false);
     const double h = ctx.dt().to_double();
     num::TemporalProblem<double> p;
     p.dimension = 4;
@@ -35,7 +78,9 @@ class Body final : public Component {
       o[0] = 0.0;
       for (int j = 0; j < 3; ++j) {
         double v = 0.0;
+        g_counting = counting;
         if (j != id_) in[static_cast<std::size_t>(j)].evaluate(s / h, &v);
+        g_counting = false;
         const double q = j == id_ ? 0.0 : j > id_ ? kK * (y[0] - v) : v;
         o[static_cast<std::size_t>(j) + 1] = q;
         o[0] += (j > id_ ? -q : q) / kCap[static_cast<std::size_t>(id_)];
@@ -47,6 +92,7 @@ class Body final : public Component {
     if (const auto r = rk.step(p, 0.0, h, y); !r.ok()) return r.error();
     y_[0] = y[0];
     for (std::size_t j = 0; j < 3; ++j) { step[j] = y[j + 1]; total[j] += y[j + 1]; }
+    g_counting = counting;
     return Result<void>::success();
   }
   Result<void> save_state() override { s_ = y_; st_ = total; return Result<void>::success(); }
@@ -231,6 +277,38 @@ TEST(ExchangeWindow, KeptHistoryRaisesTheOrderOfOneStepWindows) {
   EXPECT_LT(err[1], 0.1 * err[0]);
 }
 
+// I5. With no accelerator nothing is allocated from the first window on, also while the kept
+// history is still filling. An accelerator fills its own history first (Accelerator::update()).
+TEST(ExchangeWindow, AWindowAllocatesNothing) {
+  const auto count = [](ExchangeDelivery delivery, int history, AccelKind kind, int before) {
+    Loop s(Rational{1, 4});
+    s.cfg.history = history;
+    s.cfg.acceleration.kind = kind;
+    s.cfg.tolerance = 1e-12;
+    for (auto& c : s.channels) {
+      c.delivery = delivery;
+      if (c.data == ExchangeData::Integrals) c.applied = &s.body[c.consumer]->step[c.provider];
+    }
+    auto w = ExchangeWindow::create(s.members, s.channels, s.cfg);
+    bool ok = w.ok();
+    for (int k = 0; k < before; ++k) ok = w.value()->run_window().ok() && ok;
+    g_allocations = 0;
+    g_counting = true;
+    for (int k = 0; k < 8; ++k) ok = w.value()->run_window().ok() && ok;
+    g_counting = false;
+    EXPECT_TRUE(ok);
+    return g_allocations;
+  };
+  for (const auto d : {ExchangeDelivery::Mean, ExchangeDelivery::Sampled, ExchangeDelivery::Projected,
+                       ExchangeDelivery::Window}) {
+    for (const int history : {0, 9, 25}) {
+      EXPECT_EQ(count(d, history, AccelKind::None, 0), 0u) << static_cast<int>(d) << " " << history;
+      EXPECT_EQ(count(d, history, AccelKind::Aitken, 1), 0u) << static_cast<int>(d) << " " << history;
+      EXPECT_EQ(count(d, history, AccelKind::IQN_ILS, 4), 0u) << static_cast<int>(d) << " " << history;
+    }
+  }
+}
+
 TEST(ExchangeWindow, RefusesWhatItCannotRun) {
   const auto code = [](auto&& change) {
     Loop s(Rational{1});
@@ -246,6 +324,7 @@ TEST(ExchangeWindow, RefusesWhatItCannotRun) {
   EXPECT_EQ(code([](Loop& s) { s.cfg.window_length = Rational{0}; }), "E-RT-XWINDOW-INTERVAL");
   EXPECT_EQ(code([](Loop& s) { s.channels[0].provider = 9; }), "E-RT-XWINDOW-CHANNEL");
   EXPECT_EQ(code([](Loop& s) { s.channels[1].degree = 0; }), "E-RT-XWINDOW-DEGREE");
+  EXPECT_EQ(code([](Loop& s) { s.channels[1].degree = 15; }), "E-RT-XWINDOW-DEGREE");
   EXPECT_EQ(code([](Loop& s) { s.channels[1].applied = &s.a.step[1]; }), "E-RT-XWINDOW-DEGREE");
   EXPECT_EQ(code([](Loop& s) { s.a.rollback = false; }), "E-RT-XWINDOW-ROLLBACK");
   EXPECT_EQ(code([](Loop& s) { s.channels[1].lagged = false; }), "E-RT-XWINDOW-CYCLE");
